@@ -1575,6 +1575,7 @@ class Card:
     MAX_SUMMARY, MAX_LAYERS, MAX_FILE, MAX_THRESHOLDS, MAX_SEGMENTS = 120, 4, 80, 5, 20
     MIN_TICKS, MAX_TICKS, MIN_WIDTH, MAX_WIDTH, MAX_OFFSET, ABOVE_OPACITY = 10, 120, 0.1, 1.5, 0.25, 0.6
     MIN_LINES, MAX_LINES = 1, 6
+    ICON_NAMES = ("refresh", "open_in_new", "arrow_forward", "arrow_back", "check", "close", "add", "remove", "warning", "info", "dashboard", "link")
 
     @staticmethod
     def unknown_capability(o):
@@ -2206,6 +2207,15 @@ class Card:
         def walk(n, np):
             if not isinstance(n, dict):
                 return
+            typ = n.get("type")
+            if typ == "icon":
+                name = n.get("name")
+                if isinstance(name, str) and name not in Card.ICON_NAMES:
+                    out.append(f'{np}.name: "{name}" isn\'t a built-in icon, so a ring is shown. Use one of the names listed in ux.md §17.14.')
+            if typ == "button":
+                name = n.get("icon")
+                if isinstance(name, str) and name not in Card.ICON_NAMES:
+                    out.append(f'{np}.icon: "{name}" isn\'t a built-in icon, so a ring is shown. Use one of the names listed in ux.md §17.14.')
             if "maxLines" in n:
                 cv = n["maxLines"]
                 if isinstance(cv, Num) and cv.is_int():

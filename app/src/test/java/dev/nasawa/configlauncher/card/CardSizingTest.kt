@@ -3,6 +3,8 @@ package dev.nasawa.configlauncher.card
 import dev.nasawa.configlauncher.card.CardSizing.Role
 import dev.nasawa.configlauncher.card.CardSizing.Width
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CardSizingTest {
@@ -56,5 +58,17 @@ class CardSizingTest {
         assertEquals(18, big.padCard); assertEquals(24, big.radiusCard); assertEquals(15, big.radiusTile)
         val small = CardSizing.tokens(60.0)
         assertEquals(14, small.radiusCard) // 16 × 0.85 = 13.6, within 12–24
+    }
+
+    @Test fun metricWideTallIs32Otherwise28() {
+        assertEquals(32, CardSizing.baseSp(Role.Metric, Width.Wide, tall = true))
+        assertEquals(28, CardSizing.baseSp(Role.Metric, Width.Wide, tall = false))
+        assertEquals(22, CardSizing.baseSp(Role.Metric, Width.Regular, tall = true))
+    }
+
+    @Test fun tallStartsAtTwoRows() {
+        assertFalse(CardSizing.tall(1))
+        assertTrue(CardSizing.tall(2))
+        assertTrue(CardSizing.tall(3))
     }
 }

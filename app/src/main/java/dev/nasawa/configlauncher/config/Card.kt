@@ -79,6 +79,8 @@ object Card : Elements.ElementType {
     const val MAX_TICKS = 120
     const val MIN_LINES = 1
     const val MAX_LINES = 6
+    /** Built-in `icon` names (ux.md §17.14). Any other name draws a ring and is a warning. */
+    val ICON_NAMES = listOf("refresh", "open_in_new", "arrow_forward", "arrow_back", "check", "close", "add", "remove", "warning", "info", "dashboard", "link")
     const val MIN_WIDTH = 0.1
     const val MAX_WIDTH = 1.5
     const val MAX_OFFSET = 0.25
@@ -502,6 +504,18 @@ object Card : Elements.ElementType {
         fun walkNodes(e: JsonElement, np: String) {
             val n = e as? JsonObject ?: return
             val type = (n["type"] as? JsonPrimitive)?.content
+            if (type == "icon") {
+                (n["name"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.let { name ->
+                    if (name !in ICON_NAMES)
+                        out += """$np.name: "$name" isn't a built-in icon, so a ring is shown. Use one of the names listed in ux.md §17.14."""
+                }
+            }
+            if (type == "button") {
+                (n["icon"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.let { name ->
+                    if (name !in ICON_NAMES)
+                        out += """$np.icon: "$name" isn't a built-in icon, so a ring is shown. Use one of the names listed in ux.md §17.14."""
+                }
+            }
             n["maxLines"]?.let { mv ->
                 val k = (mv as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toLongOrNull()
                 if (k != null && (k < MIN_LINES || k > MAX_LINES)) {

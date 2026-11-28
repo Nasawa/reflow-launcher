@@ -58,6 +58,7 @@ import kotlinx.coroutines.withContext
 import dev.nasawa.configlauncher.store.AgentDocs
 import dev.nasawa.configlauncher.BuildConfig
 import dev.nasawa.configlauncher.consent.ConsentUi
+import dev.nasawa.configlauncher.card.CardSizing
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1241,8 +1242,22 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
         // Long-press on the whole pager slot: margins and empty cells open the home menu (§1.5 / #75).
         // Pointer x is physical; the block is centred (symmetric), so only the column mirrors in RTL (#187).
         val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+        // Same pad and cell size the cards are laid out with, so a long-press in a clipped rounded corner
+        // can be treated as empty (the home menu), matching the tap fall-through.
+        val padDp = if (pitch.capped) 0f else 8f
+        val cellWVal = if (pitch.capped) pitch.pitchW else ((pitch.blockW - 2 * padDp) / grid.columns)
+        val cellHVal = if (pitch.capped) pitch.pitchH else ((pitch.blockH - 2 * padDp) / rows)
+        val cardShapes by rememberUpdatedState(live.map { l ->
+            val p = l.placement
+            val (hostW, hostH) = HomeGeometry.widgetHostSizeDp(p.w, p.h, cellWVal, cellHVal)
+            val (offX, offY) = HomeGeometry.widgetHostOffsetDp(p.w, p.h, cellWVal, cellHVal)
+            val left = originX + padDp + p.x * cellWVal + offX
+            val top = originY + padDp + p.y * cellHVal + offY
+            val radius = CardSizing.tokens(minOf(cellWVal, cellHVal).toDouble()).radiusCard.toFloat()
+            floatArrayOf(left, top, hostW, hostH, radius)
+        })
         Box(
-            Modifier.fillMaxSize().pointerInput(grid, pitch, originX, originY, rtl) {
+            Modifier.fillMaxSize().pointerInput(grid, pitch, originX, originY, rtl, live) {
                 detectTapGestures(onLongPress = { pos ->
                     val cell = GridHit.cellInBlock(
                         pos.x, pos.y,
@@ -1250,7 +1265,11 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                         pitch.blockW * density, pitch.blockH * density,
                         grid.columns, rows, rtl,
                     )
-                    if (cell == null || cell !in occupied) onEmpty()
+                    val d = density
+                    val onCorner = cardShapes.any { a ->
+                        GridHit.inRoundedCorner(pos.x, pos.y, a[0] * d, a[1] * d, a[2] * d, a[3] * d, a[4] * d)
+                    }
+                    if (cell == null || cell !in occupied || onCorner) onEmpty()
                 })
             },
         ) {
@@ -1260,9 +1279,8 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                 .align(Alignment.Center)
                 .onGloballyPositioned { if (drag.currentPageId.let { it == null || it == page.id }) drag.gridRect = it.boundsInRoot() } // #328: other pages stay composed while dragging
             // #142: consent / live tiles span cells inside the placed block (Compact keeps the 8.dp pad).
-            val padDp = if (pitch.capped) 0f else 8f
-            val cellWDp = if (pitch.capped) pitch.pitchW.dp else ((pitch.blockW - 2 * padDp) / grid.columns).dp
-            val cellHDp = if (pitch.capped) pitch.pitchH.dp else ((pitch.blockH - 2 * padDp) / rows).dp
+            val cellWDp = cellWVal.dp
+            val cellHDp = cellHVal.dp
             val baseXDp = (originX + padDp).dp
             val baseYDp = (originY + padDp).dp
             // #362 RW-2: a card picture's `overflow` ink, under the app grid and every card: decorative (no pointer input, no

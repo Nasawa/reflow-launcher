@@ -9,6 +9,7 @@ import dev.nasawa.configlauncher.card.CardChrome
 import dev.nasawa.configlauncher.card.CardContrast
 import dev.nasawa.configlauncher.card.CardLayers
 import dev.nasawa.configlauncher.card.CardSizing
+import dev.nasawa.configlauncher.card.CardResolve
 import dev.nasawa.configlauncher.card.CardSpec
 import dev.nasawa.configlauncher.config.TitleBar
 
@@ -43,12 +44,22 @@ class CardLook(
     /** On the wallpaper (`surface: "none"`): text gets the label shadow. */
     val onWallpaper: Boolean,
 ) {
-    fun tone(t: String): Color = when (t) {
-        "ok" -> if (dark || onWallpaper) Color(0xFF4CD964) else Color(0xFF1E8E3E)
-        "warn" -> if (dark || onWallpaper) Color(0xFFFFC400) else Color(0xFFB06000)
-        "error" -> if (dark || onWallpaper) Color(0xFFFF6363) else Color(0xFFD93025)
-        "muted" -> textSecondary.copy(alpha = 0.7f)
-        else -> scheme.primary.let { if (dark || onWallpaper) lighten(it) else it }
+    /**
+     * Tone colours are picked against the card surface (or [against], a scrim over it), not the phone theme.
+     * `accent` is the card's own text colour (reflow-widgets.md §4.2).
+     */
+    fun tone(t: String, against: Color? = null): Color {
+        val bright = when {
+            against != null -> against.luminance() <= 0.5f
+            else -> onWallpaper || surfaceBase.luminance() <= 0.5f
+        }
+        return when (t) {
+            "ok" -> if (bright) Color(0xFF4CD964) else Color(0xFF1E8E3E)
+            "warn" -> if (bright) Color(0xFFFFC400) else Color(0xFFB06000)
+            "error" -> if (bright) Color(0xFFFF6363) else Color(0xFFD93025)
+            "muted" -> textSecondary.copy(alpha = 0.7f)
+            else -> text // `accent` and any other name: the card's own text colour (§4.2)
+        }
     }
 
     /** Resolve a `color` (token or `#RRGGBB`, light/dark variant) for this theme; [fallback] when absent. */
@@ -57,8 +68,6 @@ class CardLook(
         return resolve(c.pick(dark), scheme) ?: fallback
     }
 
-    private fun lighten(c: Color) = Color(
-        red = c.red + (1f - c.red) * 0.35f, green = c.green + (1f - c.green) * 0.35f, blue = c.blue + (1f - c.blue) * 0.35f, alpha = 1f)
 
     companion object {
         fun resolve(token: String, scheme: ColorScheme): Color? = when {
@@ -91,3 +100,4 @@ class CardLook(
 
 internal val LocalCardMetrics = compositionLocalOf { CardMetrics(1.0, CardSizing.Width.Regular, true, 1f, 4, 3) }
 internal val LocalCardLook = compositionLocalOf<CardLook> { error("no CardLook") }
+internal val LocalCardWords = compositionLocalOf<CardResolve.Words> { error("no CardWords") }

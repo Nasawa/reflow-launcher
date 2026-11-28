@@ -28,7 +28,9 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.nasawa.configlauncher.card.CardFixtures
 import dev.nasawa.configlauncher.card.CardSpec
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -310,4 +312,40 @@ class CardTileTest {
         rule.onNodeWithTag("root").performTouchInput { click(Offset(200f, 320f)) }
         assertEquals(0, hits)
     }
+
+    private fun spokenOnTree(): List<String> =
+        rule.onAllNodes(hasContentDescription("", substring = true), useUnmergedTree = true)
+            .fetchSemanticsNodes()
+            .mapNotNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString() }
+
+    @Test fun plusNMoreTalkBackUsesThePlural() {
+        val el = Json.parseToJsonElement(
+            """{"id":"w-l","type":"card","requires":6,"page":"home","x":0,"y":0,"w":4,"h":3,"header":false,
+               "layouts":{"4x3":[{"type":"list","label":"Queue","items":"{data:queue}","maxItems":1}]}}"""
+        ).jsonObject
+        show(view(el, """{"queue":["alpha","beta"]}"""), 304f, 228f, 76f)
+        val one = spokenOnTree()
+        assertTrue("expected 1 more item in $one", one.any { "1 more item" in it })
+        show(view(el, """{"queue":["alpha","beta","gamma"]}"""), 304f, 228f, 76f)
+        val two = spokenOnTree()
+        assertTrue("expected 2 more items in $two", two.any { "2 more items" in it })
+    }
+
+    @Test fun headerlessStaleMarkerStaysOutOfEndContent() {
+        val late = Instant.parse("2026-10-19T16:30:00Z")
+        show(view(usage, CardFixtures.USAGE_DATA, late), 304f, 228f, 76f, px1 = true)
+        rule.onNodeWithContentDescription("stale, as of 08:38", useUnmergedTree = true).assertExists()
+        // The end-aligned "up …" caption has its text semantics cleared, so we look at pixels: the 12 dp ▲
+        // box (4 dp inset from the top-end) must not contain white text on the teal surface.
+        val map = rule.onNodeWithTag("root").captureToImage().toPixelMap()
+        val left = 304 - 4 - 12
+        val top = 4
+        var white = 0
+        for (x in left until left + 12) for (y in top until top + 12) {
+            val c = map[x, y]
+            if (c.red > 0.9f && c.green > 0.9f && c.blue > 0.9f) white++
+        }
+        assertEquals("no white text in the ▲ box (found $white px)", 0, white)
+    }
+
 }

@@ -55,7 +55,8 @@ fun LinkConfirmSheet(ask: LinkAsk, onOpen: (always: Boolean) -> Unit, onCancel: 
     var whole by remember(ask) { mutableStateOf(false) }
     val title = stringResource(R.string.open_confirm_title, ask.ask.host)
     val cancelFocus = remember { FocusRequester() }
-    LaunchedEffect(ask) { kotlinx.coroutines.delay(100); runCatching { cancelFocus.requestFocus() } }
+    // After the first frame so the requester is attached; a timed delay fails in touch mode (Grace #377).
+    LaunchedEffect(ask) { androidx.compose.runtime.withFrameNanos { }; runCatching { cancelFocus.requestFocus() } }
     ModalBottomSheet(onCancel, sheetState = sheet) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp).semantics { paneTitle = title }) {
             Text(title, style = MaterialTheme.typography.titleMedium)

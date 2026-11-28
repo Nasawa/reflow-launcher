@@ -3,7 +3,7 @@ package dev.nasawa.configlauncher.ui
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.BatteryManager
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Snackbar
@@ -62,8 +62,9 @@ class CardHost internal constructor(
     private val consent: ConsentStore?,
     private val onConsentChanged: () -> Unit = { scope.launch(kotlinx.coroutines.Dispatchers.IO) { engine.consentChanged() } },
     val pictures: CardPictures = NoPictures,
-    /** At least this long between starting a reload and showing its result (ux.md §17.9: 400 ms). */
+    /** At least this long between starting a reload and showing its result (ux.md §17.14: 400 ms, none with reduced motion). */
     private val minReloadMs: Long = 400,
+    private val reducedMotion: () -> Boolean = { false },
     private val startActivity: (Intent) -> Boolean = { i -> runCatching { context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess },
 ) {
     // State, so a tile that reads them redraws when the file, the data, the tick or the ambient values change.
@@ -145,21 +146,21 @@ class CardHost internal constructor(
 
     /** Only ever `Intent(ACTION_VIEW, uri)` with http or https and CATEGORY_BROWSABLE: never `Intent.parseUri` (reflow-widgets.md §5.1). */
     private fun openUrl(url: String) {
-        val uri = Uri.parse(url)
+        val uri = url.toUri()
         if (uri.scheme != "https" && uri.scheme != "http") return
         startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
     }
 
     fun clearSnack() { snack = null }
 
-    /** `ui.reload`: re-read the data file now. The header shows `Reloading…` for at least [minReloadMs]; extra taps inside the 2 s window do nothing. */
+    /** `ui.reload`: re-read the data file now. The header shows `Reloading…` for at least [minReloadMs], or swaps instantly with reduced motion; extra taps inside the 2 s window do nothing. */
     fun reload(id: String) {
         if (id in reloading || !canReload(id)) return
         reloading = reloading + id
         scope.launch {
             val started = System.nanoTime()
             val r = engine.reloadWidget(id)
-            val left = minReloadMs - (System.nanoTime() - started) / 1_000_000
+            val left = reloadHoldMs(reducedMotion(), minReloadMs) - (System.nanoTime() - started) / 1_000_000
             if (left > 0) delay(left)
             reloading = reloading - id
             val msg = when (r) {
@@ -195,6 +196,9 @@ internal const val CARD_TICK_MS = 30_000L
  * The card host for the home screen. [config] is the file showing; the host redraws when the data, the config or the
  * tick changes. [clock] is `Instant::now` in production.
  */
+/** How long `Reloading…` is held (ux.md §17.14): [minReloadMs] (400 ms), or none with reduced motion. */
+internal fun reloadHoldMs(reducedMotion: Boolean, minReloadMs: Long = 400L): Long = if (reducedMotion) 0L else minReloadMs
+
 @Composable
 fun rememberCardHost(
     engine: ConfigEngine, consent: ConsentStore?, config: LauncherConfig,
@@ -208,7 +212,7 @@ fun rememberCardHost(
         val job = scope.launch { while (true) { tick++; delay(CARD_TICK_MS) } }
         onPauseOrDispose { job.cancel() }
     }
-    val host = remember(engine, consent, pictures) { CardHost(ctx, scope, engine, consent, pictures = pictures) }
+    val host = remember(engine, consent, pictures) { CardHost(ctx, scope, engine, consent, pictures = pictures, reducedMotion = { ReducedMotion.on(ctx) }) }
     host.config = config
     host.snapshots = data
     // Reading `tick` makes every tick a new `now`.

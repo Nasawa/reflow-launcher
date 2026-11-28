@@ -28,12 +28,12 @@ class CardContrastTest {
     @Test fun darkTextOnTheDarkAutoSurfaceWarnsWithTheKeyAndRatio() {
         val w = warn(card(color = "\"#2A2A2A\""), dark = true).single()
         assertTrue(w, w.startsWith("elements[3].layouts.4x3[0].color: contrast 1."))
-        assertTrue(w, w.endsWith(":1 on the card surface or scrim (4.5:1 recommended), checked on this phone in dark theme, so it's shown anyway. Use a colour that meets 4.5:1, or change the surface or a picture layer's scrim."))
+        assertTrue(w, w.endsWith(":1 on the card surface over a light wallpaper (4.5:1 recommended), checked on this phone in dark theme, so it's shown anyway. Use a colour that meets 4.5:1, or make the surface more opaque."))
     }
 
     @Test fun lightThemeAutoSurfaceUsesTheThemeSurface() {
         val w = warn(card(color = "\"#FFFFFF\""), dark = false).single()
-        assertTrue(w, w.endsWith(":1 on the card surface or scrim (4.5:1 recommended), checked on this phone in light theme, so it's shown anyway. Use a colour that meets 4.5:1, or change the surface or a picture layer's scrim."))
+        assertTrue(w, w.endsWith(":1 on the card surface over a light wallpaper (4.5:1 recommended), checked on this phone in light theme, so it's shown anyway. Use a colour that meets 4.5:1, or make the surface more opaque."))
         assertEquals(emptyList<String>(), warn(card(color = "\"onSurface\""), dark = false))
     }
 
@@ -75,6 +75,22 @@ class CardContrastTest {
         assertTrue(low, "Use a colour that meets 3:1, or change the surface or a picture layer's scrim." in low)
         assertTrue(low, "on the card surface or scrim" in low)
         assertFalse("title-bar wording must not leak", "backdrop" in low)
+    }
+
+    @Test fun translucentCustomSurfaceNamesTheWorseWallpaper() {
+        val s = ""","surface":{"color":"#0F6E6E","opacity":90}"""
+        val w = warn(card(surface = s, color = "\"#4A8F8F\"", node = "icon"), dark = true).single()
+        assertTrue(w, "(3:1 recommended)" in w)
+        assertTrue(w, "Use a colour that meets 3:1, or make the surface more opaque." in w)
+        assertTrue(w, "on the card surface over a light wallpaper" in w)
+        assertFalse("opaque wording must not leak", "card surface or scrim" in w)
+    }
+
+    @Test fun opaqueCustomSurfaceKeepsTheEarlierWording() {
+        val low = warn(card(surface = teal, color = "\"#4A8F8F\"", node = "icon"), dark = true).single()
+        assertTrue(low, "on the card surface or scrim" in low)
+        assertTrue(low, "or change the surface or a picture layer's scrim." in low)
+        assertFalse(low, "wallpaper" in low)
     }
 
     @Test fun surfaceNoneIsNotMeasured() = assertEquals(emptyList<String>(), warn(card(surface = ""","surface":"none"""", color = "\"#2A2A2A\""), dark = true))

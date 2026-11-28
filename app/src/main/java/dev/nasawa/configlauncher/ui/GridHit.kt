@@ -59,4 +59,25 @@ object GridHit {
     }
 
     private fun mirror(cx: Int, columns: Int, rtl: Boolean) = if (rtl) columns - 1 - cx else cx
+
+    /** True when ([x], [y]) is inside the rounded rectangle of [radius] at [left], [top], [width] × [height]. */
+    fun inRoundRect(x: Float, y: Float, left: Float, top: Float, width: Float, height: Float, radius: Float): Boolean {
+        if (x < left || y < top || x >= left + width || y >= top + height) return false
+        val r = radius.coerceAtLeast(0f).coerceAtMost(minOf(width, height) / 2f)
+        if (r <= 0f) return true
+        val rx = x - left
+        val ry = y - top
+        if (rx in r..(width - r) || ry in r..(height - r)) return true
+        val cx = if (rx < r) r else width - r
+        val cy = if (ry < r) r else height - r
+        val dx = rx - cx
+        val dy = ry - cy
+        return dx * dx + dy * dy <= r * r
+    }
+
+    /** True when the point is in the axis-aligned box but outside the rounded shape (a clipped corner). */
+    fun inRoundedCorner(x: Float, y: Float, left: Float, top: Float, width: Float, height: Float, radius: Float): Boolean {
+        if (x < left || y < top || x >= left + width || y >= top + height) return false
+        return !inRoundRect(x, y, left, top, width, height, radius)
+    }
 }

@@ -58,7 +58,6 @@ import dev.nasawa.configlauncher.card.CardSizing
 import dev.nasawa.configlauncher.card.CardSpec
 import dev.nasawa.configlauncher.config.Card
 import dev.nasawa.configlauncher.config.Thresholds
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -90,14 +89,17 @@ internal fun nodeSpoken(n: CardResolve.R): String = when (n) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Modifier.node(r: CardResolve.R): Modifier {
+private fun Modifier.node(r: CardResolve.R, spoken: String? = null): Modifier {
     val env = LocalCardNodeEnv.current
-    val tap = r.tap ?: return this.clearAndSetSemantics { }
-    val spoken = nodeSpoken(r)
-    val isButton = r is CardResolve.ButtonR
+    val tap = r.tap
+    if (tap == null) {
+        return if (spoken == null) this.clearAndSetSemantics { }
+        else this.clearAndSetSemantics { contentDescription = spoken }
+    }
+    val said = spoken ?: nodeSpoken(r)
     return this.combinedClickable(onClick = { env.onTap(tap, r.path) }, onLongClick = env.onLong, role = Role.Button)
         .clearAndSetSemantics {
-            contentDescription = spoken
+            contentDescription = said
             role = Role.Button
             onLongClick { env.onLong(); true }
         }
@@ -227,7 +229,8 @@ private fun ListView(r: CardResolve.ListR) {
     val density = LocalDensity.current
     val rowPx = remember(bodyStyle, density) { measurer.measure("Ag", bodyStyle).size.height + with(density) { m.tokens.gapS.dp.roundToPx() } }
     val labelPx = remember(capStyle, density) { measurer.measure("Ag", capStyle).size.height }
-    IntrinsicGuard(Modifier.node(r)) { BoxWithConstraints {
+    val words = LocalCardWords.current
+    IntrinsicGuard { BoxWithConstraints {
         val avail = if (constraints.hasBoundedHeight) constraints.maxHeight else Int.MAX_VALUE
         val roomForRows = if (avail == Int.MAX_VALUE) Int.MAX_VALUE else ((avail - (if (r.label != null) labelPx else 0)) / rowPx).coerceAtLeast(0)
         val cap = r.maxItems ?: Int.MAX_VALUE
@@ -236,7 +239,17 @@ private fun ListView(r: CardResolve.ListR) {
         var show = minOf(total, cap, roomForRows)
         if (show < total && roomForRows != Int.MAX_VALUE && show == roomForRows && show > 0) show -= 1
         else if (show < total && show == cap && roomForRows - show < 1 && show > 0) show -= 1
-        Column {
+        val moreN = (total - show).takeIf { show < total && it > 0 }
+        val moreSaid = moreN?.let { words.more(it) }
+        val visible = buildList {
+            add(r.spokenList)
+            if (total == 0) add(r.emptyText)
+            else {
+                r.rows.take(show).forEach { add(it.spoken) }
+                moreSaid?.let { add(it) }
+            }
+        }.joinToString(". ")
+        Column(Modifier.node(r, spoken = visible)) {
             r.label?.let { Text(it, style = capStyle, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             if (total == 0) {
                 Text(r.emptyText, style = bodyStyle.copy(color = look.textSecondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -251,9 +264,8 @@ private fun ListView(r: CardResolve.ListR) {
                 }
                 if (show < total) {
                     val n = total - show
-                    val said = pluralStringResource(R.plurals.card_more_a11y, n, n)
                     Text(stringResource(R.string.card_more, n), style = capStyle, maxLines = 1,
-                        modifier = Modifier.clearAndSetSemantics { contentDescription = said })
+                        modifier = Modifier.clearAndSetSemantics { contentDescription = words.more(n) })
                 }
             }
         }
@@ -265,7 +277,7 @@ private fun ListView(r: CardResolve.ListR) {
  * them. So this wrapper answers for it: no minimum, and as wide as it is let be (a list fills the row or column).
  */
 @Composable
-private fun IntrinsicGuard(modifier: Modifier, content: @Composable () -> Unit) {
+private fun IntrinsicGuard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Layout(content, modifier, object : androidx.compose.ui.layout.MeasurePolicy {
         override fun androidx.compose.ui.layout.MeasureScope.measure(measurables: List<androidx.compose.ui.layout.Measurable>, constraints: androidx.compose.ui.unit.Constraints): androidx.compose.ui.layout.MeasureResult {
             val p = measurables.single().measure(constraints)
@@ -344,7 +356,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBar(r: CardReso
             val tick = (w / (2 * count - 1)).coerceAtLeast(0.5f)
             val on = lit(r.percent, count)
             for (i in 0 until count) {
-                val t = if (r.positionTones) Thresholds.tickTone(i, count, r.thresholds) else r.tone
+                val t = Thresholds.barUnitTone(r.positionTones, ticks = true, i, count, r.thresholds, r.tone)
                 val c = if (i < on) toneColor(t) else look.track
                 val x = i * 2 * tick
                 drawRoundRect(c, Offset(x, 0f), Size(tick, h), CornerRadius(tick / 2))
@@ -356,7 +368,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBar(r: CardReso
             val sw = ((w - gap * (n - 1)) / n).coerceAtLeast(1f)
             val on = lit(r.percent, n)
             for (i in 0 until n) {
-                val t = if (r.positionTones) Thresholds.segmentTone(i, n, r.thresholds) else r.tone
+                val t = Thresholds.barUnitTone(r.positionTones, ticks = false, i, n, r.thresholds, r.tone)
                 drawRoundRect(if (i < on) toneColor(t) else look.track, Offset(i * (sw + gap), 0f), Size(sw, h), CornerRadius(h / 2))
             }
         }

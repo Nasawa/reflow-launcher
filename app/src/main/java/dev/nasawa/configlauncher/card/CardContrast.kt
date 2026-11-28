@@ -14,7 +14,8 @@ import kotlin.math.pow
  * scrim is drawn, else the card surface (also for `scrim: "none"`). It is never measured against the picture. Text
  * (`text`, `metric`, `list`, `button`) must reach 4.5:1; dots and bars (`icon`, `progress`) 3:1. A colour below its
  * ratio **renders anyway** with the warning. `surface: "none"` puts text on the wallpaper and isn't measured.
- * The ratio is the worst over a white and a black wallpaper under a translucent surface.
+ * The ratio is the worst over a white and a black wallpaper under a translucent surface
+ * (Auto, or opacity under 100%); the warning then names that wallpaper. Opaque surfaces keep the earlier wording.
  */
 object CardContrast {
     const val TEXT = 4.5
@@ -69,15 +70,21 @@ object CardContrast {
         else scrims.map { Back(surface.first, surface.second, listOf(it)) }
     }
 
-    private fun worst(text: String, b: Back): Double {
+    /** [ratio] and, on a translucent surface, which wallpaper produced it (`light` or `dark`). */
+    private data class Worst(val ratio: Double, val wallpaper: String?)
+
+    private fun worst(text: String, b: Back): Worst {
         val t = rgb(text)
-        var min = Double.MAX_VALUE
-        for (wall in if (b.surfaceOpacity >= 1.0) listOf("#FFFFFF") else listOf("#FFFFFF", "#000000")) {
+        val translucent = b.surfaceOpacity < 1.0
+        val walls = if (translucent) listOf("#FFFFFF" to "light", "#000000" to "dark") else listOf("#FFFFFF" to null)
+        var best = Worst(Double.MAX_VALUE, null)
+        for ((wall, name) in walls) {
             var bg = over(rgb(b.surfaceHex), b.surfaceOpacity, rgb(wall))
             for ((sc, o) in b.scrims) bg = over(rgb(sc), o, bg)
-            min = minOf(min, ratio(t, bg))
+            val r = ratio(t, bg)
+            if (r < best.ratio) best = Worst(r, name)
         }
-        return min
+        return best
     }
 
     private fun walk(nodes: List<CardSpec.Node>): List<CardSpec.Node> =
@@ -91,15 +98,23 @@ object CardContrast {
             val c = n.color ?: continue
             val need = if (n is CardSpec.Icon || n is CardSpec.Progress) GRAPHIC else TEXT
             val hex = resolve(c.pick(dark), theme) ?: continue
-            val r = backs.minOf { worst(hex, it) }
-            if (r >= need) continue
-            val tenths = floor(r * 10).toLong()
+            val w = backs.map { worst(hex, it) }.minBy { it.ratio }
+            if (w.ratio >= need) continue
+            val tenths = floor(w.ratio * 10).toLong()
             val key = if (c.light != c.dark) "color.${if (dark) "dark" else "light"}" else "color"
-            // Pragma #377: this sentence is not the title-bar §15 wording. A card has a surface and a scrim, not a backdrop.
+            // Pragma #377 / §17.14: opaque surfaces keep the earlier wording; a translucent surface (Auto, or opacity under 100%) names the wallpaper that failed.
             val rec = if (need == TEXT) "4.5" else "3"
-            out += "$path.${n.path}.$key: contrast ${tenths / 10}.${tenths % 10}:1 on the card surface or scrim ($rec:1 recommended), " +
-                "checked on this phone in ${if (dark) "dark" else "light"} theme, so it's shown anyway. " +
-                "Use a colour that meets $rec:1, or change the surface or a picture layer's scrim."
+            val themeWord = if (dark) "dark" else "light"
+            val ratio = "${tenths / 10}.${tenths % 10}:1"
+            out += if (w.wallpaper != null) {
+                "$path.${n.path}.$key: contrast $ratio on the card surface over a ${w.wallpaper} wallpaper ($rec:1 recommended), " +
+                    "checked on this phone in $themeWord theme, so it's shown anyway. " +
+                    "Use a colour that meets $rec:1, or make the surface more opaque."
+            } else {
+                "$path.${n.path}.$key: contrast $ratio on the card surface or scrim ($rec:1 recommended), " +
+                    "checked on this phone in $themeWord theme, so it's shown anyway. " +
+                    "Use a colour that meets $rec:1, or change the surface or a picture layer's scrim."
+            }
         }
         return out
     }

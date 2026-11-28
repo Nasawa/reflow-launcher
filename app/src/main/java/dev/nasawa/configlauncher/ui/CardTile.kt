@@ -39,9 +39,10 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -115,7 +116,7 @@ fun CardTile(
     val dark = currentHomeDark()
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
-    val res = LocalContext.current.resources
+    val res = LocalResources.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val k = CardSizing.k(cellDp.toDouble())
     val metrics = remember(k, spec.w, spec.h, density.fontScale) { CardMetrics(k, CardSizing.width(spec.w), CardSizing.tall(spec.h), density.fontScale, spec.w, spec.h) }
@@ -144,7 +145,8 @@ fun CardTile(
     val keys = remember { CenterKey(onTap = { }, onLong = { long() }) }
     val nodeEnv = remember(onTap, onLongPress, appIcon) { CardNodeEnv(onTap, { long() }, appIcon) }
 
-    CompositionLocalProvider(LocalCardMetrics provides metrics, LocalCardLook provides look, LocalCardNodeEnv provides nodeEnv, LocalDropped provides dropped) {
+    val backdrop = remember(drawn, dark, look) { chromeBackdrop(drawn, dark, look) }
+    CompositionLocalProvider(LocalCardMetrics provides metrics, LocalCardLook provides look, LocalCardNodeEnv provides nodeEnv, LocalDropped provides dropped, LocalCardWords provides words(res)) {
         Box(
             modifier.fillMaxSize().clip(shape)
                 .pointerInput(Unit) { detectTapGestures(onLongPress = { long() }) }
@@ -163,12 +165,12 @@ fun CardTile(
             drawn.forEachIndexed { i, layer ->
                 when (layer) {
                     is CardSpec.Layer.Picture -> PictureLayer(view, layer, i, drawn, pictures, dark, rtl, look)
-                    CardSpec.Layer.Content -> ContentLayer(spec, resolved, summary, dropped, header, name, t, metrics)
+                    CardSpec.Layer.Content -> ContentLayer(spec, resolved, summary, dropped, header, name, t, metrics, staleCorner = fresh.stale && !(header && spec.h > 1), cue = cue)
                 }
             }
             // 3. Chrome, above every layer.
-            if (header && spec.h > 1) HeaderRow(name, fresh, view, staleSpoken, cue, t)
-            else if (fresh.stale) StaleCorner(staleSpoken, cue)
+            if (header && spec.h > 1) HeaderRow(name, fresh, view, staleSpoken, cue, t, backdrop)
+            else if (fresh.stale) StaleCorner(staleSpoken, cue, backdrop)
             // 4. Size cue.
             if (cue) SizeCue()
             view.announce?.let { msg -> Box(Modifier.size(1.dp).semantics { liveRegion = LiveRegionMode.Polite; contentDescription = msg }) }
@@ -210,7 +212,7 @@ internal fun DrawScope.drawPictureArt(bmp: ImageBitmap, p: CardSpec.Layer.Pictur
 
 @Composable
 private fun BoxScope.ContentLayer(spec: CardSpec.Spec, resolved: List<CardResolve.R>, summary: String?, dropped: Map<String, Boolean>, header: Boolean,
-                                 name: String, t: CardSizing.Tokens, m: CardMetrics) {
+                                 name: String, t: CardSizing.Tokens, m: CardMetrics, staleCorner: Boolean, cue: Boolean) {
     val look = LocalCardLook.current
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -219,13 +221,16 @@ private fun BoxScope.ContentLayer(spec: CardSpec.Spec, resolved: List<CardResolv
     val headerDp = with(density) { headerPx.toDp() }
     val short = spec.h == 1
     val top = if (header && !short) t.padCard.dp + headerDp + t.gapS.dp else t.padCard.dp
+    // Headerless / 1-row stale ▲ is 12 dp + 4 dp inset: keep content out of that 16 dp (and the size-cue gutter).
+    val endPad = maxOf(t.padCard.dp, if (staleCorner) 16.dp + (if (cue) 16.dp else 0.dp) else 0.dp)
+    val topPad = maxOf(top, if (staleCorner) 16.dp else 0.dp)
     // Title stays on the root (`card_a11y`); this region is the summary (or the nodes) plus dropped taps. They are not joined.
-    val res = LocalContext.current.resources
+    val res = LocalResources.current
     val droppedTaps = CardResolve.tappable(resolved).filter { n -> dropped.any { (p, d) -> d && (n.path == p || n.path.startsWith("$p.")) } }
     val hidden = droppedTaps.mapNotNull { n -> CardResolve.labelOf(n).takeIf { it.isNotBlank() }?.let { res.getString(R.string.card_hidden_a11y, it) } }
     val region = summary?.let { listOf(it) }.orEmpty().ifEmpty { regionSpoken(resolved) } + hidden
     val said = region.joinToString(". ")
-    Box(Modifier.matchParentSize().padding(start = t.padCard.dp, end = t.padCard.dp, bottom = t.padCard.dp, top = top)
+    Box(Modifier.matchParentSize().padding(start = t.padCard.dp, end = endPad, bottom = t.padCard.dp, top = topPad)
         .semantics { contentDescription = said }) {
         if (short && header) {
             Row(Modifier.fillMaxSize()) {
@@ -240,7 +245,7 @@ private fun BoxScope.ContentLayer(spec: CardSpec.Spec, resolved: List<CardResolv
 // ---- chrome
 
 @Composable
-private fun BoxScope.HeaderRow(name: String, fresh: CardChrome.Freshness, view: CardView, staleSpoken: String?, cue: Boolean, t: CardSizing.Tokens) {
+private fun BoxScope.HeaderRow(name: String, fresh: CardChrome.Freshness, view: CardView, staleSpoken: String?, cue: Boolean, t: CardSizing.Tokens, backdrop: Color) {
     val look = LocalCardLook.current
     val m = LocalCardMetrics.current
     val asOf = fresh.asOf?.let { CardChrome.clock(it, view.env) }
@@ -261,16 +266,16 @@ private fun BoxScope.HeaderRow(name: String, fresh: CardChrome.Freshness, view: 
             if (right != null) Text(right, style = cap, maxLines = 1)
             // No `updatedAt`: a 12 dp dashboard glyph marks it as a widget.
             else IconGlyph("dashboard", null, look.textSecondary, 12.dp, Modifier.clearAndSetSemantics { })
-            if (fresh.stale) { StaleMark(Modifier.padding(start = t.gapS.dp)) }
+            if (fresh.stale) { StaleMark(Modifier.padding(start = t.gapS.dp), against = backdrop) }
         }
     }
 }
 
 /** The 12 dp ▲ (reflow-widgets.md §4.5): no text, drawn in the warn colour. */
 @Composable
-internal fun StaleMark(modifier: Modifier = Modifier) {
+internal fun StaleMark(modifier: Modifier = Modifier, against: Color? = null) {
     val look = LocalCardLook.current
-    val c = look.tone("warn")
+    val c = look.tone("warn", against)
     Canvas(modifier.size(12.dp)) {
         val p = Path().apply { moveTo(size.width / 2, 0f); lineTo(size.width, size.height); lineTo(0f, size.height); close() }
         drawPath(p, c)
@@ -279,10 +284,26 @@ internal fun StaleMark(modifier: Modifier = Modifier) {
 
 /** A headerless (or 1-row) card's stale marker: top-end, mirrored in RTL, on the card surface. */
 @Composable
-private fun BoxScope.StaleCorner(spoken: String?, cue: Boolean) {
+private fun BoxScope.StaleCorner(spoken: String?, cue: Boolean, backdrop: Color) {
     val m = LocalCardMetrics.current
     StaleMark(Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp + (if (cue) 16.dp else 0.dp))
-        .semantics { if (spoken != null) contentDescription = spoken })
+        .semantics { if (spoken != null) contentDescription = spoken }, against = backdrop)
+}
+
+/** The colour under the chrome: last drawn scrim composited over the card surface, else the surface itself. */
+private fun chromeBackdrop(drawn: List<CardSpec.Layer>, dark: Boolean, look: CardLook): Color {
+    var top: Color? = null
+    drawn.forEachIndexed { i, layer ->
+        if (layer !is CardSpec.Layer.Picture) return@forEachIndexed
+        val c: Color? = when (val scrim = CardLayers.scrim(drawn, i)) {
+            CardLayers.Scrim.None -> null
+            CardLayers.Scrim.Default -> if (dark) Color.Black.copy(alpha = CardLayers.SCRIM_DARK.toFloat()) else look.surfaceBase.copy(alpha = CardLayers.SCRIM_LIGHT.toFloat())
+            is CardLayers.Scrim.Custom -> (CardLook.resolve(scrim.color.pick(dark), look.scheme) ?: Color.Black).copy(alpha = scrim.opacity.toFloat())
+        }
+        if (c != null) top = c
+    }
+    val base = if (look.surfaceColor.alpha > 0f) look.surfaceColor else look.surfaceBase
+    return top?.compositeOver(base) ?: base
 }
 
 @Composable

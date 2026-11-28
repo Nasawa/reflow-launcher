@@ -15,7 +15,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
  * (Adding a name is one `when` branch.)
  */
 internal object CardGlyphs {
-    val NAMES = listOf("refresh", "open_in_new", "arrow_forward", "arrow_back", "check", "close", "add", "remove", "warning", "info", "dashboard", "link")
+    val NAMES = dev.nasawa.configlauncher.config.Card.ICON_NAMES
 
     fun DrawScope.glyph(name: String, color: Color, sizePx: Float) {
         val u = sizePx / 24f
