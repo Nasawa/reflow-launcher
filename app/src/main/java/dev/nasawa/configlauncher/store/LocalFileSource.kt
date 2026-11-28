@@ -37,15 +37,40 @@ class LocalFileSource(val dir: File, val sidecars: Boolean = true) : ConfigSourc
     // App-only mode: sync-conflict notices don't apply (§18.5).
     override fun siblingNames(): List<String> = if (sidecars) dir.list()?.toList().orEmpty() else emptyList()
 
+    /**
+     * #363: the file at `.configlauncher/<subdir>/<name>`, or null when it isn't a plain file inside that folder. A link
+     * anywhere on the way (the folder, its parents under `.configlauncher`, or the file) is refused, so a card's
+     * folder can't be pointed at another card's files or at anything outside the config folder.
+     */
+    private fun sidecarFile(subdir: String, name: String): File? {
+        val root = File(dir, ".configlauncher")
+        var cur = root
+        for (part in subdir.split('/').filter { it.isNotEmpty() }) {
+            if (part == "." || part == "..") return null
+            cur = File(cur, part)
+            if (java.nio.file.Files.isSymbolicLink(cur.toPath())) return null
+        }
+        if (name.isEmpty() || '/' in name || '\\' in name || name == "." || name == "..") return null
+        val f = File(cur, name)
+        if (java.nio.file.Files.isSymbolicLink(f.toPath())) return null
+        return f.takeIf { it.isFile }
+    }
+
     override fun readSidecar(subdir: String, name: String, maxBytes: Int): ByteArray? {
         if (!sidecars) throw UnsupportedOperationException("app-only mode has no .configlauncher folder (§18.5)")
-        return File(File(File(dir, ".configlauncher"), subdir), name).takeIf { it.isFile }?.inputStream()?.use { it.readCapped(maxBytes) }
+        return sidecarFile(subdir, name)?.inputStream()?.use { it.readCapped(maxBytes) }
     }
 
     override fun sidecarStamp(subdir: String, name: String): Stamp? {
         if (!sidecars) return null
-        val f = File(File(File(dir, ".configlauncher"), subdir), name)
-        return if (f.isFile) Stamp(f.path, f.lastModified(), f.length()) else null
+        val f = sidecarFile(subdir, name) ?: return null
+        return Stamp(f.path, f.lastModified(), f.length())
+    }
+
+    override fun listSidecar(subdir: String): List<SidecarFile> {
+        if (!sidecars) return emptyList()
+        val names = File(File(dir, ".configlauncher"), subdir).list() ?: return emptyList()
+        return names.sorted().mapNotNull { n -> sidecarStamp(subdir, n)?.let { SidecarFile(n, it) } }
     }
 
     override fun writeSidecar(subdir: String, name: String, bytes: ByteArray) {

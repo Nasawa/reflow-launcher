@@ -491,14 +491,7 @@ object Card : Elements.ElementType {
                     if (opacity > ABOVE_OPACITY)
                         out += "$lp.opacity is above ${fmtNum(ABOVE_OPACITY)} on a layer above content, so it's shown at ${fmtNum(ABOVE_OPACITY)} to keep text readable. Use ${fmtNum(ABOVE_OPACITY)} or less, or move the layer under the content."
                 }
-                if (files != null) {
-                    val src = (layer["src"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-                    if (src != null && '{' !in src && src !in files)
-                        out += """$lp.src: "$src" isn't in this card's pictures folder, so the layer was skipped."""
-                    val def = (layer["default"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-                    if (def != null && def !in files)
-                        out += """$lp.default: "$def" isn't in this card's pictures folder, so the default picture was skipped."""
-                }
+                if (files != null) out += fileWarnings(layer, lp, files)
             }
         }
         fun walkNodes(e: JsonElement, np: String) {
@@ -546,9 +539,39 @@ object Card : Elements.ElementType {
         return out
     }
 
-    /** Exact sentence for a decode / size failure (#363 will emit it). */
+    /**
+     * The folder-listing warnings for one picture layer [layer] at [lp] (`elements[N].layers[I]`): a fixed `src` or a
+     * `default` that [files] (the names in the card's pictures folder) doesn't have. A template `src` is never warned
+     * here: values that don't exist yet are an invalid name at runtime, not a load error.
+     */
+    fun fileWarnings(layer: JsonObject, lp: String, files: Set<String>): List<String> {
+        val out = mutableListOf<String>()
+        val src = (layer["src"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        if (src != null && '{' !in src && src !in files)
+            out += """$lp.src: "$src" isn't in this card's pictures folder, so the layer was skipped."""
+        val def = (layer["default"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        if (def != null && def !in files)
+            out += """$lp.default: "$def" isn't in this card's pictures folder, so the default picture was skipped."""
+        return out
+    }
+
+    /** Exact sentence for a decode / size failure (`warn_image_bad`, emitted by the picture folders, #363). */
     fun imageBadWarning(path: String, fileName: String) =
         """$path: "$fileName" can't be shown (too big, or not a PNG, JPEG or WebP), so the layer was skipped."""
+
+    /** `warn_image_kept` (Archimedes #379): the same failure, but a last-good bitmap is still on screen. */
+    fun imageKeptWarning(path: String, fileName: String) =
+        """$path: "$fileName" can't be shown (too big, or not a PNG, JPEG or WebP), so the last good picture is kept. Use a smaller PNG, JPEG or WebP file."""
+
+    /**
+     * `warn_image_src` (Archimedes #379): a template `src` resolved to a concrete name that is missing from the folder,
+     * or that fails the file-name check. [usedDefault] picks "the default picture was used" vs "the layer was skipped".
+     */
+    fun imageSrcMissingWarning(path: String, fileName: String, usedDefault: Boolean) =
+        """$path.src: "$fileName" isn't in this card's pictures folder, so ${if (usedDefault) "the default picture was used" else "the layer was skipped"}. Add the file there or fix the name."""
+
+    fun imageSrcInvalidWarning(path: String, fileName: String, usedDefault: Boolean) =
+        """$path.src: "$fileName" isn't a valid picture file name, so ${if (usedDefault) "the default picture was used" else "the layer was skipped"}. Rename it using only ASCII letters, numbers, dashes, underscores and dots, starting with a letter or number."""
 
     private fun intOf(o: JsonObject, k: String): Int? = (o[k] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toIntOrNull()
 

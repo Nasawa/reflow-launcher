@@ -205,7 +205,7 @@ add(V,'card-example.json',m(els(_card(minSpan={'w':3,'h':2},title='Example Co',a
                      {'type':'metric','label':'Site B','value':'{data:siteB.value}','priority':4}]},
                     {'type':'list','label':'Unhealthy monitors','items':'{data:unhealthy}','maxItems':'auto','emptyText':'All monitors up'},
                     {'type':'row','children':[{'type':'button','label':'Refresh','tap':{'kind':'ui.reload'}},{'type':'progress','value':0.5},
-                     {'type':'icon','name':'cloud','tap':{'kind':'ui.openUrl','url':'https://status.example.org/'}}]}]}))),
+                     {'type':'icon','name':'open_in_new','tap':{'kind':'ui.openUrl','url':'https://status.example.org/'}}]}]}))),
     'valid: the worked example (Q-D5: bare ui.openUrl, optional source)','both','dynamic-widgets.md §11','#137')
 add(V,'card-key-order.json',m(els({'x-note':'mine','layouts':{'1x1':[{'type':'icon','package':'com.android.settings','tap':{'package':'com.android.settings','kind':'ui.openApp'}}]},
     'capabilities':[{'packages':['com.android.settings'],'kind':'ui.openApp'}],'h':1,'w':1,'y':1,'x':0,'page':'home','requires':4,'type':'card','id':'w-settings'})),

@@ -227,6 +227,107 @@ class CardTileTest {
         override fun bitmap(cardId: String, name: String) = files[name]
     }
 
+    // ---- #363 (Grace): CardPrimitives hands `positionTones` to Thresholds.barUnitTone for ticks and for segments
+
+    private fun barCard(bar: String): JsonObject = JsonObject(withSpan(usage, 4, 3) + mapOf(
+        "surface" to kotlinx.serialization.json.JsonPrimitive("auto"),
+        "layers" to kotlinx.serialization.json.Json.parseToJsonElement("""[{"kind":"content"}]"""),
+        "layouts" to kotlinx.serialization.json.Json.parseToJsonElement("""{"4x3":[$bar]}"""),
+    ))
+
+    /** How many separate `ok`-toned and `error`-toned bars (ticks or segments) are drawn along the bar's row. */
+    private fun toneRuns(): Pair<Int, Int> {
+        val img = rule.onNodeWithTag("root").captureToImage().toPixelMap()
+        fun near(c: Color, vararg t: Long) = t.any { v -> val k = Color(v); Math.abs(c.red - k.red) < 0.03f && Math.abs(c.green - k.green) < 0.03f && Math.abs(c.blue - k.blue) < 0.03f }
+        fun ok(c: Color) = near(c, 0xFF1E8E3E, 0xFF4CD964)
+        fun err(c: Color) = near(c, 0xFFD93025, 0xFFFF6363)
+        val rows = (0 until img.height).filter { y -> (0 until img.width).any { x -> ok(img[x, y]) || err(img[x, y]) } }
+        assertTrue("a bar is drawn", rows.isNotEmpty())
+        val y = rows[rows.size / 2]
+        var okRuns = 0; var errRuns = 0; var prev = 0
+        for (x in 0 until img.width) {
+            val k = when { ok(img[x, y]) -> 1; err(img[x, y]) -> 2; else -> 0 }
+            if (k != prev) { if (k == 1) okRuns++; if (k == 2) errRuns++ }
+            prev = k
+        }
+        return okRuns to errRuns
+    }
+
+    private fun bar(style: String, by: String): Pair<Int, Int> {
+        val node = """{"type":"progress","value":"{data:ctx}","max":100,$style"by":"$by","thresholds":[{"from":0,"tone":"ok"},{"from":75,"tone":"error"}]}"""
+        show(view(barCard(node), """{"ctx":100}"""), 320f, 240f, 80f, px1 = true)
+        rule.waitForIdle()
+        return toneRuns()
+    }
+
+    @Test fun ticksAndSegmentsTakeTheirToneFromThePositionOnlyWhenByIsPosition() {
+        // 20 ticks: tick i is at i*100/20, so 0..70 are `ok` (15 of them: 0,5,..,70) and 75..95 are `error` (5).
+        assertEquals("ticks by position", 15 to 5, bar(""""style":"ticks","count":20,""", "position"))
+        // By value the whole bar takes the value's tone (100 → error): no `ok` tick at all.
+        assertEquals("ticks by value", 0 to 20, bar(""""style":"ticks","count":20,""", "value"))
+        // 4 segments: far edges 25, 50, 75, 100, so two `ok` and two `error`.
+        assertEquals("segments by position", 2 to 2, bar(""""segments":4,""", "position"))
+        assertEquals("segments by value", 0 to 4, bar(""""segments":4,""", "value"))
+    }
+
+    private class Want(val id: String, val slot: Int, val name: String, val w: Int, val h: Int)
+
+    private class RecordingPictures(val files: Map<String, ImageBitmap?>) : CardPictures {
+        val wants = mutableListOf<Want>()
+        val released = mutableListOf<Pair<String, Int>>()
+        override fun has(cardId: String, name: String) = name in files
+        override fun bitmap(cardId: String, name: String) = files[name]
+        override fun want(cardId: String, slot: Int, name: String, layer: CardSpec.Layer.Picture, cardWidthPx: Int, cardHeightPx: Int, rtl: Boolean) {
+            wants += Want(cardId, slot, name, cardWidthPx, cardHeightPx)
+        }
+        override fun release(cardId: String, slot: Int) { released += cardId to slot }
+    }
+
+    @Test fun theTileTellsTheLoaderWhichPictureShowsAtWhatSizeAndReleasesIt() {
+        // #363: only the showing picture (the template's name) is asked for, with the card's pixel size, and let go with the tile.
+        val rec = RecordingPictures(mapOf("sticker-idle.webp" to null, "sticker-busy.webp" to null))
+        val v = view(usage, CardFixtures.USAGE_DATA)
+        show(v, 200f, 100f, 80f, px1 = true, pictures = rec)
+        rule.waitForIdle()
+        val w = rec.wants.last()
+        assertEquals("w-usage", w.id); assertEquals("sticker-idle.webp", w.name)
+        assertEquals(200 to 100, w.w to w.h)
+        assertTrue("only the showing name", rec.wants.all { it.name == "sticker-idle.webp" })
+        // The value changes idle → busy: the new name is asked for.
+        show(view(usage, CardFixtures.USAGE_DATA.replace("\"idle\"", "\"busy\"")), 200f, 100f, 80f, px1 = true, pictures = rec)
+        rule.waitForIdle()
+        assertEquals("sticker-busy.webp", rec.wants.last().name)
+        // The tile leaves: the layer is released.
+        host { Box {} }
+        assertTrue(rec.released.toString(), rec.released.any { it.first == "w-usage" })
+    }
+
+    @Test fun aLoadedPictureDrawsThroughTheRealCacheAndAFailedOneLeavesTheSurface() {
+        val folder = mapOf("w-usage" to dev.nasawa.configlauncher.widgetdata.CardPictureFolders.Folder(mapOf("sticker-idle.webp" to dev.nasawa.configlauncher.widgetdata.CardPictureFolders.Info(10, "k1"))))
+        val cache = CardPictureCache(
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined),
+            read = { _, _ -> dev.nasawa.configlauncher.widgetdata.CardPictureFolders.Read.Ok(ByteArray(1), "k1",
+                dev.nasawa.configlauncher.widgetdata.CardPictureFiles.Probe.Ok(dev.nasawa.configlauncher.widgetdata.CardPictureFiles.Format.Png, 10, 10)) },
+            report = { _, _, _, _, _ -> }, io = kotlinx.coroutines.Dispatchers.Unconfined,
+            decode = { _, _ -> solid(Color.Red) },
+        )
+        cache.update(folder)
+        val cover = JsonObject(withSpan(usage, 2, 2) + mapOf("layers" to kotlinx.serialization.json.Json.parseToJsonElement(
+            """[{"kind":"picture","src":"sticker-{data:state}.webp","default":"sticker-idle.webp","fit":"cover","scrim":"none"},{"kind":"content"}]""")))
+        show(view(cover, CardFixtures.USAGE_DATA), 200f, 200f, 80f, px1 = true, pictures = cache)
+        rule.waitForIdle()
+        assertTrue("decoded picture drawn", px(4, 100).red > 0.9f && px(4, 100).green < 0.3f)
+        // A card whose only picture can't be shown: the surface, not a blank.
+        val failing = CardPictureCache(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined),
+            read = { _, _ -> dev.nasawa.configlauncher.widgetdata.CardPictureFolders.Read.Bad("k1", "x") }, report = { _, _, _, _, _ -> },
+            io = kotlinx.coroutines.Dispatchers.Unconfined, decode = { _, _ -> null })
+        failing.update(folder)
+        show(view(cover, CardFixtures.USAGE_DATA), 200f, 200f, 80f, px1 = true, pictures = failing)
+        rule.waitForIdle()
+        val c = px(4, 100)
+        assertEquals(teal.red, c.red, 0.02f); assertEquals(teal.green, c.green, 0.02f); assertEquals(teal.blue, c.blue, 0.02f)
+    }
+
     private val teal = Color(0xFF0F6E6E)
 
     @Test fun pictureLoadingOrFailedShowsTheSurface() {

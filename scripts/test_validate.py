@@ -510,12 +510,12 @@ class CardReadout(unittest.TestCase):
 
     def test_missing_file_sentences(self):
         card = {"id": "w-1", "type": "card", "requires": 6, "page": "home", "x": 0, "y": 1, "w": 2, "h": 2,
-                "layers": [{"kind": "picture", "src": "sticker.webp", "default": "sticker-idle.webp", "scrim": "none"}, {"kind": "content"}],
+                "layers": [{"kind": "picture", "src": "status-ok.webp", "default": "status-idle.webp", "scrim": "none"}, {"kind": "content"}],
                 "layouts": {"1x1": [{"type": "text", "text": "hi"}]}}
         ws = V.Card.load_warnings(card, "elements[0]", files=set())
         self.assertEqual([
-            'elements[0].layers[0].src: "sticker.webp" isn\'t in this card\'s pictures folder, so the layer was skipped.',
-            'elements[0].layers[0].default: "sticker-idle.webp" isn\'t in this card\'s pictures folder, so the default picture was skipped.',
+            'elements[0].layers[0].src: "status-ok.webp" isn\'t in this card\'s pictures folder, so the layer was skipped.',
+            'elements[0].layers[0].default: "status-idle.webp" isn\'t in this card\'s pictures folder, so the default picture was skipped.',
         ], ws)
 
 class Formatters(unittest.TestCase):

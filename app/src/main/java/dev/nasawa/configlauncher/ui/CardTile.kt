@@ -20,6 +20,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -183,7 +188,16 @@ fun CardTile(
 @Composable
 private fun BoxScope.PictureLayer(view: CardView, p: CardSpec.Layer.Picture, index: Int, drawn: List<CardSpec.Layer>, pictures: CardPictures, dark: Boolean, rtl: Boolean, look: CardLook) {
     val spec = view.spec
-    val name = CardLayers.pick(p, view.env) { pictures.has(spec.id, it) } ?: return
+    val name = CardLayers.pick(p, view.env) { pictures.has(spec.id, it) }
+    // The loader decodes the showing picture down to the size it is drawn at, so it needs the card's pixel size.
+    var box by remember { mutableStateOf(IntSize.Zero) }
+    val rtlNow = rtl
+    if (name != null) {
+        LaunchedEffect(name, p, box, rtlNow) { pictures.want(spec.id, index, name, p, box.width, box.height, rtlNow) }
+        DisposableEffect(spec.id, index) { onDispose { pictures.release(spec.id, index) } }
+    }
+    Box(Modifier.matchParentSize().onSizeChanged { box = it })
+    if (name == null) return
     // Loading or failed: nothing is drawn, so the surface shows.
     val bmp = pictures.bitmap(spec.id, name) ?: return
     val above = drawn.indexOfFirst { it is CardSpec.Layer.Content }.let { it in 0 until index }

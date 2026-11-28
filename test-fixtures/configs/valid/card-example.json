@@ -154,7 +154,7 @@
               },
               {
                 "type": "icon",
-                "name": "cloud",
+                "name": "open_in_new",
                 "tap": {
                   "kind": "ui.openUrl",
                   "url": "https://status.example.org/"
