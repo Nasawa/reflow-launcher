@@ -95,8 +95,11 @@ object CardContrast {
             if (r >= need) continue
             val tenths = floor(r * 10).toLong()
             val key = if (c.light != c.dark) "color.${if (dark) "dark" else "light"}" else "color"
-            out += "$path.${n.path}.$key: contrast ${tenths / 10}.${tenths % 10}:1 on the backdrop (${if (need == TEXT) "4.5" else "3"}:1 recommended), " +
-                "checked on this phone in ${if (dark) "dark" else "light"} theme. Shown anyway."
+            // Pragma #377: this sentence is not the title-bar §15 wording. A card has a surface and a scrim, not a backdrop.
+            val rec = if (need == TEXT) "4.5" else "3"
+            out += "$path.${n.path}.$key: contrast ${tenths / 10}.${tenths % 10}:1 on the card surface or scrim ($rec:1 recommended), " +
+                "checked on this phone in ${if (dark) "dark" else "light"} theme, so it's shown anyway. " +
+                "Use a colour that meets $rec:1, or change the surface or a picture layer's scrim."
         }
         return out
     }

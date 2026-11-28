@@ -33,13 +33,13 @@ class CardSheetsTest {
         rule.setContent { MaterialTheme { WidgetItemSheet("Agent usage", live = true, caption = "as of 08:38", reload = true, onAction = { acted += it }, onDismiss = {}) } }
         rule.onNodeWithText("Agent usage").assertExists()
         rule.onNodeWithText("as of 08:38").assertExists()
-        rule.onNodeWithText("Reload").performClick()
+        rule.onNodeWithText("Reload data").performClick()
         assertEquals(listOf(ConsentUi.SheetAction.RELOAD), acted)
     }
 
     @Test fun noReloadRowWithoutTheCapabilityAndNoCaptionWithoutUpdatedAt() {
         rule.setContent { MaterialTheme { WidgetItemSheet("Agent usage", live = true, onAction = {}, onDismiss = {}) } }
-        rule.onNodeWithText("Reload").assertDoesNotExist()
+        rule.onNodeWithText("Reload data").assertDoesNotExist()
         rule.onNodeWithText("as of 08:38").assertDoesNotExist()
         rule.onNodeWithText("Permissions").assertExists()
     }

@@ -141,7 +141,23 @@ class CardTileTest {
     @Test fun headerFalseWithoutUrlDropsTheHeaderAndSummaryReadsInOneNode() {
         show(view(usage, CardFixtures.USAGE_DATA), 304f, 228f, 76f)
         rule.onNodeWithText("Agent usage", useUnmergedTree = true).assertDoesNotExist()
+        // Title and summary stay separate TalkBack nodes (Pragma #377); they are not joined.
+        rule.onNodeWithContentDescription("Agent usage, widget", useUnmergedTree = true).assertExists()
         rule.onNodeWithContentDescription("Agent usage, idle. Context 79 percent", useUnmergedTree = true).assertExists()
+    }
+
+    @Test fun aDroppedTappableNodeIsReadAsNotShownUsingItsLabel() {
+        val el = CardFixtures.spec(
+            """{"id":"w-x","type":"card","requires":6,"page":"home","x":0,"y":0,"w":2,"h":2,"title":"T",
+               "summary":"All monitors are up","capabilities":[{"kind":"ui.openUrl"}],
+               "layouts":{"2x2":[{"type":"text","role":"title","text":"Line 1","priority":9},{"type":"text","role":"title","text":"Line 2","priority":9},{"type":"text","role":"title","text":"Line 3","priority":9},{"type":"text","role":"title","text":"Line 4","priority":9},{"type":"text","role":"title","text":"Line 5","priority":9},{"type":"text","role":"title","text":"Line 6","priority":9},{"type":"text","role":"title","text":"Line 7","priority":9},{"type":"text","role":"title","text":"Line 8","priority":9},
+                 {"type":"button","label":"Open blog","priority":0,"tap":{"kind":"ui.openUrl","url":"https://status.example.com/"}}
+               ]}}""")
+        show(CardView(el, CardFixtures.env(null), false), 160f, 80f, 80f, fontScale = 2f)
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("T, widget", useUnmergedTree = true).assertExists()
+        rule.onNodeWithContentDescription("All monitors are up. Open blog, not shown", useUnmergedTree = true).assertExists()
+        rule.onNodeWithContentDescription("All monitors are up. Open blog, button", useUnmergedTree = true).assertDoesNotExist()
     }
 
     // ---- stale marker, reload, size cue

@@ -58,6 +58,7 @@ import dev.nasawa.configlauncher.card.CardSizing
 import dev.nasawa.configlauncher.card.CardSpec
 import dev.nasawa.configlauncher.config.Card
 import dev.nasawa.configlauncher.config.Thresholds
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -248,7 +249,12 @@ private fun ListView(r: CardResolve.ListR) {
                     }
                     Spacer(Modifier.height(m.tokens.gapS.dp))
                 }
-                if (show < total) Text(stringResource(R.string.card_more, total - show), style = capStyle, maxLines = 1)
+                if (show < total) {
+                    val n = total - show
+                    val said = pluralStringResource(R.plurals.card_more_a11y, n, n)
+                    Text(stringResource(R.string.card_more, n), style = capStyle, maxLines = 1,
+                        modifier = Modifier.clearAndSetSemantics { contentDescription = said })
+                }
             }
         }
     } }

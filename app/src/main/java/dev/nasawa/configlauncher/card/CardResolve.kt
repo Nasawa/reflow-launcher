@@ -23,6 +23,7 @@ object CardResolve {
         fun list(label: String?, count: Int): String
         fun percent(label: String?, percent: Int): String
         fun more(n: Int): String
+        fun hidden(label: String): String
         fun nothing(): String
     }
 
@@ -30,7 +31,8 @@ object CardResolve {
         override fun button(label: String) = "$label, button"
         override fun list(label: String?, count: Int) = listOfNotNull(label, "list", if (count == 1) "1 item" else "$count items").joinToString(", ")
         override fun percent(label: String?, percent: Int) = listOfNotNull(label, "$percent percent").joinToString(", ")
-        override fun more(n: Int) = "$n more"
+        override fun more(n: Int) = if (n == 1) "1 more item" else "$n more items"
+        override fun hidden(label: String) = "$label, not shown"
         override fun nothing() = "Nothing to show"
     }
 
@@ -198,4 +200,23 @@ object CardResolve {
 
     /** All the text TalkBack reads for the resolved nodes, in order (a dropped node is still read). */
     fun flatten(rs: List<R>): List<R> = rs.flatMap { if (it is Group) flatten(it.children) else listOf(it) }
+
+    /**
+     * Tappable nodes in order: a tappable container (a tile or row with `tap`) is itself one node, so its children
+     * are not also listed. Used to append dropped taps to the content region's TalkBack text.
+     */
+    fun tappable(rs: List<R>): List<R> = rs.flatMap { n ->
+        when {
+            n.tap != null -> listOf(n)
+            n is Group -> tappable(n.children)
+            else -> emptyList()
+        }
+    }
+
+    /** The label TalkBack uses for a dropped tappable node: the button label, not `, button`; a container's inner text. */
+    fun labelOf(n: R): String = when (n) {
+        is ButtonR -> n.label
+        is Group -> flatten(n.children).mapNotNull { labelOf(it).takeIf(String::isNotEmpty) }.joinToString(". ")
+        else -> n.spoken.orEmpty()
+    }
 }

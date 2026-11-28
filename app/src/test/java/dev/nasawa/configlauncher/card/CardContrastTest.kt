@@ -1,6 +1,7 @@
 package dev.nasawa.configlauncher.card
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -27,11 +28,12 @@ class CardContrastTest {
     @Test fun darkTextOnTheDarkAutoSurfaceWarnsWithTheKeyAndRatio() {
         val w = warn(card(color = "\"#2A2A2A\""), dark = true).single()
         assertTrue(w, w.startsWith("elements[3].layouts.4x3[0].color: contrast 1."))
-        assertTrue(w, w.endsWith(":1 on the backdrop (4.5:1 recommended), checked on this phone in dark theme. Shown anyway."))
+        assertTrue(w, w.endsWith(":1 on the card surface or scrim (4.5:1 recommended), checked on this phone in dark theme, so it's shown anyway. Use a colour that meets 4.5:1, or change the surface or a picture layer's scrim."))
     }
 
     @Test fun lightThemeAutoSurfaceUsesTheThemeSurface() {
-        assertEquals(1, warn(card(color = "\"#FFFFFF\""), dark = false).size)
+        val w = warn(card(color = "\"#FFFFFF\""), dark = false).single()
+        assertTrue(w, w.endsWith(":1 on the card surface or scrim (4.5:1 recommended), checked on this phone in light theme, so it's shown anyway. Use a colour that meets 4.5:1, or change the surface or a picture layer's scrim."))
         assertEquals(emptyList<String>(), warn(card(color = "\"onSurface\""), dark = false))
     }
 
@@ -70,6 +72,9 @@ class CardContrastTest {
         assertEquals(emptyList<String>(), w) // 3.3:1 ≥ 3:1
         val low = warn(card(surface = teal, color = "\"#4A8F8F\"", node = "icon"), dark = true).single()
         assertTrue(low, "(3:1 recommended)" in low)
+        assertTrue(low, "Use a colour that meets 3:1, or change the surface or a picture layer's scrim." in low)
+        assertTrue(low, "on the card surface or scrim" in low)
+        assertFalse("title-bar wording must not leak", "backdrop" in low)
     }
 
     @Test fun surfaceNoneIsNotMeasured() = assertEquals(emptyList<String>(), warn(card(surface = ""","surface":"none"""", color = "\"#2A2A2A\""), dark = true))

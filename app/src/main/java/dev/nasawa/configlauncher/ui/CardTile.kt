@@ -89,7 +89,8 @@ private fun words(res: android.content.res.Resources) = object : CardResolve.Wor
     }
     override fun percent(label: String?, percent: Int) =
         if (label == null) res.getString(R.string.card_percent_a11y_unlabelled, percent) else res.getString(R.string.card_percent_a11y, label, percent)
-    override fun more(n: Int) = res.getString(R.string.card_more_a11y, n)
+    override fun more(n: Int) = res.getQuantityString(R.plurals.card_more_a11y, n, n)
+    override fun hidden(label: String) = res.getString(R.string.card_hidden_a11y, label)
     override fun nothing() = res.getString(R.string.card_list_empty)
 }
 
@@ -218,8 +219,11 @@ private fun BoxScope.ContentLayer(spec: CardSpec.Spec, resolved: List<CardResolv
     val headerDp = with(density) { headerPx.toDp() }
     val short = spec.h == 1
     val top = if (header && !short) t.padCard.dp + headerDp + t.gapS.dp else t.padCard.dp
-    val droppedTaps = CardResolve.flatten(resolved).filter { n -> n.tap != null && dropped.any { (p, d) -> d && (n.path == p || n.path.startsWith("$p.")) } }
-    val region = summary?.let { listOf(it) }.orEmpty().ifEmpty { regionSpoken(resolved) } + droppedTaps.map { nodeSpoken(it) }
+    // Title stays on the root (`card_a11y`); this region is the summary (or the nodes) plus dropped taps. They are not joined.
+    val res = LocalContext.current.resources
+    val droppedTaps = CardResolve.tappable(resolved).filter { n -> dropped.any { (p, d) -> d && (n.path == p || n.path.startsWith("$p.")) } }
+    val hidden = droppedTaps.mapNotNull { n -> CardResolve.labelOf(n).takeIf { it.isNotBlank() }?.let { res.getString(R.string.card_hidden_a11y, it) } }
+    val region = summary?.let { listOf(it) }.orEmpty().ifEmpty { regionSpoken(resolved) } + hidden
     val said = region.joinToString(". ")
     Box(Modifier.matchParentSize().padding(start = t.padCard.dp, end = t.padCard.dp, bottom = t.padCard.dp, top = top)
         .semantics { contentDescription = said }) {

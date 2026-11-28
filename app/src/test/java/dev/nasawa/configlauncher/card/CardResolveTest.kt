@@ -173,4 +173,24 @@ class CardResolveTest {
         val s = spec("[]").copy(layouts = listOf(CardSpec.Layout(2, 4, "2x4", emptyList()), CardSpec.Layout(4, 2, "4x2", emptyList())))
         assertEquals("4x2", CardResolve.chooseLayout(s.layouts, 4, 4)!!.key)
     }
+
+    @Test fun englishWordsMoreIsAPlural() {
+        assertEquals("1 more item", EnglishWords.more(1))
+        assertEquals("2 more items", EnglishWords.more(2))
+        assertEquals("0 more items", EnglishWords.more(0))
+    }
+
+    @Test fun englishWordsHiddenUsesTheLabelNotTheButtonForm() {
+        assertEquals("Open blog, not shown", EnglishWords.hidden("Open blog"))
+    }
+
+    @Test fun labelOfAButtonIsTheLabelAndATileIsItsInnerText() {
+        val caps = """[{"kind":"data.file"},{"kind":"ui.openUrl"}]"""
+        val button = resolve(spec("""[{"type":"button","label":"Open blog","tap":{"kind":"ui.openUrl","url":"https://status.example.com/"}}]""", caps = caps), null).single()
+        assertEquals("Open blog", CardResolve.labelOf(button))
+        assertEquals("Open blog, button", button.spoken)
+        val tile = resolve(spec("""[{"type":"tile","tap":{"kind":"ui.openUrl","url":"https://status.example.com/post"},"children":[{"type":"text","text":"Latest on status.example.com"},{"type":"text","text":"Friday evening"}]}]""", caps = caps), null).single()
+        assertEquals("Latest on status.example.com. Friday evening", CardResolve.labelOf(tile))
+        assertEquals(listOf(tile), CardResolve.tappable(listOf(tile)))
+    }
 }

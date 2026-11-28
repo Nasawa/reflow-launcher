@@ -2053,7 +2053,7 @@ right away instead of waiting for the next poll. It doesn't ask the agent for ne
   reload. Reload never resets the stale clock, because only a new `updatedAt` does that.
 - **Rate:** one re-read per widget every 2 s at most (the §5 poll interval). Extra taps in that window do nothing. A
   missing or unreadable file follows the data states above (last values kept, ▲, `status.json` warning).
-- TalkBack: the button reads `<Label>, button`. A tile with a reload tap adds the custom action `Reload`.
+- TalkBack: the button reads `<Label>, button`. A tile with a reload tap adds the custom action `Reload data`.
 
 ### 17.10 Phone → tablet (and any span change)
 The same `launcher.json` syncs to a tablet. Cells are bigger there, up to the §1.5 cap (144 dp wide, 1.25 : 1), and the grid is the file's (Q-D4, Q-L1).
@@ -2289,7 +2289,7 @@ to expand. Each http entry stays in full and gets its own note line under the li
 | `card_stale_a11y` | `stale` | — | A · S3 | Appended to `as of` when stale |
 | `reload_in_progress` | `Reloading…` | — | R · S3 | Header while re-reading |
 | `reload_a11y_updated` / `reload_a11y_same` | `Updated` / `No new data` | — | A · S3 | Polite announcement after reload |
-| `reload_action_a11y` | `Reload` | — | A · S3 | Custom action on a tile with a reload tap |
+| `reload_action_a11y` / `widget_action_reload` | `Reload data` | — | A / R · S3 | Custom action on a tile with a reload tap; item sheet row (only when the card declares `ui.reload`) |
 | `tap_link_blocked` | `This link isn't allowed for this widget.` | — | R · S3 | Snackbar, 4 s, no action. **Only** for a blocked scheme or user info in the URL |
 | `tap_link_empty` | `This link has no address yet.` | — | R · S3 | Snackbar, 4 s, when the `{data:…}` link is empty |
 | `open_confirm_title` | `Open %1$s?` | 1 = host (punycode form) | R · S3 | Link confirm sheet title; also its pane title |
@@ -2378,25 +2378,29 @@ What the renderer does where §17.7–17.9 and `reflow-widgets.md` §4 don't pin
 - **Auto surface.** Light theme: the theme surface at 90 %; dark: `#121218` at 90 %. Tone colours (`accent`, `ok`, `warn`, `error`, `muted`) have a light and a dark value (lightened on a dark surface or the wallpaper); the contrast warnings use whichever theme the phone is in.
 - **Scrim.** The default scrim is drawn only when the next layer above the picture is `content`: light = card surface at 60 %, dark = black at 45 %. Opacity above `content` is capped at 0.6. While a picture is loading or has failed, the card surface shows and no scrim is drawn.
 - **Overflow** is decorative ink: 25 % past each edge at most, never tappable or focusable, drawn under neighbouring cards, inside the page (so it moves with a swipe) and clipped to the pager slot, so it never reaches the title bar, dock, rail, banner, page label, page indicator or system bars. The card's rounded shape is the hit area, so a tap in a rounded corner goes to what is under it.
-- **Contrast** (phone-only, `status.json`, never `validate.py`): text, metric, list and button need 4.5:1; icon and progress 3:1; measured over the scrim colour over the surface when a scrim is drawn, and on both white and black wallpaper for a translucent surface. Not measured for `surface: "none"`. Wording reuses the title-bar sentence: `elements[N].<path>.color[.dark|.light]: contrast 3.2:1 on the backdrop (4.5:1 recommended), checked on this phone in dark theme. Shown anyway.` ◇
+- **Contrast** (phone-only, `status.json`, never `validate.py`, and not the title-bar §15 sentence): text, metric, list and button need 4.5:1; icon and progress 3:1; measured over the scrim colour over the surface when a scrim is drawn, and on both white and black wallpaper for a translucent surface. Not measured for `surface: "none"`. Wording: `elements[N].<path>.color[.dark|.light]: contrast 3.2:1 on the card surface or scrim (4.5:1 recommended), checked on this phone in dark theme, so it's shown anyway. Use a colour that meets 4.5:1, or change the surface or a picture layer's scrim.` Use `3:1` in both spots for an `icon` or `progress`. Say `in light theme` when the light theme is showing.
 - **Links.** `https:` with no `//` is treated as unparseable (`warn_tap_scheme`). A refused tap also writes its `warn_tap_*` line to `status.json`, and a later good tap on the same link clears it. A link opens only as `Intent(ACTION_VIEW, uri)` with `CATEGORY_BROWSABLE` (never `Intent.parseUri`).
 - **Glyphs.** `icon` names draw from a built-in set of 12 shapes; any other name draws a ring. `{ "app": "<package>" }` icons come from the package manager.
 
-New strings (R = `strings.xml`, A = TalkBack only; ◇ = Pragma to confirm):
+New strings (R = `strings.xml`, A = TalkBack only; Pragma #377):
 | Resource | English | Where |
 |---|---|---|
 | `card_as_of` / `card_stale` | `as of %1$s` / `as of %1$s · stale` | R · header caption |
 | `card_stale_a11y` / `card_stale_as_of_a11y` | `stale` / `stale, as of %1$s` | A · header or corner marker |
 | `reload_in_progress` | `Reloading…` | R · header caption |
 | `reload_a11y_updated` / `reload_a11y_same` | `Updated` / `No new data` | A · polite, after a reload |
-| `reload_action_a11y` / `widget_action_reload` | `Reload` | A custom action · R sheet row (shown only when the card declares `ui.reload`) |
+| `reload_action_a11y` / `widget_action_reload` | `Reload data` | A custom action · R sheet row (shown only when the card declares `ui.reload`) |
 | `tap_link_blocked` / `tap_link_empty` | the §17.13 snackbar copy | R · refused link |
 | `open_confirm_title` / `_from` / `_url_a11y` / `_always` / `_open` / `_cancel` | `Open %1$s?` / `From "%1$s"` / `Address: %1$s` / `Always allow %1$s` / `Open` / `Cancel` | R · link confirm sheet |
 | `card_button_a11y` | `%1$s, button` | A |
 | `card_list_a11y` / `_unlabelled`, `card_list_items` | `%1$s, list, %2$s` / `List, %1$s` / `1 item`, `%d items` | A (the §17.9 table's `Unhealthy monitors, list, 1 item.` pattern) |
-| `card_percent_a11y` / `_unlabelled` | `%1$s, %2$d percent` / `%1$d percent` | A ◇ |
+| `card_percent_a11y` / `_unlabelled` | `%1$s, %2$d percent` / `%1$d percent` | A (the §17.9 table's `ctx, 18 percent` pattern) |
 | `card_more` / `card_list_empty` | `+%1$d more` / `Nothing to show` | R (§17.9 table) |
-| `card_more_a11y` | `%1$d more` | A ◇ |
+| `card_more_a11y` | one `%d more item`, other `%d more items` | A plurals; `Words.more()` / `EnglishWords` return this form |
+| `card_hidden_a11y` | `%1$s, not shown` | A; `%1$s` is the label, not the button form. Dropped tappable nodes are joined onto the content region with `. ` (e.g. `All monitors are up. Open blog, not shown`) |
+
+TalkBack keeps the title and the summary as separate nodes: the root is `card_a11y` (`%1$s, widget`), then the content region is the `summary` when it is set (otherwise the nodes in order), then `stale, as of 08:38` (or `stale`) on the header or the corner marker. They are not joined into one string.
+
 
 ## Open questions for Christopher
 
