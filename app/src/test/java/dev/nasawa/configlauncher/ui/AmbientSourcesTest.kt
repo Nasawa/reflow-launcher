@@ -161,7 +161,9 @@ class AmbientSourcesTest {
         p.sticky = Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_LEVEL, 63).putExtra(BatteryManager.EXTRA_SCALE, 100)
             .putExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_CHARGING)
         val s = AmbientSources(p)
-        assertNull("nothing before start", s.values.value.batteryPercent)
+        // Before start(), and so before first composition: the constructor already applied the sticky intent.
+        assertEquals(63, s.values.value.batteryPercent)
+        assertTrue(s.values.value.charging)
         s.start()
         // No receiver has delivered anything yet: the value is already there.
         assertEquals(63, s.values.value.batteryPercent)
@@ -199,6 +201,23 @@ class AmbientSourcesTest {
     private class Owner : LifecycleOwner {
         val registry = LifecycleRegistry.createUnsafe(this)
         override val lifecycle: Lifecycle get() = registry
+    }
+
+    @Test fun firstCompositionAlreadyHasTheStickyBatteryBeforeStart() {
+        val p = Fake()
+        p.sticky = Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_LEVEL, 47).putExtra(BatteryManager.EXTRA_SCALE, 100)
+            .putExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_DISCHARGING)
+        val s = AmbientSources(p); val owner = Owner()
+        owner.registry.currentState = Lifecycle.State.CREATED
+        var first: Int? = Int.MIN_VALUE
+        rule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                val v by rememberAmbientValues(s)
+                SideEffect { if (first == Int.MIN_VALUE) first = v.batteryPercent }
+            }
+        }
+        assertEquals("the first composition must not flash —%", 47, first)
+        assertTrue("created but not started: no receiver", p.live.isEmpty())
     }
 
     @Test fun composeStartsAndStopsWithTheLifecycleAndOnlyRedrawsOnAChange() {

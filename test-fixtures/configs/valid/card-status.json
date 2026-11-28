@@ -3,50 +3,12 @@
   "revision": 1,
   "grid": {
     "columns": 4,
-    "rows": 12
+    "rows": 5
   },
   "pages": [
     {
       "id": "home",
-      "title": "Home",
-      "items": [
-        {
-          "id": "a-settings",
-          "type": "app",
-          "package": "com.android.settings",
-          "x": 0,
-          "y": 0
-        },
-        {
-          "id": "s-chrome-incognito",
-          "type": "shortcut",
-          "package": "com.android.chrome",
-          "shortcutId": "incognito-tab",
-          "label": "Incognito",
-          "x": 1,
-          "y": 0
-        },
-        {
-          "id": "f-tools",
-          "type": "folder",
-          "label": "Tools",
-          "items": [
-            {
-              "id": "a-calc",
-              "type": "app",
-              "package": "com.google.android.calculator"
-            },
-            {
-              "id": "a-clock",
-              "type": "app",
-              "package": "com.google.android.deskclock",
-              "activity": "com.android.deskclock.DeskClock"
-            }
-          ],
-          "x": 2,
-          "y": 0
-        }
-      ]
+      "items": []
     }
   ],
   "dock": [
@@ -81,7 +43,7 @@
       "requires": 6,
       "page": "home",
       "x": 0,
-      "y": 2,
+      "y": 0,
       "w": 4,
       "h": 5,
       "minSpan": {

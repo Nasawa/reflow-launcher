@@ -32,9 +32,11 @@ The working folder contains `launcher.json` (usually with `.configlauncher/` bes
 Root `elements[]` entry, not a page item: `{"id": "w-…", "type": "appWidget", "requires": 5, "page", "x", "y", "w", "h", "content": {"provider": {"package", "class"}}}`, optional `enabled`, `content.label` (≤ 40), `content.profile` (`personal` | `work`). Cells inside the grid, no overlap with items or elements. No `style` (rejected). Never invent a provider: use `widgets[]` in `apps.json` (`package`, `class`, `label`, `size` = default cells on this phone's grid, `minSize`, `maxSize`, `resize`, `configure`) and take `w`/`h` from `size`. The phone binds it silently when Android allows and no setup screen is needed; otherwise it shows `Tap to set up`. `status.json` `appWidgets` maps element ID → `bound` | `needsSetup` | `needsConfig` | `notInstalled` | `unsupported` | `failed`; setup states are fixed on the phone, not in the file. Size warnings use the current cell size, so landscape-only warnings after a rotation need no change. Older app versions skip it with an "Update the app" warning and keep its cells.
 
 ## Dashboard cards
-A `card` is a read-only readout in the root `elements` array (`requires` 6), drawn from a data file you write. The rules (shape, nodes, tokens, capabilities, limits) are in the folder's `AGENTS.md`; this section has the worked examples.
+A `card` is a read-only readout in the root `elements` array (`requires` 6), drawn from a data file you write. The rules (shape, nodes, tokens, capabilities, limits) are in the folder's `AGENTS.md`; this section has the worked examples. Cards only show in debug builds for now: a release build shows `Cards arrive in a later version` and a status.json warning, and the card stays in the file, until a later version turns them on.
 
-**Where files go.** The data file is `.configlauncher/widgets-data/<card id>.json` (UTF-8 object, `updatedAt` at the root, at most 256 KiB). Pictures go in `.configlauncher/widgets-data/<card id>/` (PNG, JPEG or WebP, still, at most 1 MiB and 2048 px; names of up to 80 ASCII letters, numbers, dashes, underscores and dots, never two dots in a row, starting with a letter or number). Commit `widgets-data/` with the layout: it is yours, unlike `status.json` and `apps.json`.
+**Where files go.** Create `.configlauncher/widgets-data/` first (it isn't there yet on a fresh folder). Write the data file before the card in `launcher.json`, or the phone warns that the data file is missing. The data file is `.configlauncher/widgets-data/<card id>.json` (UTF-8 object, `updatedAt` at the root, at most 256 KiB). Pictures are files you add (the phone doesn't create them) in `.configlauncher/widgets-data/<card id>/` (PNG, JPEG or WebP, still, at most 1 MiB and 2048 px; names of up to 80 ASCII letters, numbers, dashes, underscores and dots, never two dots in a row, starting with a letter or number). Commit `widgets-data/` with the layout: it is yours, unlike `status.json` and `apps.json`.
+
+The examples below each fit the default 4×5 grid and use separate pages so they don't overlap. Add that page if it isn't in the file, or place the card in a free cell on an existing page.
 
 **Write temp-then-rename.** Write `.<name>.tmp` (or `<name>.tmp`) in the same folder, then rename it over the real name. Never write the final name in place. The phone ignores names that start with `.` or end in `.tmp` or `.part`, and keeps the last good values or picture if a file is half-written or can't be read. Do the same for every picture.
 
@@ -45,7 +47,7 @@ A card with `source` and `ui.openUrl`: a tap on a link under `status.example.com
 ```json
 {
   "id": "w-status", "type": "card", "requires": 6,
-  "page": "home", "x": 0, "y": 2, "w": 4, "h": 5,
+  "page": "home", "x": 0, "y": 0, "w": 4, "h": 5,
   "minSpan": { "w": 2, "h": 2 },
   "title": "Example Co", "author": "agent",
   "source": "https://status.example.com",
@@ -94,7 +96,7 @@ Pictures `sticker-idle.webp` (the `default`) and `sticker-brain_full.webp` go in
 ```json
 {
   "id": "w-usage", "type": "card", "requires": 6,
-  "page": "home", "x": 0, "y": 8, "w": 4, "h": 3,
+  "page": "usage", "x": 0, "y": 0, "w": 4, "h": 3,
   "title": "Agent usage", "author": "agent",
   "header": false,
   "surface": { "color": "#0F6E6E" },
@@ -137,7 +139,7 @@ Its data file, `.configlauncher/widgets-data/w-usage.json`:
 The phone supplies `{time}`, `{date}`, `{battery}`, `{batteryFraction}`, `{batteryState}` (`charging`, `full`, `low`, `not charging` when plugged in but not taking charge, or empty when unplugged) and `{nextAlarm}`. Parts that resolve empty aren't drawn, and `{token|default:text}` fills an empty phone value. A summary is one sentence for TalkBack and doesn't repeat the title.
 ```json
 {
-  "id": "w-battery", "type": "card", "requires": 6, "page": "home", "x": 2, "y": 2, "w": 2, "h": 2,
+  "id": "w-battery", "type": "card", "requires": 6, "page": "battery", "x": 0, "y": 0, "w": 2, "h": 2,
   "title": "Battery",
   "summary": "{battery} percent, {batteryState}",
   "layouts": {
@@ -151,7 +153,7 @@ The phone supplies `{time}`, `{date}`, `{battery}`, `{batteryFraction}`, `{batte
 ```
 ```json
 {
-  "id": "w-search", "type": "card", "requires": 6, "page": "home", "x": 0, "y": 7, "w": 4, "h": 1,
+  "id": "w-search", "type": "card", "requires": 6, "page": "search", "x": 0, "y": 0, "w": 4, "h": 1,
   "title": "Search", "header": false, "summary": "Search apps",
   "capabilities": [ { "kind": "ui.openDrawer" } ],
   "layouts": {

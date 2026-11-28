@@ -63,11 +63,15 @@ class AmbientSources(private val platform: AmbientPlatform) {
 
     val registered: Boolean get() = undo.isNotEmpty()
 
+    init {
+        // First composition can run before start()'s effect; read the sticky now so the card doesn't flash "—%".
+        platform.batteryNow()?.let(::onBattery)
+    }
+
     fun start() {
         if (registered) return
         state.update { it.copy(nextAlarm = platform.nextAlarm()) }
-        // The first reading comes now, not when the registered receiver's sticky delivery reaches the main looper
-        // a frame or more later (a cold first launch drew "—" for about 1.5 s).
+        // Re-read on start too: after a stop, broadcasts were missed and the first composition already happened.
         platform.batteryNow()?.let(::onBattery)
         undo = listOf(
             platform.register(Intent.ACTION_BATTERY_CHANGED, ::onBattery),

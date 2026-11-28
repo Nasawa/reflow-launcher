@@ -763,10 +763,20 @@ class AgentKitDocs(unittest.TestCase):
     def snippets(self, rel):
         return [json.loads(m.group(1)) for m in self.FENCE.finditer((ROOT / rel).read_text())]
 
-    @staticmethod
-    def wrap(card):
-        return json.dumps({"schemaVersion": 1, "revision": 1, "grid": {"columns": 4, "rows": 12},
-                           "pages": [{"id": "home", "items": []}], "elements": [card]}).encode()
+    @classmethod
+    def default_grid(cls):
+        """The app's default grid, from `Grid`'s parameter defaults in LauncherConfig.kt."""
+        src = (ROOT / "app/src/main/java/dev/nasawa/configlauncher/model/LauncherConfig.kt").read_text()
+        m = re.search(r"data class Grid\(val columns: Int = (\d+), val rows: Int = (\d+)\)", src)
+        assert m, "Grid defaults not found in LauncherConfig.kt"
+        return {"columns": int(m.group(1)), "rows": int(m.group(2))}
+
+    @classmethod
+    def wrap(cls, card, grid=None):
+        grid = grid or cls.default_grid()
+        page = card.get("page", "home")
+        return json.dumps({"schemaVersion": 1, "revision": 1, "grid": grid,
+                           "pages": [{"id": page, "items": []}], "elements": [card]}).encode()
 
     @staticmethod
     def data_paths(card):
@@ -814,6 +824,19 @@ class AgentKitDocs(unittest.TestCase):
                 for host in re.findall(r"https?://([^/\"\s]+)", m.group(1)):
                     self.assertTrue(host == "example.com" or host.endswith(".example.com"), f"{rel}: {host}")
 
+    def test_skill_cards_fit_the_default_grid_together_without_overlapping(self):
+        cards = [s for s in self.snippets(self.FILES[1]) if s.get("type") == "card"]
+        self.assertGreaterEqual(len(cards), 4)
+        grid = self.default_grid()
+        self.assertEqual({"columns": 4, "rows": 5}, grid)
+        pages = {}
+        for c in cards:
+            page = c.get("page", "home")
+            pages.setdefault(page, {"id": page, "items": []})
+        doc = {"schemaVersion": 1, "revision": 1, "grid": grid, "pages": list(pages.values()), "elements": cards}
+        _, errs = V.validate(json.dumps(doc).encode())
+        self.assertEqual([], errs, errs)
+
     def test_the_kit_carries_the_write_rule_the_files_the_ha_advice_and_the_readme_line(self):
         agents, skill = ((ROOT / f).read_text() for f in self.FILES)
         for text in (agents, skill):
@@ -822,10 +845,48 @@ class AgentKitDocs(unittest.TestCase):
             self.assertIn(".configlauncher/widgets-data/<card id>/", text)
             self.assertIn("non-admin", text)
             self.assertIn("x-", text)
+            self.assertIn("Cards only show in debug builds for now", text)
+            self.assertIn("Cards arrive in a later version", text)
+            self.assertIn("Create `.configlauncher/widgets-data/` first", text)
+            self.assertIn("Write the data file before the card", text)
+            self.assertIn("files you add (the phone doesn't create them)", text)
         self.assertIn('auth: [{ "secret": "ha", "as": "bearer" }]', skill)
         self.assertIn("Settings, People, add a non-admin user", skill)
         self.assertIn("anything inside `.configlauncher/` except `widgets-data/`", agents)
         self.assertIn("Do commit `.configlauncher/widgets-data/`", (ROOT / "README.md").read_text())
+
+
+class StandaloneValidate(unittest.TestCase):
+    """AGENTS.md tells agents to download scripts/validate.py on its own."""
+
+    def test_downloaded_script_does_not_crash_when_jsonschema_is_installed_but_the_schema_file_is_missing(self):
+        doc = '{"schemaVersion": 1, "pages": [{"id": "home", "items": []}]}\n'
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            (d / "validate.py").write_bytes((HERE / "validate.py").read_bytes())
+            (d / "launcher.json").write_text(doc)
+            r = subprocess.run([sys.executable, str(d / "validate.py"), str(d / "launcher.json")],
+                               cwd=d, capture_output=True, text=True)
+            self.assertNotIn("FileNotFoundError", r.stdout + r.stderr)
+            self.assertNotIn("Traceback", r.stdout + r.stderr)
+            self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+            self.assertIn("valid", r.stdout)
+            try:
+                import jsonschema  # noqa: F401
+                self.assertIn("schema file not found", r.stderr)
+            except ImportError:
+                pass
+        # The same path through the imported module, with SCHEMA forced missing.
+        old = V.SCHEMA
+        try:
+            V.SCHEMA = pathlib.Path("/no/such/schema/launcher-config.v1.schema.json")
+            self.assertFalse(V.SCHEMA.is_file())
+            self.assertIsNone(V.schema_errors({"schemaVersion": 1, "pages": [{"id": "home", "items": []}]}))
+            tree, errs = V.validate(doc.encode(), use_schema=True)
+            self.assertEqual([], errs)
+            self.assertIsNotNone(tree)
+        finally:
+            V.SCHEMA = old
 
 
 if __name__ == "__main__":

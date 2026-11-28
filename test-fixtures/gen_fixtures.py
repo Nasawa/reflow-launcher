@@ -219,7 +219,7 @@ add(I,'card-tap-undeclared.json',m(els(_card(layouts={'1x1':[{'type':'button','l
     'invalid, B2: a tap needs its capability on the same card','kotlin','dynamic-widgets.md §4','#137')
 
 # #360 RW-1: M1 readout keys at FL_CARDS_READOUT (6). Drawing / loading / evaluation are later issues.
-_status = {'id':'w-status','type':'card','requires':6,'page':'home','x':0,'y':2,'w':4,'h':5,'minSpan':{'w':2,'h':2},
+_status = {'id':'w-status','type':'card','requires':6,'page':'home','x':0,'y':0,'w':4,'h':5,'minSpan':{'w':2,'h':2},
     'title':'Example Co','author':'agent','source':'https://status.example.com',
     'capabilities':[{'kind':'data.file'},{'kind':'ui.reload'},{'kind':'ui.openUrl'}],'data':{'staleAfter':'PT30M'},
     'layouts':{'2x2':[{'type':'metric','label':'Monitors','value':'{data:monitors.summary}','status':'{data:monitors.status}'}],
@@ -236,7 +236,7 @@ _status = {'id':'w-status','type':'card','requires':6,'page':'home','x':0,'y':2,
                    {'type':'row','children':[
                      {'type':'text','text':'{data:unhealthy.text}','status':'{data:unhealthy.status}','weight':1},
                      {'type':'text','text':'{data:monitors.summary}','align':'end'}]}]}]}}
-_usage = {'id':'w-usage','type':'card','requires':6,'page':'home','x':0,'y':8,'w':4,'h':3,'title':'Agent usage','author':'agent',
+_usage = {'id':'w-usage','type':'card','requires':6,'page':'usage','x':0,'y':0,'w':4,'h':3,'title':'Agent usage','author':'agent',
     'header':False,'surface':{'color':'#0F6E6E'},
     'layers':[{'kind':'picture','src':'sticker-{data:state}.webp','default':'sticker-idle.webp','fit':'fixed','width':0.4,
                'align':'bottom','offset':{'x':0,'y':0.15},'overflow':True,'opacity':0.8,'scrim':'none'},{'kind':'content'}],
@@ -253,8 +253,12 @@ _usage = {'id':'w-usage','type':'card','requires':6,'page':'home','x':0,'y':8,'w
         {'type':'text','role':'caption','font':'mono','align':'end','text':'status: {data:state|default:unknown}'}]}}
 def _grid12(c):
     c['grid']={'columns':4,'rows':12}
-add(V,'card-status.json',m(lambda c:(_grid12(c), els(_status)(c))),'valid: reflow-widgets.md §8.1 Example Co status card at FL_CARDS_READOUT','both','reflow-widgets.md §8.1','#360')
-add(V,'card-usage.json',m(lambda c:(_grid12(c), els(_usage)(c))),'valid: reflow-widgets.md §8.2 M1 Agent usage card at FL_CARDS_READOUT','both','reflow-widgets.md §8.2','#360')
+def _card_example(c, el):
+    c['grid']={'columns':4,'rows':5}
+    c['pages']=[{'id': el['page'], 'items': []}]
+    els(el)(c)
+add(V,'card-status.json',m(lambda c:_card_example(c,_status)),'valid: reflow-widgets.md §8.1 Example Co status card at FL_CARDS_READOUT','both','reflow-widgets.md §8.1','#360')
+add(V,'card-usage.json',m(lambda c:_card_example(c,_usage)),'valid: reflow-widgets.md §8.2 M1 Agent usage card at FL_CARDS_READOUT','both','reflow-widgets.md §8.2','#360')
 add(V,'card-header-false-openurl.json',m(els(_card(requires=6, header=False, capabilities=[{'kind':'ui.openUrl'}]))),'valid with a warning: header false is ignored because the card opens links','both','reflow-widgets.md §4.5','#360')
 add(V,'card-header-false-surface-none.json',m(els(_card(requires=6, header=False, surface='none'))),'valid with a warning: surface none cannot pair with header false, default surface is kept','both','reflow-widgets.md §4.5','#360')
 add(V,'card-surface-none-short.json',m(els(_card(requires=6, h=1, surface='none'))),'valid with a warning: surface none needs the header row, a 1-row card has no room, default surface is used','both','ux.md §17.9','#362')

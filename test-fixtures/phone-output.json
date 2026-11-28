@@ -667,7 +667,7 @@
     "canonicalSha256": "a21a5efcca2d001e5aadd42d35c7f32631ef6ff2fad6725a1326d07fb1945d8e"
   },
   "valid/card-status.json": {
-    "canonicalSha256": "82420983149c04c24c5e8e88c44d414109120c9438104682cf80f64142c650cc"
+    "canonicalSha256": "1170e2a95fe7325768e4646cc7b6eb90448ba90dbd672379fa47ff4f6e1fdf5f"
   },
   "valid/card-surface-none-short.json": {
     "canonicalSha256": "293fcc812857e5e25bbad29fadb988e37de7514afb6860b445f8f5a5f48669e9",
@@ -676,7 +676,7 @@
     ]
   },
   "valid/card-usage.json": {
-    "canonicalSha256": "e2c8b9368990420a8cb0677f22d6be8197501d6adc927408a6c335f4650a21b5"
+    "canonicalSha256": "4f98b7aa89ee88d4bd4f7bd74d1e40e7c291f10cefcc728346d56097b89fa952"
   },
   "valid/drawer-rules-key-order.json": {
     "canonicalSha256": "44d8f9807adf1cea56c04b3ff8f311e9e6fd6f385007f40558ad1603f753f07e"
