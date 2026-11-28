@@ -53,9 +53,10 @@ class CardChromeTest {
         assertEquals(CardChrome.Surface.Auto, CardChrome.surface(spec(none), headerFits = false))
     }
 
-    @Test fun surfaceNoneOnAHeaderlessCardWithLinksKeepsNoneBecauseTheHeaderIsForcedOn() {
+    @Test fun surfaceNoneWithHeaderFalseKeepsTheDefaultSurfaceEvenWhenTheHeaderIsForcedOn() {
         val s = spec(""","surface":"none","header":false""", caps = """[{"kind":"ui.openUrl"}]""")
-        assertEquals(CardChrome.Surface.None, CardChrome.surface(s))
+        assertTrue(CardChrome.headerShown(s))
+        assertEquals(CardChrome.Surface.Auto, CardChrome.surface(s))
     }
 
     @Test fun customSurfaceIsAllowedOnAHeaderlessCard() {

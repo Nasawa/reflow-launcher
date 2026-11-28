@@ -944,6 +944,20 @@
     "note": "#360"
   },
   {
+    "file": "valid/card-surface-none-short.json",
+    "expect": "valid with a warning: surface none needs the header row, a 1-row card has no room, default surface is used",
+    "layer": "both",
+    "ref": "ux.md §17.9",
+    "note": "#362"
+  },
+  {
+    "file": "valid/card-below-minspan.json",
+    "expect": "valid with a warning: span below minSpan still renders at its own span",
+    "layer": "both",
+    "ref": "ux.md §17.10",
+    "note": "#362"
+  },
+  {
     "file": "valid/card-auto-scrim.json",
     "expect": "valid with a warning: default scrim on a picture directly under content",
     "layer": "both",

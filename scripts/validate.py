@@ -1610,6 +1610,11 @@ class Card:
         return n
 
     @staticmethod
+    def _int_of(o, k):
+        n = Card._num_of(o, k)
+        return int(n) if n is not None and n == int(n) else None
+
+    @staticmethod
     def _num_of(o, k):
         v = o.get(k)
         if isinstance(v, bool) or not isinstance(v, Num):
@@ -2144,6 +2149,15 @@ class Card:
             out.append(f'{path}.header: false is ignored because this card opens links or needs your OK, so the header is shown.')
         if header_false and o.get("surface") == "none":
             out.append(f'{path}.surface: "none" can\'t be used with header: false, so the default card surface was used.')
+        # ux.md §17.9: `none` needs the full header row, and a 1-row card has no room for it.
+        if not header_false and o.get("surface") == "none" and Card._int_of(o, "h") == 1:
+            out.append(f'{path}.surface: "none" needs room for the header row, so the default card surface was used.')
+        # ux.md §17.10: a span under the declared minimum still renders, at its own span, with the §16.5 cue.
+        ms = o.get("minSpan")
+        if isinstance(ms, dict):
+            mw, mh, w, h = (Card._int_of(ms, "w"), Card._int_of(ms, "h"), Card._int_of(o, "w"), Card._int_of(o, "h"))
+            if None not in (mw, mh, w, h) and (w < mw or h < mh):
+                out.append(f"{path}: span {w}\u00d7{h} is below this widget's minimum {mw}\u00d7{mh}. Shown at {w}\u00d7{h} anyway.")
         arr = o.get("layers")
         if isinstance(arr, list):
             if len(arr) > Card.MAX_LAYERS:

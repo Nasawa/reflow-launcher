@@ -626,6 +626,12 @@
       "elements[0].layers[0]: a picture is right under content, so a default scrim was added to keep text readable. Set this layer's scrim to choose it, or \"none\" to turn it off."
     ]
   },
+  "valid/card-below-minspan.json": {
+    "canonicalSha256": "8cbf402c8b5b6b95aa13d084fbfba42ba108152c18cda49a6c00dbf45be4ce68",
+    "warnings": [
+      "elements[0]: span 2×1 is below this widget's minimum 3×2. Shown at 2×1 anyway."
+    ]
+  },
   "valid/card-example.json": {
     "canonicalSha256": "67129b67cd3d5f2dc3fcfe80a1aad16dc6e79bd4d5dd84dd9b220b711543aed5"
   },
@@ -646,6 +652,12 @@
   },
   "valid/card-status.json": {
     "canonicalSha256": "82420983149c04c24c5e8e88c44d414109120c9438104682cf80f64142c650cc"
+  },
+  "valid/card-surface-none-short.json": {
+    "canonicalSha256": "293fcc812857e5e25bbad29fadb988e37de7514afb6860b445f8f5a5f48669e9",
+    "warnings": [
+      "elements[0].surface: \"none\" needs room for the header row, so the default card surface was used."
+    ]
   },
   "valid/card-usage.json": {
     "canonicalSha256": "e2c8b9368990420a8cb0677f22d6be8197501d6adc927408a6c335f4650a21b5"

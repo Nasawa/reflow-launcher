@@ -440,6 +440,15 @@ object Card : Elements.ElementType {
             out += """$path.header: false is ignored because this card opens links or needs your OK, so the header is shown."""
         if (headerFalse && (o["surface"] as? JsonPrimitive)?.content == "none")
             out += """$path.surface: "none" can't be used with header: false, so the default card surface was used."""
+        // ux.md §17.9: `none` needs the full header row, and a 1-row card has no room for it.
+        if (!headerFalse && (o["surface"] as? JsonPrimitive)?.takeIf { it.isString }?.content == "none" && intOf(o, "h") == 1)
+            out += """$path.surface: "none" needs room for the header row, so the default card surface was used."""
+        // ux.md §17.10: a span under the declared minimum still renders, at its own span, with the §16.5 cue.
+        (o["minSpan"] as? JsonObject)?.let { m ->
+            val mw = intOf(m, "w"); val mh = intOf(m, "h"); val w = intOf(o, "w"); val h = intOf(o, "h")
+            if (mw != null && mh != null && w != null && h != null && (w < mw || h < mh))
+                out += "$path: span ${w}×${h} is below this widget's minimum ${mw}×${mh}. Shown at ${w}×${h} anyway."
+        }
         (o["layers"] as? JsonArray)?.let { arr ->
             if (arr.size > MAX_LAYERS)
                 out += "$path.layers: has ${arr.size} layers, so the last ${arr.size - MAX_LAYERS} were skipped. A card can have at most $MAX_LAYERS."
@@ -526,6 +535,8 @@ object Card : Elements.ElementType {
     /** Exact sentence for a decode / size failure (#363 will emit it). */
     fun imageBadWarning(path: String, fileName: String) =
         """$path: "$fileName" can't be shown (too big, or not a PNG, JPEG or WebP), so the layer was skipped."""
+
+    private fun intOf(o: JsonObject, k: String): Int? = (o[k] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toIntOrNull()
 
     private fun numOf(o: JsonObject, k: String): Double? {
         val p = o[k] as? JsonPrimitive ?: return null

@@ -44,7 +44,8 @@ object CardChrome {
         CardSpec.Surface.Auto -> Surface.Auto
         is CardSpec.Surface.Custom -> Surface.Custom(s.color, s.opacity)
         CardSpec.Surface.None ->
-            if (headerShown(spec) && spec.h > 1 && headerFits) Surface.None else Surface.Auto
+            // `header: false` + `none` keeps the default surface even when the header is forced on (a card that opens links).
+            if (spec.headerKey && spec.h > 1 && headerFits) Surface.None else Surface.Auto
     }
 
     /** Stale means: the data says when it was written and `staleAfter` has passed, or the file is missing or unreadable. */

@@ -748,7 +748,7 @@ class ConfigEngine(
     }
 
     private fun phoneWarnings(): List<String> =
-        phoneTheme?.let { (dark, colors) -> statusConfig?.let { c -> Elements.phoneWarnings(c, dark) { colors[it] } } }.orEmpty() + listOfNotNull(titleBarFit)
+        phoneTheme?.let { (dark, colors) -> statusConfig?.let { c -> Elements.phoneWarnings(c, dark) { colors[it] } + dev.nasawa.configlauncher.card.CardContrast.warnings(c, dark) { colors[it] } } }.orEmpty() + listOfNotNull(titleBarFit)
 
     private var titleBarFit: String? = null
 
