@@ -1,0 +1,227 @@
+package dev.nasawa.configlauncher.ui
+
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.Uri
+import android.os.BatteryManager
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.nasawa.configlauncher.R
+import dev.nasawa.configlauncher.card.CardChrome
+import dev.nasawa.configlauncher.card.CardLinks
+import dev.nasawa.configlauncher.card.CardResolve
+import dev.nasawa.configlauncher.card.CardSpec
+import dev.nasawa.configlauncher.config.Bindings
+import dev.nasawa.configlauncher.config.Elements
+import dev.nasawa.configlauncher.consent.ConsentStore
+import dev.nasawa.configlauncher.model.LauncherConfig
+import dev.nasawa.configlauncher.store.ConfigEngine
+import dev.nasawa.configlauncher.widgetdata.WidgetDataReader
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
+import java.time.Instant
+import java.time.ZoneId
+import java.util.Locale
+
+/** #362 RW-2 link confirm sheet input: the tap that needs asking about. */
+class LinkAsk(val cardId: String, val cardName: String, val ask: CardLinks.Decision.Confirm)
+
+/** What a card tile needs from the phone beyond its data: ambient values that `{battery}`, `{nextAlarm}` and `{time}` read. */
+class CardAmbient(val is24Hour: Boolean, val batteryPercent: Int?, val charging: Boolean, val full: Boolean, val nextAlarm: Instant?, val zone: ZoneId = ZoneId.systemDefault(), val locale: Locale = Locale.getDefault())
+
+/**
+ * #362 RW-2: the state behind the live cards on home: one card's view, its taps (link, app, reload), the confirm sheet,
+ * the refused-tap snackbar and the polite reload announcement. Created once for the home screen by [rememberCardHost];
+ * the clock comes in as [now] (never read here) so tests can pin it.
+ */
+@Stable
+class CardHost internal constructor(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val engine: ConfigEngine,
+    private val consent: ConsentStore?,
+    private val onConsentChanged: () -> Unit = { scope.launch(kotlinx.coroutines.Dispatchers.IO) { engine.consentChanged() } },
+    val pictures: CardPictures = NoPictures,
+    /** At least this long between starting a reload and showing its result (ux.md §17.9: 400 ms). */
+    private val minReloadMs: Long = 400,
+    private val startActivity: (Intent) -> Boolean = { i -> runCatching { context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess },
+) {
+    // State, so a tile that reads them redraws when the file, the data, the tick or the ambient values change.
+    var config by mutableStateOf(LauncherConfig(pages = emptyList()))
+    var snapshots by mutableStateOf<Map<String, WidgetDataReader.Snapshot>>(emptyMap())
+    var now by mutableStateOf(Instant.EPOCH)
+    var ambient by mutableStateOf(CardAmbient(true, null, false, false, null))
+
+    var linkAsk by mutableStateOf<LinkAsk?>(null)
+        private set
+    var snack by mutableStateOf<String?>(null)
+        private set
+    private var reloading by mutableStateOf(emptySet<String>())
+    private var announced by mutableStateOf<Pair<String, String>?>(null)
+
+    private fun element(id: String) = config.elements.orEmpty().firstOrNull { (it["id"] as? JsonPrimitive)?.content == id }
+
+    fun spec(id: String): CardSpec.Spec? = element(id)?.let(CardSpec::parse)
+
+    fun env(id: String): Bindings.Env = Bindings.Env(
+        now = now, zone = ambient.zone, locale = ambient.locale, is24Hour = ambient.is24Hour,
+        data = snapshots[id]?.data?.root, batteryPercent = ambient.batteryPercent, charging = ambient.charging, full = ambient.full, nextAlarm = ambient.nextAlarm,
+    )
+
+    /** The card as it should draw now, or null when it isn't a card this launcher can parse. */
+    fun view(id: String): CardView? {
+        val s = spec(id) ?: return null
+        return CardView(s, env(id), snapshots[id]?.problem == true, id in reloading, announced?.takeIf { it.first == id }?.second)
+    }
+
+    /** The name the long-press sheet and TalkBack use: the card's title, or its element id. */
+    fun name(id: String): String = view(id)?.let { CardChrome.name(it.spec, it.env) } ?: id
+
+    /** `as of 08:38` under the sheet title, or null when the data has no `updatedAt`. */
+    fun asOf(id: String): String? {
+        val v = view(id) ?: return null
+        val f = CardChrome.freshness(v.spec, v.env, v.problem)
+        return f.asOf?.let { context.getString(R.string.card_as_of, CardChrome.clock(it, v.env)) }
+    }
+
+    fun canReload(id: String): Boolean = spec(id)?.hasReload == true
+
+    fun appIcon(pkg: String, px: Int): ImageBitmap? = runCatching { context.packageManager.getApplicationIcon(pkg).toBitmap(px, px).asImageBitmap() }.getOrNull()
+
+    /** A tap on a node of card [id] at [path] (the node's path in its layout). */
+    fun tap(id: String, tap: CardSpec.Tap, path: String) {
+        val spec = spec(id) ?: return
+        if (!CardResolve.allowed(spec, tap)) return
+        when (tap) {
+            CardSpec.Tap.Reload -> reload(id)
+            is CardSpec.Tap.OpenApp -> context.packageManager.getLaunchIntentForPackage(tap.pkg)?.let { startActivity(it) }
+            is CardSpec.Tap.OpenUrl -> link(id, spec, tap.url, path)
+        }
+    }
+
+    private fun link(id: String, spec: CardSpec.Spec, template: String, nodePath: String) {
+        val index = config.elements.orEmpty().indexOfFirst { (it["id"] as? JsonPrimitive)?.content == id }
+        val path = "elements[$index].$nodePath.tap"
+        val key = "$id|$nodePath"
+        when (val d = CardLinks.decide(template, env(id), path, spec.source) { origin -> consent?.isAlwaysAllowed(id, origin) == true }) {
+            is CardLinks.Decision.Refused -> {
+                snack = context.getString(if (d.snackbar == CardLinks.Snackbar.Blocked) R.string.tap_link_blocked else R.string.tap_link_empty)
+                scope.launch { engine.setTapWarning(key, d.warning) }
+            }
+            is CardLinks.Decision.Open -> { scope.launch { engine.setTapWarning(key, null) }; openUrl(d.url) }
+            // One sheet at a time: a second tap while it's open does nothing.
+            is CardLinks.Decision.Confirm -> { scope.launch { engine.setTapWarning(key, null) }; if (linkAsk == null) linkAsk = LinkAsk(id, CardChrome.name(spec, env(id)), d) }
+        }
+    }
+
+    /** `Open` on the confirm sheet: ticking `Always allow` adds the scheme + host to this card's device-local list first. */
+    fun confirmOpen(ask: LinkAsk, always: Boolean) {
+        linkAsk = null
+        if (always) { consent?.alwaysAllow(ask.cardId, ask.ask.alwaysOrigin); onConsentChanged() }
+        openUrl(ask.ask.url)
+    }
+
+    fun cancelOpen() { linkAsk = null }
+
+    /** Only ever `Intent(ACTION_VIEW, uri)` with http or https and CATEGORY_BROWSABLE: never `Intent.parseUri` (reflow-widgets.md §5.1). */
+    private fun openUrl(url: String) {
+        val uri = Uri.parse(url)
+        if (uri.scheme != "https" && uri.scheme != "http") return
+        startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+    }
+
+    fun clearSnack() { snack = null }
+
+    /** `ui.reload`: re-read the data file now. The header shows `Reloading…` for at least [minReloadMs]; extra taps inside the 2 s window do nothing. */
+    fun reload(id: String) {
+        if (id in reloading || !canReload(id)) return
+        reloading = reloading + id
+        scope.launch {
+            val started = System.nanoTime()
+            val r = engine.reloadWidget(id)
+            val left = minReloadMs - (System.nanoTime() - started) / 1_000_000
+            if (left > 0) delay(left)
+            reloading = reloading - id
+            val msg = when (r) {
+                WidgetDataReader.Reload.Updated -> context.getString(R.string.reload_a11y_updated)
+                WidgetDataReader.Reload.Same -> context.getString(R.string.reload_a11y_same)
+                WidgetDataReader.Reload.Ignored -> null
+            }
+            if (msg != null) { announced = id to msg; delay(2000); if (announced?.first == id) announced = null }
+        }
+    }
+}
+
+/** Ambient values read off the phone: the 24-hour setting, the sticky battery state and the next alarm. Read on a slow tick, never on the clock. */
+internal fun readAmbient(c: Context): CardAmbient {
+    val b = c.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+    val level = b?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+    val scale = b?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+    val status = b?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+    val alarm = c.getSystemService(android.app.AlarmManager::class.java)?.nextAlarmClock?.triggerTime?.let { Instant.ofEpochMilli(it) }
+    return CardAmbient(
+        is24Hour = android.text.format.DateFormat.is24HourFormat(c),
+        batteryPercent = if (level >= 0 && scale > 0) level * 100 / scale else null,
+        charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL,
+        full = status == BatteryManager.BATTERY_STATUS_FULL,
+        nextAlarm = alarm,
+    )
+}
+
+/** How often the home screen refreshes `now` and the ambient values while it is showing: `as of` and stale are minute-precise. */
+internal const val CARD_TICK_MS = 30_000L
+
+/**
+ * The card host for the home screen. [config] is the file showing; the host redraws when the data, the config or the
+ * tick changes. [clock] is `Instant::now` in production.
+ */
+@Composable
+fun rememberCardHost(
+    engine: ConfigEngine, consent: ConsentStore?, config: LauncherConfig,
+    pictures: CardPictures = NoPictures, clock: () -> Instant = Instant::now,
+): CardHost {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    val data by engine.widgetData.collectAsStateWithLifecycle()
+    var tick by remember { mutableStateOf(0) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        val job = scope.launch { while (true) { tick++; delay(CARD_TICK_MS) } }
+        onPauseOrDispose { job.cancel() }
+    }
+    val host = remember(engine, consent, pictures) { CardHost(ctx, scope, engine, consent, pictures = pictures) }
+    host.config = config
+    host.snapshots = data
+    // Reading `tick` makes every tick a new `now`.
+    @Suppress("UNUSED_EXPRESSION") tick
+    host.now = remember(tick, data, config) { clock() }
+    host.ambient = remember(tick) { readAmbient(ctx) }
+    return host
+}
+
+/** The refused-link snackbar (4 s, no action, polite so TalkBack says it too). */
+@Composable
+fun CardHost.SnackbarHost(modifier: Modifier = Modifier) {
+    val t = snack ?: return
+    androidx.compose.runtime.LaunchedEffect(t) { delay(SHORT_SNACK_MS); clearSnack() }
+    Snackbar(modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite }) { Text(t) }
+}

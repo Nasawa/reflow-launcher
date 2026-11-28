@@ -100,18 +100,18 @@ class CardChromeTest {
     @Test fun talkBackReadsStaleAsOfAfterTheTitle() {
         val env = CardFixtures.env(updated)
         val f = CardChrome.freshness(spec(data = ""","data":{"staleAfter":"PT15M"}"""), env, false)
-        assertEquals("stale, as of 08:38", CardChrome.staleSpoken(f, env, "stale") { "as of $it" })
+        assertEquals("stale, as of 08:38", CardChrome.staleSpoken(f, env, "stale") { "stale, as of $it" })
     }
 
     @Test fun talkBackReadsJustStaleWithoutUpdatedAt() {
         val env = CardFixtures.env(null)
         val f = CardChrome.freshness(spec(), env, problem = true)
-        assertEquals("stale", CardChrome.staleSpoken(f, env, "stale") { "as of $it" })
+        assertEquals("stale", CardChrome.staleSpoken(f, env, "stale") { "stale, as of $it" })
     }
 
     @Test fun freshCardSaysNothing() {
         val env = CardFixtures.env(updated, now = Instant.parse("2026-10-19T14:40:00Z"))
-        assertNull(CardChrome.staleSpoken(CardChrome.freshness(spec(), env, false), env, "stale") { "as of $it" })
+        assertNull(CardChrome.staleSpoken(CardChrome.freshness(spec(), env, false), env, "stale") { "stale, as of $it" })
     }
 
     @Test fun clockHonoursThe12HourSetting() {

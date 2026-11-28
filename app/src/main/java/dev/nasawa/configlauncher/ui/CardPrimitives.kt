@@ -1,0 +1,372 @@
+package dev.nasawa.configlauncher.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.nasawa.configlauncher.R
+import dev.nasawa.configlauncher.card.CardResolve
+import dev.nasawa.configlauncher.card.CardSizing
+import dev.nasawa.configlauncher.card.CardSpec
+import dev.nasawa.configlauncher.config.Card
+import dev.nasawa.configlauncher.config.Thresholds
+import androidx.compose.ui.res.stringResource
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
+
+/** What a card's nodes need from the card around them: taps, long-press, and how to read dropped content. */
+internal class CardNodeEnv(
+    val onTap: (CardSpec.Tap, String) -> Unit,
+    val onLong: () -> Unit,
+    val appIcon: (String, Int) -> ImageBitmap?,
+)
+
+internal val LocalCardNodeEnv = compositionLocalOf<CardNodeEnv> { error("no CardNodeEnv") }
+
+/** Text of the resolved nodes TalkBack reads as part of the card's content region (not the ones with their own tap). */
+internal fun regionSpoken(nodes: List<CardResolve.R>): List<String> = nodes.flatMap { n ->
+    when {
+        n is CardResolve.Group -> if (n.tap != null) emptyList() else regionSpoken(n.children)
+        n.tap != null -> emptyList()
+        else -> listOfNotNull(n.spoken)
+    }
+}
+
+/** What a tappable node reads, as one string: itself, or all the text inside a tappable container. */
+internal fun nodeSpoken(n: CardResolve.R): String = when (n) {
+    is CardResolve.Group -> CardResolve.flatten(n.children).mapNotNull { it.spoken }.joinToString(". ")
+    else -> n.spoken.orEmpty()
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Modifier.node(r: CardResolve.R): Modifier {
+    val env = LocalCardNodeEnv.current
+    val tap = r.tap ?: return this.clearAndSetSemantics { }
+    val spoken = nodeSpoken(r)
+    val isButton = r is CardResolve.ButtonR
+    return this.combinedClickable(onClick = { env.onTap(tap, r.path) }, onLongClick = env.onLong, role = Role.Button)
+        .clearAndSetSemantics {
+            contentDescription = spoken
+            role = Role.Button
+            onLongClick { env.onLong(); true }
+        }
+}
+
+@Composable
+internal fun CardNodes(nodes: List<CardResolve.R>, vertical: Boolean = true, modifier: Modifier = Modifier) {
+    val m = LocalCardMetrics.current
+    val gap = with(LocalDensity.current) { (if (vertical) m.tokens.gap else m.tokens.gap).dp.roundToPx() }
+    CardFlow(vertical, gap, modifier) {
+        nodes.forEach { r ->
+            Box(Modifier.cardChild(CardChild(r.path, r.priority, if (vertical) null else r.weight ?: if (r is CardResolve.Group || r is CardResolve.ListR) 1 else null,
+                flex = r is CardResolve.ListR && r.maxItems == null))) { CardNode(r) }
+        }
+    }
+}
+
+@Composable
+internal fun CardNode(r: CardResolve.R) {
+    when (r) {
+        is CardResolve.Group -> GroupView(r)
+        is CardResolve.Text -> TextView(r)
+        is CardResolve.Metric -> MetricView(r)
+        is CardResolve.ListR -> ListView(r)
+        is CardResolve.IconR -> IconView(r)
+        is CardResolve.Progress -> ProgressView(r)
+        is CardResolve.ButtonR -> ButtonView(r)
+    }
+}
+
+@Composable
+private fun GroupView(g: CardResolve.Group) {
+    val m = LocalCardMetrics.current
+    val look = LocalCardLook.current
+    when (g.kind) {
+        "row" -> CardNodes(g.children, vertical = false, Modifier.node(g))
+        "tile" -> Box(Modifier.node(g).clip(RoundedCornerShape(m.tokens.radiusTile.dp)).background(look.tileFill).padding(m.tokens.padTile.dp)) {
+            CardNodes(g.children)
+        }
+        else -> CardNodes(g.children, vertical = true, Modifier.node(g))
+    }
+}
+
+// ---- text
+
+@Composable
+internal fun cardStyle(role: CardSizing.Role, color: Color, mono: Boolean = false, weight: FontWeight? = null, align: TextAlign = TextAlign.Unspecified): TextStyle {
+    val m = LocalCardMetrics.current
+    val look = LocalCardLook.current
+    val size = m.sp(role).dp.let { with(LocalDensity.current) { it.toSp() } }
+    return TextStyle(
+        color = color, fontSize = size,
+        fontWeight = weight ?: when (role) { CardSizing.Role.Title, CardSizing.Role.Metric, CardSizing.Role.Display -> FontWeight.SemiBold; else -> FontWeight.Normal },
+        fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
+        textAlign = align, shadow = if (look.onWallpaper) LabelShadow.shadow else null,
+    )
+}
+
+private fun alignOf(a: String) = when (a) { "center" -> TextAlign.Center; "end" -> TextAlign.End; else -> TextAlign.Start }
+
+/** The tone dot (§17.9): a 6 dp circle, plus ▲ for warn and ■ for error so colour is never the only signal. */
+@Composable
+internal fun StatusMark(tone: String, modifier: Modifier = Modifier) {
+    if (tone == CardResolve.NONE) return
+    val look = LocalCardLook.current
+    val m = LocalCardMetrics.current
+    val c = look.tone(tone)
+    Row(modifier.clearAndSetSemantics { }, verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(m.tokens.dot.dp).clip(CircleShape).background(c))
+        val glyph = when (tone) { "warn" -> "▲"; "error" -> "■"; else -> null }
+        if (glyph != null) Text(glyph, Modifier.padding(start = m.tokens.gapS.dp), style = cardStyle(CardSizing.Role.Caption, c))
+    }
+}
+
+@Composable
+private fun TextView(t: CardResolve.Text) {
+    val look = LocalCardLook.current
+    val m = LocalCardMetrics.current
+    val color = look.color(t.color, if (t.role == CardSizing.Role.Caption) look.textSecondary else look.text)
+    val style = cardStyle(t.role, color, t.mono, align = alignOf(t.align))
+    val backdrop = if (look.onWallpaper) LabelBackdrop.modifier(LocalLabelBackdrop.current) else Modifier
+    val hasDot = t.status != CardResolve.NONE
+    if (!hasDot) {
+        Text(t.text, Modifier.fillMaxWidth().then(backdrop).node(t), style = style, maxLines = t.maxLines, overflow = TextOverflow.Ellipsis)
+    } else {
+        Row(Modifier.fillMaxWidth().node(t), verticalAlignment = Alignment.CenterVertically) {
+            StatusMark(t.status, Modifier.padding(end = m.tokens.gapS.dp))
+            Text(t.text, Modifier.weight(1f).then(backdrop), style = style, maxLines = t.maxLines, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+// ---- metric
+
+@Composable
+private fun MetricView(r: CardResolve.Metric) {
+    val look = LocalCardLook.current
+    val m = LocalCardMetrics.current
+    val value = look.color(r.color, look.text)
+    Column(Modifier.node(r)) {
+        r.label?.let {
+            Text(it, style = cardStyle(CardSizing.Role.Caption, look.textSecondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(r.value, style = cardStyle(CardSizing.Role.Metric, value), maxLines = 1, softWrap = false)
+            if (r.tone != CardResolve.NONE) StatusMark(r.tone, Modifier.padding(start = m.tokens.gapS.dp))
+            // Too narrow: the unit goes first (value never truncates).
+            r.unit?.let { u ->
+                Text(u, Modifier.padding(start = m.tokens.gapS.dp).layout { mm, c ->
+                    val p = mm.measure(Constraints(0, Constraints.Infinity, 0, c.maxHeight))
+                    if (p.width > c.maxWidth) layout(0, 0) { } else layout(p.width, p.height) { p.place(0, 0) }
+                }, style = cardStyle(CardSizing.Role.Caption, look.textSecondary), maxLines = 1, softWrap = false)
+            }
+        }
+    }
+}
+
+// ---- list
+
+@Composable
+private fun ListView(r: CardResolve.ListR) {
+    val look = LocalCardLook.current
+    val m = LocalCardMetrics.current
+    val measurer: TextMeasurer = rememberTextMeasurer()
+    val bodyStyle = cardStyle(CardSizing.Role.Body, look.color(r.color, look.text))
+    val capStyle = cardStyle(CardSizing.Role.Caption, look.textSecondary)
+    val density = LocalDensity.current
+    val rowPx = remember(bodyStyle, density) { measurer.measure("Ag", bodyStyle).size.height + with(density) { m.tokens.gapS.dp.roundToPx() } }
+    val labelPx = remember(capStyle, density) { measurer.measure("Ag", capStyle).size.height }
+    BoxWithConstraints(Modifier.node(r)) {
+        val avail = if (constraints.hasBoundedHeight) constraints.maxHeight else Int.MAX_VALUE
+        val roomForRows = if (avail == Int.MAX_VALUE) Int.MAX_VALUE else ((avail - (if (r.label != null) labelPx else 0)) / rowPx).coerceAtLeast(0)
+        val cap = r.maxItems ?: Int.MAX_VALUE
+        val total = r.rows.size
+        // `+N more` takes the last row it can: show what fits less one when something is left out.
+        var show = minOf(total, cap, roomForRows)
+        if (show < total && roomForRows != Int.MAX_VALUE && show == roomForRows && show > 0) show -= 1
+        else if (show < total && show == cap && roomForRows - show < 1 && show > 0) show -= 1
+        Column {
+            r.label?.let { Text(it, style = capStyle, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            if (total == 0) {
+                Text(r.emptyText, style = bodyStyle.copy(color = look.textSecondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            } else {
+                r.rows.take(show).forEach { row ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = with(density) { (rowPx - m.tokens.gapS.dp.roundToPx()).toDp() }), verticalAlignment = Alignment.CenterVertically) {
+                        StatusMark(row.status, Modifier.padding(end = m.tokens.gapS.dp))
+                        Text(row.text, Modifier.weight(1f), style = bodyStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        row.caption?.let { Text(it, Modifier.padding(start = m.tokens.gap.dp), style = capStyle, maxLines = 1) }
+                    }
+                    Spacer(Modifier.height(m.tokens.gapS.dp))
+                }
+                if (show < total) Text(stringResource(R.string.card_more, total - show), style = capStyle, maxLines = 1)
+            }
+        }
+    }
+}
+
+// ---- icon
+
+@Composable
+private fun IconView(r: CardResolve.IconR) {
+    val look = LocalCardLook.current
+    val m = LocalCardMetrics.current
+    val env = LocalCardNodeEnv.current
+    val size = (if (m.spanH >= 2 && m.spanW >= 3) m.tokens.iconL else m.tokens.icon).dp
+    val color = look.color(r.color, look.text)
+    val px = with(LocalDensity.current) { size.roundToPx() }
+    val app = r.pkg?.let { p -> remember(p, px) { env.appIcon(p, px) } }
+    Box(Modifier.size(size).node(r)) { IconGlyph(r.name, app, color, size) }
+}
+
+@Composable
+internal fun IconGlyph(name: String?, app: ImageBitmap?, color: Color, size: Dp, modifier: Modifier = Modifier) {
+    val px = with(LocalDensity.current) { size.toPx() }
+    Canvas(modifier.size(size)) {
+        if (app != null) drawImage(app, dstSize = androidx.compose.ui.unit.IntSize(px.roundToInt(), px.roundToInt()))
+        else with(CardGlyphs) { glyph(name ?: "", color, px) }
+    }
+}
+
+// ---- progress
+
+@Composable
+private fun ProgressView(r: CardResolve.Progress) {
+    val look = LocalCardLook.current
+    val m = LocalCardMetrics.current
+    val fill = r.color?.let { look.color(it, look.tone(r.tone)) }
+    val density = LocalDensity.current
+    if (m.ring) {
+        Box(Modifier.node(r)) {
+            Canvas(Modifier.size((m.tokens.iconL * 2).dp)) { drawRing(r, look, fill, size.minDimension, density.density) }
+        }
+        return
+    }
+    Row(Modifier.fillMaxWidth().node(r), verticalAlignment = Alignment.CenterVertically) {
+        // Label drops before the bar.
+        r.label?.let { l ->
+            Text(l, Modifier.padding(end = m.tokens.gap.dp).layout { mm, c ->
+                val p = mm.measure(Constraints(0, Constraints.Infinity, 0, c.maxHeight))
+                val barMin = with(density) { 40.dp.roundToPx() }
+                if (p.width > c.maxWidth - barMin) layout(0, 0) { } else layout(p.width, p.height) { p.place(0, 0) }
+            }, style = cardStyle(CardSizing.Role.Caption, look.textSecondary, mono = false), maxLines = 1, softWrap = false)
+        }
+        val h = (if (r.ticks) 14 * m.k else 8 * m.k).toFloat().dp
+        Canvas(Modifier.weight(1f).height(h)) { drawBar(r, look, fill, density.density) }
+    }
+}
+
+private fun lit(percent: Double?, n: Int): Int {
+    percent ?: return 0
+    val x = percent / 100.0 * n
+    return (if (percent > 0.0) maxOf(1, floor(x + 0.5).toInt()) else 0).coerceAtMost(n)
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBar(r: CardResolve.Progress, look: CardLook, fill: Color?, d: Float) {
+    val w = size.width; val h = size.height
+    fun toneColor(t: String) = fill ?: look.tone(t)
+    when {
+        r.ticks -> {
+            val count = r.count ?: (w / d / 2f).toInt().coerceIn(Card.MIN_TICKS, Card.MAX_TICKS)
+            val tick = (w / (2 * count - 1)).coerceAtLeast(0.5f)
+            val on = lit(r.percent, count)
+            for (i in 0 until count) {
+                val t = if (r.positionTones) Thresholds.tickTone(i, count, r.thresholds) else r.tone
+                val c = if (i < on) toneColor(t) else look.track
+                val x = i * 2 * tick
+                drawRoundRect(c, Offset(x, 0f), Size(tick, h), CornerRadius(tick / 2))
+            }
+        }
+        r.segments != null -> {
+            val n = r.segments
+            val gap = 2f * d
+            val sw = ((w - gap * (n - 1)) / n).coerceAtLeast(1f)
+            val on = lit(r.percent, n)
+            for (i in 0 until n) {
+                val t = if (r.positionTones) Thresholds.segmentTone(i, n, r.thresholds) else r.tone
+                drawRoundRect(if (i < on) toneColor(t) else look.track, Offset(i * (sw + gap), 0f), Size(sw, h), CornerRadius(h / 2))
+            }
+        }
+        else -> {
+            drawRoundRect(look.track, Offset.Zero, Size(w, h), CornerRadius(h / 2))
+            val p = r.percent
+            if (p != null && p > 0.0) drawRoundRect(toneColor(r.tone), Offset.Zero, Size(maxOf(h, (w * p / 100.0).toFloat()), h), CornerRadius(h / 2))
+        }
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawRing(r: CardResolve.Progress, look: CardLook, fill: Color?, side: Float, d: Float) {
+    val stroke = 6f * d
+    val tl = Offset(stroke / 2, stroke / 2)
+    val sz = Size(side - stroke, side - stroke)
+    drawArc(look.track, -90f, 360f, false, tl, sz, style = Stroke(stroke))
+    val p = r.percent
+    if (p != null && p > 0.0) drawArc(fill ?: look.tone(r.tone), -90f, (360.0 * p / 100.0).toFloat(), false, tl, sz, style = Stroke(stroke, cap = StrokeCap.Round))
+}
+
+// ---- button
+
+@Composable
+private fun ButtonView(r: CardResolve.ButtonR) {
+    val look = LocalCardLook.current
+    val m = LocalCardMetrics.current
+    val color = look.color(r.color, look.text)
+    // Icon-only at compact width; the label stays in TalkBack.
+    val iconOnly = r.icon != null && m.width == CardSizing.Width.Compact
+    Box(Modifier.heightIn(min = 48.dp).node(r), contentAlignment = Alignment.CenterStart) {
+        Row(Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.14f))
+            .padding(horizontal = m.tokens.gap.dp, vertical = m.tokens.gapS.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(m.tokens.gapS.dp)) {
+            r.icon?.let { IconGlyph(it, null, color, m.tokens.icon.dp) }
+            if (!iconOnly) Text(r.label, style = cardStyle(CardSizing.Role.Body, color, weight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}

@@ -1,0 +1,129 @@
+package dev.nasawa.configlauncher.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.snapshots.SnapshotStateMap
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.ParentDataModifier
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+
+/**
+ * #362 RW-2 (ux.md §17.8 rule 4): what a child tells its flow container. [priority] 0–9 (low goes first), [weight] the
+ * share of a row's width, [flex] a child (a `list` with `maxItems: "auto"`) that takes what is left, [path] the node's
+ * path, used to report that it was dropped.
+ */
+internal data class CardChild(val path: String, val priority: Int, val weight: Int?, val flex: Boolean)
+
+private class CardChildData(val child: CardChild) : ParentDataModifier {
+    override fun Density.modifyParentData(parentData: Any?) = child
+}
+
+internal fun Modifier.cardChild(c: CardChild): Modifier = this.then(CardChildData(c))
+
+/** Paths of nodes the layout had no room for. Written from layout, read by the card's TalkBack text. */
+internal val LocalDropped = compositionLocalOf<SnapshotStateMap<String, Boolean>?> { null }
+
+/**
+ * A flow container: `column` (top to bottom) or `row` (start to end, weights). It never overlaps and never scales text
+ * below the floor: when the children don't fit it **drops the lowest-priority one** (ties: the last one) and tries
+ * again, down to a single child, which is then ellipsized by its own text. Dropped children aren't placed.
+ */
+@Composable
+internal fun CardFlow(vertical: Boolean, gapPx: Int, modifier: Modifier = Modifier, dropped: SnapshotStateMap<String, Boolean>? = LocalDropped.current,
+                      content: @Composable () -> Unit) {
+    Layout(content, modifier) { ms, c ->
+        val rtl = layoutDirection == LayoutDirection.Rtl
+        val info = ms.map { (it.parentData as? CardChild) ?: CardChild("", 5, null, false) }
+        val visible = ms.indices.toMutableList()
+        val maxW = c.maxWidth
+        val maxH = if (c.hasBoundedHeight) c.maxHeight else Constraints.Infinity
+        val loose = Constraints(0, maxW, 0, maxH)
+
+        fun dropOne(): Boolean {
+            if (visible.size <= 1) return false
+            val victim = visible.minWith(compareBy<Int>({ info[it].priority }, { -it }))
+            visible.remove(victim)
+            return true
+        }
+
+        if (vertical) {
+            // Each child is measured once: a Measurable measured twice in one pass can't be placed safely.
+            val measured = HashMap<Int, androidx.compose.ui.layout.Placeable>()
+            fun heightOf(i: Int): Int =
+                if (info[i].flex) ms[i].minIntrinsicHeight(maxW) else measured.getOrPut(i) { ms[i].measure(loose) }.height
+            while (maxH != Constraints.Infinity) {
+                val used = visible.sumOf { heightOf(it) } + gapPx * (visible.size - 1).coerceAtLeast(0)
+                if (used <= maxH || !dropOne()) break
+            }
+            val gaps = gapPx * (visible.size - 1).coerceAtLeast(0)
+            val fixed = visible.filter { !info[it].flex }.sumOf { heightOf(it) } + gaps
+            val flexes = visible.filter { info[it].flex }
+            val spare = if (maxH == Constraints.Infinity) 0 else (maxH - fixed).coerceAtLeast(0)
+            val placeables = visible.map { i ->
+                if (info[i].flex) ms[i].measure(Constraints(0, maxW, 0, (spare / flexes.size).coerceAtLeast(0)))
+                else measured.getOrPut(i) { ms[i].measure(loose) }
+            }
+            val width = placeables.maxOfOrNull { it.width } ?: 0
+            val height = placeables.sumOf { it.height } + gaps
+            report(ms, info, visible, dropped)
+            layout(width.coerceIn(c.minWidth, maxW), height.coerceIn(c.minHeight, if (maxH == Constraints.Infinity) height else maxH)) {
+                var y = 0
+                placeables.forEach { p -> p.placeRelative(0, y); y += p.height + gapPx }
+            }
+        } else {
+            val weighted = { i: Int -> info[i].weight }
+            val minW = HashMap<Int, Int>()
+            fun minWidthOf(i: Int) = minW.getOrPut(i) { ms[i].minIntrinsicWidth(maxH.coerceAtMost(100_000)) }
+            fun fits(): Boolean {
+                val gaps = gapPx * (visible.size - 1).coerceAtLeast(0)
+                val fixed = visible.filter { weighted(it) == null }.sumOf { minWidthOf(it).coerceAtMost(ms[it].maxIntrinsicWidth(maxH.coerceAtMost(100_000))) } + gaps
+                val total = visible.sumOf { weighted(it) ?: 0 }
+                if (fixed > maxW) return false
+                if (total == 0) return true
+                val room = (maxW - fixed).toFloat()
+                return visible.all { i -> weighted(i)?.let { w -> room * w / total >= minWidthOf(i) } ?: true }
+            }
+            while (maxW != Constraints.Infinity && !fits() && dropOne()) { /* keep dropping */ }
+            val gaps = gapPx * (visible.size - 1).coerceAtLeast(0)
+            val fixedP = HashMap<Int, androidx.compose.ui.layout.Placeable>()
+            // An unweighted child wraps its content (fillMaxWidth inside it then fills just that).
+            visible.filter { weighted(it) == null }.forEach {
+                val w = ms[it].maxIntrinsicWidth(maxH.coerceAtMost(100_000)).coerceAtMost(maxW)
+                fixedP[it] = ms[it].measure(Constraints(0, w, 0, maxH))
+            }
+            val fixedW = fixedP.values.sumOf { it.width } + gaps
+            val total = visible.sumOf { weighted(it) ?: 0 }
+            val room = (maxW - fixedW).coerceAtLeast(0)
+            var given = 0
+            val weightedList = visible.filter { weighted(it) != null }
+            val placeables = visible.map { i ->
+                fixedP[i] ?: run {
+                    val w = weighted(i)!!
+                    val share = if (weightedList.last() == i) room - given else (room.toLong() * w / total).toInt()
+                    given += share
+                    ms[i].measure(Constraints(share, share, 0, maxH))
+                }
+            }
+            val height = placeables.maxOfOrNull { it.height } ?: 0
+            val width = (placeables.sumOf { it.width } + gaps)
+            report(ms, info, visible, dropped)
+            layout(width.coerceIn(c.minWidth, maxW), height.coerceIn(c.minHeight, if (maxH == Constraints.Infinity) height else maxH)) {
+                var x = 0
+                placeables.forEach { p -> p.placeRelative(x, 0); x += p.width + gapPx }
+            }
+        }
+    }
+}
+
+private fun report(ms: List<Measurable>, info: List<CardChild>, visible: List<Int>, dropped: SnapshotStateMap<String, Boolean>?) {
+    dropped ?: return
+    for (i in ms.indices) {
+        val path = info[i].path.ifEmpty { continue }
+        val drop = i !in visible
+        if (dropped[path] != drop) dropped[path] = drop
+    }
+}

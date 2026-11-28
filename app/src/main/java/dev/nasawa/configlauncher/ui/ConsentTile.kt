@@ -244,7 +244,7 @@ internal class CenterKey(private val onTap: () -> Unit, private val onLong: () -
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WidgetItemSheet(name: String, live: Boolean, reason: ConsentUi.Reason? = null, onAction: (ConsentUi.SheetAction) -> Unit, onDismiss: () -> Unit) {
+fun WidgetItemSheet(name: String, live: Boolean, reason: ConsentUi.Reason? = null, caption: String? = null, reload: Boolean = false, onAction: (ConsentUi.SheetAction) -> Unit, onDismiss: () -> Unit) {
 
     MenuOpenHaptic()
     // #201 F3: same short-window rule as ItemSheet / #181 — full expand + scroll so every action is reachable.
@@ -252,14 +252,17 @@ fun WidgetItemSheet(name: String, live: Boolean, reason: ConsentUi.Reason? = nul
     ModalBottomSheet(onDismiss, sheetState = sheet) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
             Text(name, style = MaterialTheme.typography.titleMedium)
+            // #362: `as of 08:38` under the title when the card's data has an `updatedAt`.
+            caption?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             Text(stringResource(R.string.widget_sheet_source_file), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             reason?.let { Text(reasonText(it), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp)) }
             Spacer(Modifier.height(12.dp))
-            ConsentUi.sheetActions(live).forEach { a ->
+            ConsentUi.sheetActions(live, reload).forEach { a ->
                 TextButton({ onAction(a) }, Modifier.fillMaxWidth()) {
                     Text(stringResource(when (a) {
                         ConsentUi.SheetAction.REVIEW -> R.string.widget_action_review
                         ConsentUi.SheetAction.PERMISSIONS -> R.string.widget_action_permissions
+                        ConsentUi.SheetAction.RELOAD -> R.string.widget_action_reload
                         ConsentUi.SheetAction.EDIT_LAYOUT -> R.string.action_edit_layout
                         ConsentUi.SheetAction.REMOVE -> R.string.action_remove_home
                     }), Modifier.fillMaxWidth())

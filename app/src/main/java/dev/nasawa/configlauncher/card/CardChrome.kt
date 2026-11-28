@@ -63,12 +63,12 @@ object CardChrome {
 
     /**
      * What TalkBack reads after the title: `stale, as of 08:38`, or `stale` when there is no `updatedAt`; a fresh card
-     * adds nothing. [stale] and [asOf] are the localised words.
+     * adds nothing. [staleOnly] and [staleAsOf] are the localised phrases.
      */
-    fun staleSpoken(f: Freshness, env: Bindings.Env, stale: String, asOf: (String) -> String): String? {
+    fun staleSpoken(f: Freshness, env: Bindings.Env, staleOnly: String, staleAsOf: (String) -> String): String? {
         if (!f.stale) return null
-        val at = f.asOf ?: return stale
-        return "$stale, ${asOf(clock(at, env))}"
+        val at = f.asOf ?: return staleOnly
+        return staleAsOf(clock(at, env))
     }
 
     /** Whether the card has an `updatedAt` to show in the header (otherwise the 12 dp dashboard glyph marks it). */

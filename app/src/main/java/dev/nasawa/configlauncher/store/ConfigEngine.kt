@@ -731,7 +731,7 @@ class ConfigEngine(
 
     /** §16/§17: `.configlauncher/status.json` so an agent can see why an edit was rejected. Best effort. */
     private fun writeStatus(result: String, errors: List<String>, hash: String, revision: Long? = null, warnings: List<String> = emptyList(), config: LauncherConfig? = null) {
-        statusResult = Triple(result, errors, hash); statusRevision = revision; statusWarnings = warnings; statusConfig = config
+        statusResult = Triple(result, errors, hash); statusRevision = revision; statusWarnings = warnings; statusConfig = config; tapWarnings.clear()
         if (config != null) { consent?.settle(config); bindings?.settle(config) }
         emitStatus()
     }
@@ -751,6 +751,15 @@ class ConfigEngine(
         phoneTheme?.let { (dark, colors) -> statusConfig?.let { c -> Elements.phoneWarnings(c, dark) { colors[it] } + dev.nasawa.configlauncher.card.CardContrast.warnings(c, dark) { colors[it] } } }.orEmpty() + listOfNotNull(titleBarFit)
 
     private var titleBarFit: String? = null
+
+    /** #362 RW-2: `warn_tap_*` lines for link taps the launcher refused, by `card id|tap path`. Cleared when a new file loads or the tap works. */
+    private val tapWarnings = LinkedHashMap<String, String>()
+
+    /** A refused tap writes its line to status.json; a later good tap on the same link clears it. Rewrites status.json only on a change. */
+    suspend fun setTapWarning(key: String, warning: String?) = mutex.withLock {
+        val changed = if (warning == null) tapWarnings.remove(key) != null else tapWarnings.put(key, warning) != warning
+        if (changed) emitStatus()
+    }
 
     /**
      * #149 (ux.md §15 overflow ladder): the phone-only `warn_titlebar_fit` line while the title bar needs step 2 or later,
@@ -856,7 +865,7 @@ class ConfigEngine(
         val awConfig = statusConfig
         val appWidgetMap = if (aw != null && awConfig != null) runCatching { aw.states(awConfig) }.getOrNull() else null
         val appWidgetWarnings = if (aw != null && awConfig != null) runCatching { aw.warnings(awConfig) }.getOrDefault(emptyList()) else emptyList()
-        val warnings = (if (result == "ok") statusWarnings + phoneWarnings() + cardWarnings + widgetWarnings + appWidgetWarnings else statusWarnings) +
+        val warnings = (if (result == "ok") statusWarnings + phoneWarnings() + cardWarnings + widgetWarnings + tapWarnings.values + appWidgetWarnings else statusWarnings) +
             source.suppressedNames().map(::suppressedWarning) + source.tempWarnings()
         _warnings.value = warnings // the phone's ▲ line; B5 already says the save failed there
         // #334 / #321: agents see the pending phone change that didn't save (hash/result still describe the file).

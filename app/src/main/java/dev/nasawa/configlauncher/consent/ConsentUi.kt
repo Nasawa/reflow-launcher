@@ -58,10 +58,12 @@ object ConsentUi {
      * Long-press sheet for a widget (§17.3, §16.7.3): `Review` on a consent tile, `Permissions` on a live card, then
      * `Edit layout` and (#303) `Remove from home`.
      */
-    enum class SheetAction { REVIEW, PERMISSIONS, EDIT_LAYOUT, REMOVE }
+    enum class SheetAction { REVIEW, PERMISSIONS, RELOAD, EDIT_LAYOUT, REMOVE }
 
-    fun sheetActions(live: Boolean): List<SheetAction> =
-        listOf(if (live) SheetAction.PERMISSIONS else SheetAction.REVIEW, SheetAction.EDIT_LAYOUT, SheetAction.REMOVE)
+    /** #362 RW-2: a live card that declares `ui.reload` also offers `Reload`, right after `Permissions`. */
+    fun sheetActions(live: Boolean, reload: Boolean = false): List<SheetAction> =
+        listOf(if (live) SheetAction.PERMISSIONS else SheetAction.REVIEW) + listOfNotNull(SheetAction.RELOAD.takeIf { live && reload }) +
+            listOf(SheetAction.EDIT_LAYOUT, SheetAction.REMOVE)
 
     /** Widgets the badge counts (§17.4): waiting for OK, not turned off. */
     fun count(report: List<Consent.Status>): Int =
