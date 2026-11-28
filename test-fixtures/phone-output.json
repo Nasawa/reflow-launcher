@@ -633,10 +633,7 @@
     ]
   },
   "valid/card-example.json": {
-    "canonicalSha256": "67129b67cd3d5f2dc3fcfe80a1aad16dc6e79bd4d5dd84dd9b220b711543aed5",
-    "warnings": [
-      "elements[0].layouts.4x3[3].children[2].name: \"cloud\" isn't a built-in icon, so a ring is shown. Use one of the names listed in ux.md §17.14."
-    ]
+    "canonicalSha256": "3514a59aa7c973881326771728dc20e45468f40812d6518b03449407b7f00570"
   },
   "valid/card-header-false-openurl.json": {
     "canonicalSha256": "ae90d7ca5f55d31ae7523e2062e1746dd8b2c919e9b69f61224b8177d58cd4ea",
