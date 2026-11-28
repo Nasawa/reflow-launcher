@@ -106,7 +106,7 @@ private fun Modifier.node(r: CardResolve.R, spoken: String? = null): Modifier {
 }
 
 @Composable
-internal fun CardNodes(nodes: List<CardResolve.R>, vertical: Boolean = true, modifier: Modifier = Modifier) {
+internal fun CardNodes(nodes: List<CardResolve.R>, modifier: Modifier = Modifier, vertical: Boolean = true) {
     val m = LocalCardMetrics.current
     val gap = with(LocalDensity.current) { (if (vertical) m.tokens.gap else m.tokens.gap).dp.roundToPx() }
     CardFlow(vertical, gap, modifier) {
@@ -135,11 +135,11 @@ private fun GroupView(g: CardResolve.Group) {
     val m = LocalCardMetrics.current
     val look = LocalCardLook.current
     when (g.kind) {
-        "row" -> CardNodes(g.children, vertical = false, Modifier.node(g))
+        "row" -> CardNodes(g.children, Modifier.node(g), vertical = false)
         "tile" -> Box(Modifier.node(g).clip(RoundedCornerShape(m.tokens.radiusTile.dp)).background(look.tileFill).padding(m.tokens.padTile.dp)) {
             CardNodes(g.children)
         }
-        else -> CardNodes(g.children, vertical = true, Modifier.node(g))
+        else -> CardNodes(g.children, Modifier.node(g), vertical = true)
     }
 }
 
