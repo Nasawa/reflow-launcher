@@ -300,7 +300,7 @@ _recipes = [
     _recipe('clock',0,2,2,2,title='Clock',header=False,summary='{time}, {date}',layouts={
         '2x1':[{'type':'text','role':'display','text':'{time}','align':'center'}],
         '2x2':[{'type':'column','children':[{'type':'text','role':'display','text':'{time}','align':'center'},{'type':'text','role':'body','text':'{date}','align':'center'}]}]}),
-    _recipe('battery',2,2,2,2,title='Battery',summary='{battery} percent, {batteryState|default:not charging}',layouts={
+    _recipe('battery',2,2,2,2,title='Battery',summary='{battery} percent, {batteryState}',layouts={
         '2x1':[{'type':'progress','label':'{battery}%','value':'{batteryFraction}','max':1}],
         '2x2':[{'type':'column','children':[{'type':'text','role':'display','text':'{battery}%'},{'type':'progress','value':'{batteryFraction}','max':1},{'type':'text','role':'caption','text':'{batteryState}'}]}]}),
     _recipe('alarm',0,4,2,1,title='Next alarm',summary='{nextAlarm|default:No alarm set}',layouts={'2x1':[{'type':'text','role':'display','text':'{nextAlarm|default:No alarm set}'}]}),

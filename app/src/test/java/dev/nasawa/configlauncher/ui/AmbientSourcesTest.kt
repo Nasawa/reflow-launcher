@@ -49,9 +49,10 @@ class AmbientSourcesTest {
         override fun nextAlarm() = alarm
         var sticky: Intent? = null
         override fun batteryNow() = sticky
-        fun battery(level: Int, scale: Int = 100, status: Int = BatteryManager.BATTERY_STATUS_DISCHARGING, voltage: Int = 4000) =
+        fun battery(level: Int, scale: Int = 100, status: Int = BatteryManager.BATTERY_STATUS_DISCHARGING, voltage: Int = 4000, plugged: Int = 0) =
             live.getValue(Intent.ACTION_BATTERY_CHANGED)(Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_LEVEL, level)
-                .putExtra(BatteryManager.EXTRA_SCALE, scale).putExtra(BatteryManager.EXTRA_STATUS, status).putExtra(BatteryManager.EXTRA_VOLTAGE, voltage))
+                .putExtra(BatteryManager.EXTRA_SCALE, scale).putExtra(BatteryManager.EXTRA_STATUS, status).putExtra(BatteryManager.EXTRA_VOLTAGE, voltage)
+                .putExtra(BatteryManager.EXTRA_PLUGGED, plugged))
         fun alarmChanged() = live.getValue(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED)(Intent(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED))
     }
 
@@ -93,22 +94,31 @@ class AmbientSourcesTest {
 
     @Test fun batteryMathUsesScaleAndTreatsFullAsCharging() {
         val scaled = AmbientValues.battery(50, 200, BatteryManager.BATTERY_STATUS_DISCHARGING)
-        assertEquals(25, scaled.first)
-        assertFalse(scaled.second)
-        assertFalse(scaled.third)
-        assertNull(AmbientValues.battery(50, 0, BatteryManager.BATTERY_STATUS_DISCHARGING).first)
-        assertNull(AmbientValues.battery(-1, 100, BatteryManager.BATTERY_STATUS_DISCHARGING).first)
+        assertEquals(25, scaled.percent)
+        assertFalse(scaled.charging)
+        assertFalse(scaled.full)
+        assertFalse(scaled.plugged)
+        assertNull(AmbientValues.battery(50, 0, BatteryManager.BATTERY_STATUS_DISCHARGING).percent)
+        assertNull(AmbientValues.battery(-1, 100, BatteryManager.BATTERY_STATUS_DISCHARGING).percent)
         val full = AmbientValues.battery(100, 100, BatteryManager.BATTERY_STATUS_FULL)
-        assertEquals(100, full.first)
-        assertTrue("FULL counts as charging", full.second)
-        assertTrue(full.third)
+        assertEquals(100, full.percent)
+        assertTrue("FULL counts as charging", full.charging)
+        assertTrue(full.full)
+        val notCharging = AmbientValues.battery(82, 100, BatteryManager.BATTERY_STATUS_NOT_CHARGING)
+        assertTrue(notCharging.plugged)
+        assertFalse(notCharging.charging)
+        val pluggedIdle = AmbientValues.battery(82, 100, BatteryManager.BATTERY_STATUS_DISCHARGING, plugged = BatteryManager.BATTERY_PLUGGED_USB)
+        assertTrue(pluggedIdle.plugged)
+        assertFalse(pluggedIdle.charging)
+        val unplugged = AmbientValues.battery(82, 100, BatteryManager.BATTERY_STATUS_DISCHARGING, plugged = 0)
+        assertFalse(unplugged.plugged)
     }
 
     @Test fun batteryValuesFeedTheTokens() {
         val p = Fake(); val s = AmbientSources(p); s.start()
         fun env(): Bindings.Env = s.values.value.let { v ->
             Bindings.Env(now = at, zone = java.time.ZoneId.of("America/Denver"), locale = Locale.US, is24Hour = true,
-                batteryPercent = v.batteryPercent, charging = v.charging, full = v.full, nextAlarm = v.nextAlarm)
+                batteryPercent = v.batteryPercent, charging = v.charging, full = v.full, plugged = v.plugged, nextAlarm = v.nextAlarm)
         }
         p.battery(14)
         assertEquals("14", Bindings.expand("{battery}", env()).text)
@@ -136,6 +146,14 @@ class AmbientSourcesTest {
         assertTrue(s.values.value.charging)
         assertTrue(s.values.value.full)
         assertEquals("full", Bindings.batteryState(env()))
+        p.battery(82, status = BatteryManager.BATTERY_STATUS_DISCHARGING, plugged = 0)
+        assertEquals("unplugged is empty, not 'not charging'", "", Bindings.batteryState(env()))
+        p.battery(82, status = BatteryManager.BATTERY_STATUS_NOT_CHARGING)
+        assertEquals("not charging", Bindings.batteryState(env()))
+        p.battery(82, status = BatteryManager.BATTERY_STATUS_DISCHARGING, plugged = BatteryManager.BATTERY_PLUGGED_AC)
+        assertEquals("not charging", Bindings.batteryState(env()))
+        p.battery(15, status = BatteryManager.BATTERY_STATUS_NOT_CHARGING)
+        assertEquals("low wins over not charging", "low", Bindings.batteryState(env()))
     }
 
     @Test fun startReadsTheStickyBatteryAtOnceBeforeAnyDelivery() {

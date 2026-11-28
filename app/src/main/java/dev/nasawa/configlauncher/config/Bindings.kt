@@ -46,6 +46,7 @@ object Bindings {
         val batteryPercent: Int? = null,
         val charging: Boolean = false,
         val full: Boolean = false,
+        val plugged: Boolean = false,
         val nextAlarm: Instant? = null,
         /** When set, bare `{time}` / `{nextAlarm}` use this DateTimeFormatter pattern instead of H:mm / h:mm a. */
         val timePattern: String? = null,
@@ -329,11 +330,16 @@ object Bindings {
                     // One separator is enough: stacking them would leave ", ," when a middle token is empty.
                     if (sepOnly(p.text)) { if (pending == null) pending = p.text }
                     else {
-                        // Keep a held separator before a non-separator literal (idle.{blank}.webp → idle..webp).
+                        // "{battery} percent, {batteryState}" is a content head (" percent") plus a trailing
+                        // separator (", ") — hold the trailing seps so they drop when the next token is empty.
+                        val cut = p.text.indexOfLast { it !in " ,.;:" } + 1
+                        val head = p.text.substring(0, cut)
+                        val tail = p.text.substring(cut)
                         if (pending != null) { sb.append(pending); pending = null }
-                        sb.append(p.text)
-                        if (p.text.isNotEmpty()) any = true
+                        sb.append(head)
+                        if (head.isNotEmpty()) any = true
                         tailAfterContent = true
+                        if (tail.isNotEmpty() && pending == null) pending = tail
                     }
                 }
                 is Tok -> {
@@ -530,6 +536,8 @@ object Bindings {
             env.full || (env.charging && b >= 100) -> "full"
             env.charging -> "charging"
             b <= 15 -> "low"
+            // Plugged in but not taking charge (NOT_CHARGING, or EXTRA_PLUGGED != 0 without charging). Unplugged is empty.
+            env.plugged -> "not charging"
             else -> ""
         }
     }

@@ -633,8 +633,16 @@ class Formatters(unittest.TestCase):
         self.assertEqual("full", self.text("{batteryState}", env))
         env = dict(self.env, nextAlarm=None)
         self.assertEqual("No alarm set", self.text("{nextAlarm|default:No alarm set}", env))
+        self.assertEqual("80 percent", self.text("{battery} percent, {batteryState}"))
+        self.assertEqual("80 percent.", self.text("{battery} percent."))
+        env = dict(self.env, plugged=True)
+        self.assertEqual("not charging", self.text("{batteryState}", env))
+        self.assertEqual("80 percent, not charging", self.text("{battery} percent, {batteryState}", env))
+        env = dict(self.env, batteryPercent=15)
+        self.assertEqual("15 percent, low", self.text("{battery} percent, {batteryState}", env))
         self.assertEqual("80 percent, not charging", self.text("{battery} percent, {batteryState|default:not charging}"))
         # Optional parts in a comma list drop empty tokens without leaving a trailing or doubled comma.
+        env = dict(self.env, nextAlarm=None)
         self.assertEqual(self.text("{time}", env) + ", " + self.text("{date}", env),
                          self.text("{time}, {date}, {nextAlarm}, {batteryState}", env))
         env = dict(self.env, charging=True, nextAlarm=None)

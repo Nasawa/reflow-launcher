@@ -18,21 +18,26 @@ import java.time.Instant
 
 /**
  * #364 RW-5 (reflow-widgets.md §4.3, §9): what `{battery}`, `{batteryFraction}`, `{batteryState}` and `{nextAlarm}` read.
- * Only these four values: the battery's voltage, temperature and the like are not here, so a sticky intent that changes
+ * Only these five values: the battery's voltage, temperature and the like are not here, so a sticky intent that changes
  * only those is an equal value and the cards don't redraw.
  */
 data class AmbientValues(
     val batteryPercent: Int? = null,
     val charging: Boolean = false,
     val full: Boolean = false,
+    /** The charger is attached, or the status is `NOT_CHARGING` (plugged in but not taking charge). */
+    val plugged: Boolean = false,
     val nextAlarm: Instant? = null,
 ) {
+    data class Battery(val percent: Int?, val charging: Boolean, val full: Boolean, val plugged: Boolean)
+
     companion object {
         /** `ACTION_BATTERY_CHANGED` extras to values; no level or scale means no battery reading. */
-        fun battery(level: Int, scale: Int, status: Int): Triple<Int?, Boolean, Boolean> = Triple(
+        fun battery(level: Int, scale: Int, status: Int, plugged: Int = 0): Battery = Battery(
             if (level >= 0 && scale > 0) level * 100 / scale else null,
             status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL,
             status == BatteryManager.BATTERY_STATUS_FULL,
+            status == BatteryManager.BATTERY_STATUS_NOT_CHARGING || plugged != 0,
         )
     }
 }
@@ -48,7 +53,7 @@ interface AmbientPlatform {
 
 /**
  * Battery and next alarm for the cards. [start] registers the two receivers (home's `onStart`), [stop] unregisters them
- * (`onStop`): no receiver exists while home is stopped. [values] is a StateFlow, so an update that leaves the four values
+ * (`onStop`): no receiver exists while home is stopped. [values] is a StateFlow, so an update that leaves the five values
  * equal emits nothing. No permission: both sources are open to any app.
  */
 class AmbientSources(private val platform: AmbientPlatform) {
@@ -76,9 +81,10 @@ class AmbientSources(private val platform: AmbientPlatform) {
     }
 
     internal fun onBattery(i: Intent) {
-        val (percent, charging, full) = AmbientValues.battery(
-            i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1), i.getIntExtra(BatteryManager.EXTRA_SCALE, -1), i.getIntExtra(BatteryManager.EXTRA_STATUS, -1))
-        state.update { it.copy(batteryPercent = percent, charging = charging, full = full) }
+        val reading = AmbientValues.battery(
+            i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1), i.getIntExtra(BatteryManager.EXTRA_SCALE, -1),
+            i.getIntExtra(BatteryManager.EXTRA_STATUS, -1), i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0))
+        state.update { it.copy(batteryPercent = reading.percent, charging = reading.charging, full = reading.full, plugged = reading.plugged) }
     }
 }
 

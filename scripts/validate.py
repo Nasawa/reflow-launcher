@@ -1262,6 +1262,8 @@ class Bindings:
             return "charging"
         if b <= 15:
             return "low"
+        if env.get("plugged"):
+            return "not charging"
         return ""
 
     @staticmethod
@@ -1414,13 +1416,17 @@ class Bindings:
                     if pending is None:
                         pending = val
                 else:
+                    cut = max((i for i, c in enumerate(val) if c not in " ,.;:"), default=-1) + 1
+                    head, tail = val[:cut], val[cut:]
                     if pending is not None:
                         sb.append(pending)
                         pending = None
-                    sb.append(val)
-                    if val:
+                    sb.append(head)
+                    if head:
                         any_ = True
                     tail_after_content = True
+                    if tail and pending is None:
+                        pending = tail
             else:
                 v = Bindings._expand_tok(val, env)
                 if not v["empty"]:

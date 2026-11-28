@@ -134,12 +134,12 @@ Its data file, `.configlauncher/widgets-data/w-usage.json`:
 ```
 
 ### Recipes that need no data file
-The phone supplies `{time}`, `{date}`, `{battery}`, `{batteryFraction}`, `{batteryState}` (`charging`, `full`, `low` or empty) and `{nextAlarm}`. Parts that resolve empty aren't drawn, and `{token|default:text}` fills an empty phone value. A summary is one sentence for TalkBack and doesn't repeat the title.
+The phone supplies `{time}`, `{date}`, `{battery}`, `{batteryFraction}`, `{batteryState}` (`charging`, `full`, `low`, `not charging` when plugged in but not taking charge, or empty when unplugged) and `{nextAlarm}`. Parts that resolve empty aren't drawn, and `{token|default:text}` fills an empty phone value. A summary is one sentence for TalkBack and doesn't repeat the title.
 ```json
 {
   "id": "w-battery", "type": "card", "requires": 6, "page": "home", "x": 2, "y": 2, "w": 2, "h": 2,
   "title": "Battery",
-  "summary": "{battery} percent, {batteryState|default:not charging}",
+  "summary": "{battery} percent, {batteryState}",
   "layouts": {
     "2x2": [ { "type": "column", "children": [
       { "type": "text", "role": "display", "text": "{battery}%" },
