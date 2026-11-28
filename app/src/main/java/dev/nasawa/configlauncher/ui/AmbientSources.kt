@@ -42,6 +42,8 @@ interface AmbientPlatform {
     /** Registers for [action]; the sticky intent, when there is one, comes to [onIntent] first. The result unregisters. */
     fun register(action: String, onIntent: (Intent) -> Unit): () -> Unit
     fun nextAlarm(): Instant?
+    /** The current sticky `ACTION_BATTERY_CHANGED`, read once and at once (no receiver), or null when there is none. */
+    fun batteryNow(): Intent? = null
 }
 
 /**
@@ -59,6 +61,9 @@ class AmbientSources(private val platform: AmbientPlatform) {
     fun start() {
         if (registered) return
         state.update { it.copy(nextAlarm = platform.nextAlarm()) }
+        // The first reading comes now, not when the registered receiver's sticky delivery reaches the main looper
+        // a frame or more later (a cold first launch drew "—" for about 1.5 s).
+        platform.batteryNow()?.let(::onBattery)
         undo = listOf(
             platform.register(Intent.ACTION_BATTERY_CHANGED, ::onBattery),
             platform.register(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED) { state.update { v -> v.copy(nextAlarm = platform.nextAlarm()) } },
@@ -90,6 +95,9 @@ class AndroidAmbientPlatform(private val context: Context) : AmbientPlatform {
         ContextCompat.registerReceiver(context, receiver, IntentFilter(action), ContextCompat.RECEIVER_EXPORTED)
         return { runCatching { context.unregisterReceiver(receiver) } }
     }
+
+    // A null receiver registers nothing and returns the sticky intent, so it needs no export flag.
+    override fun batteryNow(): Intent? = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
 
     override fun nextAlarm(): Instant? =
         context.getSystemService(AlarmManager::class.java)?.nextAlarmClock?.triggerTime?.let { Instant.ofEpochMilli(it) }

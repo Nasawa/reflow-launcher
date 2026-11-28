@@ -47,6 +47,8 @@ class AmbientSourcesTest {
         var alarm: Instant? = null
         override fun register(action: String, onIntent: (Intent) -> Unit): () -> Unit { registrations++; live[action] = onIntent; return { live.remove(action) } }
         override fun nextAlarm() = alarm
+        var sticky: Intent? = null
+        override fun batteryNow() = sticky
         fun battery(level: Int, scale: Int = 100, status: Int = BatteryManager.BATTERY_STATUS_DISCHARGING, voltage: Int = 4000) =
             live.getValue(Intent.ACTION_BATTERY_CHANGED)(Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_LEVEL, level)
                 .putExtra(BatteryManager.EXTRA_SCALE, scale).putExtra(BatteryManager.EXTRA_STATUS, status).putExtra(BatteryManager.EXTRA_VOLTAGE, voltage))
@@ -134,6 +136,29 @@ class AmbientSourcesTest {
         assertTrue(s.values.value.charging)
         assertTrue(s.values.value.full)
         assertEquals("full", Bindings.batteryState(env()))
+    }
+
+    @Test fun startReadsTheStickyBatteryAtOnceBeforeAnyDelivery() {
+        val p = Fake()
+        p.sticky = Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_LEVEL, 63).putExtra(BatteryManager.EXTRA_SCALE, 100)
+            .putExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_CHARGING)
+        val s = AmbientSources(p)
+        assertNull("nothing before start", s.values.value.batteryPercent)
+        s.start()
+        // No receiver has delivered anything yet: the value is already there.
+        assertEquals(63, s.values.value.batteryPercent)
+        assertTrue(s.values.value.charging)
+        // A later delivery of the same reading changes nothing.
+        p.battery(63, status = BatteryManager.BATTERY_STATUS_CHARGING)
+        assertEquals(63, s.values.value.batteryPercent)
+        s.stop()
+    }
+
+    @Test fun startWithNoStickyLeavesTheBatteryUnknownUntilADelivery() {
+        val p = Fake(); val s = AmbientSources(p); s.start()
+        assertNull(s.values.value.batteryPercent)
+        p.battery(40)
+        assertEquals(40, s.values.value.batteryPercent)
     }
 
     @Test fun nextAlarmIsReadOnStartAndOnTheChangedBroadcast() {
@@ -227,6 +252,23 @@ class AmbientSourcesTest {
             assertTrue(added.all { it.flags and ContextCompat.RECEIVER_EXPORTED != 0 })
             assertTrue(added.all { it.flags and ContextCompat.RECEIVER_NOT_EXPORTED == 0 })
         }
+        s.stop()
+    }
+
+    @Test fun theRealPlatformReadsTheStickyBatteryOnStartWithoutAnyLooperTurn() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        @Suppress("DEPRECATION")
+        app.sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_LEVEL, 63).putExtra(BatteryManager.EXTRA_SCALE, 100)
+            .putExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_DISCHARGING))
+        shadowOf(Looper.getMainLooper()).idle()
+        val before = shadowOf(app).registeredReceivers.size
+        val platform = AndroidAmbientPlatform(app)
+        // batteryNow registers nothing (null receiver) and returns the sticky intent.
+        assertEquals(63, platform.batteryNow()?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1))
+        assertEquals(before, shadowOf(app).registeredReceivers.size)
+        val s = AmbientSources(platform)
+        s.start()
+        assertEquals("already read when start() returns, with the looper not run", 63, s.values.value.batteryPercent)
         s.stop()
     }
 
