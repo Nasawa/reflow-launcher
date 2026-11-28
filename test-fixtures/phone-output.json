@@ -664,7 +664,7 @@
     "canonicalSha256": "8ef0755357015a31223e159c1db3dc3bcc9e515088a8966f87522d3600840a73"
   },
   "valid/card-recipes.json": {
-    "canonicalSha256": "f7114732830e87e824cba3679f02811376825830f4a7e1888ad05fbe3ef79cc2"
+    "canonicalSha256": "53551ccd09980aaced9c1bbbff77aab6a04c1f82e1dec1bfa63f566a3d6009f4"
   },
   "valid/card-status.json": {
     "canonicalSha256": "82420983149c04c24c5e8e88c44d414109120c9438104682cf80f64142c650cc"

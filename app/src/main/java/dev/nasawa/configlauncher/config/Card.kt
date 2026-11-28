@@ -341,7 +341,7 @@ object Card : Elements.ElementType {
         val o = c.obj(e, tp) ?: return
         val kind = c.str(o, "kind", tp)
         if (kind == null) { if ("kind" !in o) c.err(tp, "missing required \"kind\""); return }
-        val fields = TAP_KINDS[kind] ?: run { c.err("$tp.kind", "must be ui.openUrl, ui.openApp, ui.openDrawer or ui.reload"); return }
+        val fields = TAP_KINDS[kind] ?: run { c.err("$tp.kind", "must be one of ui.openUrl, ui.openApp, ui.openDrawer or ui.reload, so the last working layout is shown. Use one of those kinds."); return }
         c.keys(o, tp, (listOf("kind") + fields).toSet(), (fields.toSet() - TAP_OPTIONAL[kind].orEmpty()), xKeys = false)
         if (kind !in caps.kinds) { c.err(tp, "$kind isn't in this card's capabilities"); return }
         if (kind == "ui.openDrawer") c.bool(o, "keyboard", tp)
@@ -559,8 +559,8 @@ object Card : Elements.ElementType {
     }
 
     /** Exact sentence for a decode / size failure (`warn_image_bad`, emitted by the picture folders, #363). */
-    fun imageBadWarning(path: String, fileName: String) =
-        """$path: "$fileName" can't be shown (too big, or not a PNG, JPEG or WebP), so the layer was skipped."""
+    fun imageBadWarning(path: String, fileName: String, usedDefault: Boolean = false) =
+        """$path: "$fileName" can't be shown (too big, damaged, animated, or not a PNG, JPEG or WebP), so ${if (usedDefault) "the default picture was used" else "the layer was skipped"}. Check the file, or replace it with a still PNG, JPEG or WebP."""
 
     /** `warn_image_kept` (Archimedes #379): the same failure, but a last-good bitmap is still on screen. */
     fun imageKeptWarning(path: String, fileName: String) =
@@ -574,7 +574,7 @@ object Card : Elements.ElementType {
         """$path.src: "$fileName" isn't in this card's pictures folder, so ${if (usedDefault) "the default picture was used" else "the layer was skipped"}. Add the file there or fix the name."""
 
     fun imageSrcInvalidWarning(path: String, fileName: String, usedDefault: Boolean) =
-        """$path.src: "$fileName" isn't a valid picture file name, so ${if (usedDefault) "the default picture was used" else "the layer was skipped"}. Use up to 80 ASCII letters, numbers, dashes, underscores and dots, starting with a letter or number."""
+        """$path.src: "$fileName" isn't a valid picture file name, so ${if (usedDefault) "the default picture was used" else "the layer was skipped"}. Use up to 80 ASCII letters, numbers, dashes, underscores and dots (never two dots in a row), starting with a letter or number."""
 
     private fun intOf(o: JsonObject, k: String): Int? = (o[k] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toIntOrNull()
 

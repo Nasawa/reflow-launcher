@@ -23,7 +23,7 @@ class CardOpenDrawerTest {
         assertTrue(errors(doc(card(tap = """{"kind":"ui.openDrawer","keyboard":"yes"}"""))).any { it.startsWith("elements[0].layouts.2x1[0].tap.keyboard") })
         assertTrue(errors(doc(card(tap = """{"kind":"ui.openDrawer","page":2}"""))).any { it.contains("unknown key \"page\"") })
         assertTrue("the kinds list in the message names ui.openDrawer",
-            errors(doc(card(tap = """{"kind":"ui.openSettings"}"""))).contains("elements[0].layouts.2x1[0].tap.kind: must be ui.openUrl, ui.openApp, ui.openDrawer or ui.reload"))
+            errors(doc(card(tap = """{"kind":"ui.openSettings"}"""))).contains("elements[0].layouts.2x1[0].tap.kind: must be one of ui.openUrl, ui.openApp, ui.openDrawer or ui.reload, so the last working layout is shown. Use one of those kinds."))
     }
 
     @Test fun theCapabilityTakesNoFieldsAndIsListedOnce() {

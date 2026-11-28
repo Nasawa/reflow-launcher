@@ -40,7 +40,7 @@ object RecipeEdits {
                 {"type":"text","role":"display","text":"{time}","align":"center"},
                 {"type":"text","role":"body","text":"{date}","align":"center"}]}]}"""
         Recipe.Battery -> """
-            "title":"Battery","summary":"Battery {battery} percent {batteryState}",
+            "title":"Battery","summary":"{battery} percent, {batteryState|default:not charging}",
             "layouts":{
               "2x1":[{"type":"progress","label":"{battery}%","value":"{batteryFraction}","max":1}],
               "2x2":[{"type":"column","children":[
@@ -48,10 +48,10 @@ object RecipeEdits {
                 {"type":"progress","value":"{batteryFraction}","max":1},
                 {"type":"text","role":"caption","text":"{batteryState}"}]}]}"""
         Recipe.NextAlarm -> """
-            "title":"Next alarm","summary":"Next alarm {nextAlarm}",
-            "layouts":{"2x1":[{"type":"text","role":"display","text":"{nextAlarm}"}]}"""
+            "title":"Next alarm","summary":"{nextAlarm|default:No alarm set}",
+            "layouts":{"2x1":[{"type":"text","role":"display","text":"{nextAlarm|default:No alarm set}"}]}"""
         Recipe.AtAGlance -> """
-            "title":"At a glance","header":false,"summary":"{date}, {time}. {nextAlarm} {batteryState}",
+            "title":"At a glance","header":false,"summary":"{time}, {date}, {nextAlarm}, {batteryState}",
             "layouts":{
               "4x1":[{"type":"row","children":[
                 {"type":"text","role":"title","text":"{time}"},
@@ -59,8 +59,8 @@ object RecipeEdits {
                 {"type":"text","role":"caption","text":"{nextAlarm}"},
                 {"type":"text","role":"caption","text":"{batteryState}","align":"end"}]}]}"""
         Recipe.Note -> """
-            "title":"Note","summary":"Note",
-            "layouts":{"2x2":[{"type":"text","role":"body","text":"Write your note here. To change this text, edit it in your config file.","maxLines":6}]}"""
+            "title":"Note","summary":"Your note goes here. Change it in your layout file.",
+            "layouts":{"2x2":[{"type":"text","role":"body","text":"Your note goes here. Change it in your layout file.","maxLines":6}]}"""
         Recipe.SearchBar -> """
             "title":"Search","header":false,"summary":"Search apps",
             "capabilities":[{"kind":"ui.openDrawer"}],

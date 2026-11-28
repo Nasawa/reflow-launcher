@@ -190,7 +190,7 @@ class CardReadoutTest {
         assertTrue(Card.loadWarnings(o, "elements[0]", files = setOf("sticker.webp", "sticker-idle.webp")).none { "isn't in this card's pictures folder" in it })
         val tmpl = Json.parseToJsonElement(card(extra = ""","layers":[{"kind":"picture","src":"sticker-{data:state}.webp","scrim":"none"},{"kind":"content"}]""")).jsonObject
         assertTrue(Card.loadWarnings(tmpl, "elements[0]", files = emptySet()).none { "isn't in this card's pictures folder" in it })
-        assertEquals("""elements[0].layers[0]: "sticker.webp" can't be shown (too big, or not a PNG, JPEG or WebP), so the layer was skipped.""", Card.imageBadWarning("elements[0].layers[0]", "sticker.webp"))
+        assertEquals("""elements[0].layers[0]: "sticker.webp" can't be shown (too big, damaged, animated, or not a PNG, JPEG or WebP), so the layer was skipped. Check the file, or replace it with a still PNG, JPEG or WebP.""", Card.imageBadWarning("elements[0].layers[0]", "sticker.webp"))
     }
 
     @Test fun dataChosenLinkValidAndLeftoverSecretIsAnError() {

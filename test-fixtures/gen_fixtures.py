@@ -300,12 +300,12 @@ _recipes = [
     _recipe('clock',0,2,2,2,title='Clock',header=False,summary='{time}, {date}',layouts={
         '2x1':[{'type':'text','role':'display','text':'{time}','align':'center'}],
         '2x2':[{'type':'column','children':[{'type':'text','role':'display','text':'{time}','align':'center'},{'type':'text','role':'body','text':'{date}','align':'center'}]}]}),
-    _recipe('battery',2,2,2,2,title='Battery',summary='Battery {battery} percent {batteryState}',layouts={
+    _recipe('battery',2,2,2,2,title='Battery',summary='{battery} percent, {batteryState|default:not charging}',layouts={
         '2x1':[{'type':'progress','label':'{battery}%','value':'{batteryFraction}','max':1}],
         '2x2':[{'type':'column','children':[{'type':'text','role':'display','text':'{battery}%'},{'type':'progress','value':'{batteryFraction}','max':1},{'type':'text','role':'caption','text':'{batteryState}'}]}]}),
-    _recipe('alarm',0,4,2,1,title='Next alarm',summary='Next alarm {nextAlarm}',layouts={'2x1':[{'type':'text','role':'display','text':'{nextAlarm}'}]}),
-    _recipe('note',2,4,2,2,title='Note',summary='Note',layouts={'2x2':[{'type':'text','role':'body','text':'Write your note here. To change this text, edit it in your config file.','maxLines':6}]}),
-    _recipe('glance',0,6,4,1,title='At a glance',header=False,summary='{date}, {time}. {nextAlarm} {batteryState}',layouts={
+    _recipe('alarm',0,4,2,1,title='Next alarm',summary='{nextAlarm|default:No alarm set}',layouts={'2x1':[{'type':'text','role':'display','text':'{nextAlarm|default:No alarm set}'}]}),
+    _recipe('note',2,4,2,2,title='Note',summary='Your note goes here. Change it in your layout file.',layouts={'2x2':[{'type':'text','role':'body','text':'Your note goes here. Change it in your layout file.','maxLines':6}]}),
+    _recipe('glance',0,6,4,1,title='At a glance',header=False,summary='{time}, {date}, {nextAlarm}, {batteryState}',layouts={
         '4x1':[{'type':'row','children':[{'type':'text','role':'title','text':'{time}'},{'type':'text','role':'body','text':'{date}','weight':1},
                                          {'type':'text','role':'caption','text':'{nextAlarm}'},{'type':'text','role':'caption','text':'{batteryState}','align':'end'}]}]}),
     _recipe('search',0,7,4,1,title='Search',header=False,summary='Search apps',capabilities=[{'kind':'ui.openDrawer'}],layouts={

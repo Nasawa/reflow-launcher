@@ -13,7 +13,9 @@ import dev.nasawa.configlauncher.widgetdata.TestImages
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.Timeout
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -28,6 +30,9 @@ import java.io.ByteArrayOutputStream
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35])
 class CardPictureCacheTest {
+    // Under a trim mutant that evicts a showing picture, load/reload can spin. Fail in seconds, not minutes.
+    @get:Rule val timeout: Timeout = Timeout.seconds(20)
+
     private fun layer(fit: String = "cover", width: Double? = null) =
         CardSpec.Layer.Picture("a.png", null, fit, width, "center", 0.0, 0.0, 1.0, false, CardSpec.Scrim.None)
 
@@ -43,9 +48,14 @@ class CardPictureCacheTest {
     private fun rig(reads: Map<String, Read>, failDecode: Set<String> = emptySet(), srcs: (String) -> Pair<Int, Int> = { 100 to 100 }): Rig {
         val r = Rig(reads.toMutableMap())
         var current = ""
+        var loads = 0
         r.cache = CardPictureCache(
             CoroutineScope(Dispatchers.Unconfined),
-            read = { _, name -> current = name; r.reads[name] ?: Read.Gone },
+            read = { _, name ->
+                // A trim that evicts a showing picture will reload it forever; fail here instead of hanging the suite.
+                check(++loads <= 128) { "picture cache kept reading ($loads times). trim must not evict a showing picture and reload it." }
+                current = name; r.reads[name] ?: Read.Gone
+            },
             report = { id, name, key, okk, had -> r.reports += listOf(id, name, key, okk, had) },
             io = Dispatchers.Unconfined,
             retryMs = 0,

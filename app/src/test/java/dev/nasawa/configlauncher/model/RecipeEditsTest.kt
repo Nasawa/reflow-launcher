@@ -144,10 +144,10 @@ class RecipeEditsTest {
             CardResolve.flatten(CardResolve.nodes(s, CardResolve.chooseLayout(s.layouts, 2, 2)!!.nodes, env(14), EnglishWords))
         }
         assertEquals(14.0, low.filterIsInstance<CardResolve.Progress>().single().percent!!, 1e-9)
-        assertEquals(listOf("14%", "Low"), low.filterIsInstance<CardResolve.Text>().map { it.text })
+        assertEquals(listOf("14%", "low"), low.filterIsInstance<CardResolve.Text>().map { it.text })
         assertEquals("a healthy battery draws no state line", listOf("80%"), texts(Recipe.Battery, env(80)))
-        assertEquals(listOf("80%", "Charging"), texts(Recipe.Battery, env(80, charging = true)))
-        assertEquals(listOf("100%", "Full"), texts(Recipe.Battery, env(100, charging = true, full = true)))
+        assertEquals(listOf("80%", "charging"), texts(Recipe.Battery, env(80, charging = true)))
+        assertEquals(listOf("100%", "full"), texts(Recipe.Battery, env(100, charging = true, full = true)))
         // No reading yet: the bar is an empty track and the number is a dash.
         val none = CardSpec.parse(RecipeEdits.element(Recipe.Battery, "w-x", "home", 0, 0))!!.let { s ->
             CardResolve.flatten(CardResolve.nodes(s, CardResolve.chooseLayout(s.layouts, 2, 2)!!.nodes, env(null), EnglishWords))
@@ -155,16 +155,16 @@ class RecipeEditsTest {
         assertNull(none.filterIsInstance<CardResolve.Progress>().single().percent)
     }
 
-    @Test fun nextAlarmIsNotDrawnWhenThereIsNone() {
-        assertEquals(emptyList<String>(), texts(Recipe.NextAlarm, env(80)))
+    @Test fun nextAlarmShowsNoAlarmSetWhenThereIsNone() {
+        assertEquals(listOf("No alarm set"), texts(Recipe.NextAlarm, env(80)))
         val alarm = Instant.parse("2026-10-20T13:30:00Z")   // 07:30 in Denver
         assertEquals(listOf("7:30"), texts(Recipe.NextAlarm, env(80, alarm = alarm)))
     }
 
     @Test fun atAGlanceDropsTheUninterestingParts() {
         assertEquals("time and date only", listOf("9:00", "Oct 19, 2026"), texts(Recipe.AtAGlance, env(80)))
-        assertEquals(listOf("9:00", "Oct 19, 2026", "Low"), texts(Recipe.AtAGlance, env(14)))
-        assertEquals(listOf("9:00", "Oct 19, 2026", "7:30", "Charging"), texts(Recipe.AtAGlance, env(50, charging = true, alarm = Instant.parse("2026-10-20T13:30:00Z"))))
+        assertEquals(listOf("9:00", "Oct 19, 2026", "low"), texts(Recipe.AtAGlance, env(14)))
+        assertEquals(listOf("9:00", "Oct 19, 2026", "7:30", "charging"), texts(Recipe.AtAGlance, env(50, charging = true, alarm = Instant.parse("2026-10-20T13:30:00Z"))))
     }
 
     @Test fun searchBarTapsOpenTheDrawerWithTheKeyboardByDefault() {
@@ -175,8 +175,27 @@ class RecipeEditsTest {
         assertEquals(listOf("Search apps"), CardResolve.flatten(listOf(tile)).filterIsInstance<CardResolve.Text>().map { it.text })
     }
 
+    private fun summary(r: Recipe, env: Bindings.Env): String {
+        val spec = CardSpec.parse(RecipeEdits.element(r, "w-x", "home", 0, 0))!!
+        return Bindings.expand(spec.summary!!, env).text
+    }
+
+    @Test fun talkBackSummariesDoNotRepeatTheTitleAndUseCommas() {
+        assertEquals("9:00, Oct 19, 2026", summary(Recipe.ClockDate, env(80)))
+        assertEquals("82 percent, charging", summary(Recipe.Battery, env(82, charging = true)))
+        assertEquals("82 percent, not charging", summary(Recipe.Battery, env(82)))
+        assertEquals("14 percent, low", summary(Recipe.Battery, env(14)))
+        assertEquals("100 percent, full", summary(Recipe.Battery, env(100, charging = true, full = true)))
+        assertEquals("No alarm set", summary(Recipe.NextAlarm, env(80)))
+        assertEquals("7:30", summary(Recipe.NextAlarm, env(80, alarm = Instant.parse("2026-10-20T13:30:00Z"))))
+        assertEquals("9:00, Oct 19, 2026", summary(Recipe.AtAGlance, env(80)))
+        assertEquals("9:00, Oct 19, 2026, 7:30, charging", summary(Recipe.AtAGlance, env(50, charging = true, alarm = Instant.parse("2026-10-20T13:30:00Z"))))
+        assertEquals("Your note goes here. Change it in your layout file.", summary(Recipe.Note, env(null)))
+        assertEquals("Search apps", summary(Recipe.SearchBar, env(80)))
+    }
+
     @Test fun noteIsLiteralText() {
         assertEquals(1, texts(Recipe.Note, env(null)).size)
-        assertTrue(texts(Recipe.Note, env(null))[0].startsWith("Write your note here."))
+        assertEquals("Your note goes here. Change it in your layout file.", texts(Recipe.Note, env(null))[0])
     }
 }

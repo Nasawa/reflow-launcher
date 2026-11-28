@@ -1257,11 +1257,11 @@ class Bindings:
         if b is None:
             return ""
         if env.get("full") or (env.get("charging") and b >= 100):
-            return "Full"
+            return "full"
         if env.get("charging"):
-            return "Charging"
+            return "charging"
         if b <= 15:
-            return "Low"
+            return "low"
         return ""
 
     @staticmethod
@@ -1399,15 +1399,25 @@ class Bindings:
             return {"text": "", "empty": True, "number": None}
         if len(parts) == 1 and parts[0][0] == "tok":
             return Bindings._expand_tok(parts[0][1], env)
-        sb, any_ = [], False
+        def sep_only(t):
+            return bool(t) and all(c in " ,.;:" for c in t)
+        sb, any_, pending = [], False, None
         for kind, val in parts:
             if kind == "lit":
-                sb.append(val)
-                if val:
-                    any_ = True
+                if sep_only(val):
+                    if pending is None:
+                        pending = val
+                else:
+                    pending = None
+                    sb.append(val)
+                    if val:
+                        any_ = True
             else:
                 v = Bindings._expand_tok(val, env)
                 if not v["empty"]:
+                    if pending and any_:
+                        sb.append(pending)
+                    pending = None
                     sb.append(v["text"]); any_ = True
         text = "".join(sb)
         if not any_ and text == "":
@@ -1485,7 +1495,8 @@ class Bindings:
         for f in tok["formatters"]:
             name, arg = f
             if missing or empty:
-                if name == "default" and missing:
+                # default fills a missing path, or an empty path-less ambient token (no alarm, uninteresting battery state).
+                if name == "default" and (missing or (empty and not tok.get("path"))):
                     text = arg
                     missing = False
                     empty = text == ""
@@ -2023,7 +2034,7 @@ class Card:
                 r.err(tp, 'missing required "kind"')
             return
         if kind not in Card.TAP_KINDS:
-            r.err(f"{tp}.kind", "must be ui.openUrl, ui.openApp, ui.openDrawer or ui.reload")
+            r.err(f"{tp}.kind", "must be one of ui.openUrl, ui.openApp, ui.openDrawer or ui.reload, so the last working layout is shown. Use one of those kinds.")
             return
         fields = Card.TAP_KINDS[kind]
         r.keys(o, tp, {"kind", *fields}, [f for f in fields if f not in Card.TAP_OPTIONAL.get(kind, ())], x_keys=False)
@@ -2252,8 +2263,9 @@ class Card:
         return out
 
     @staticmethod
-    def image_bad_warning(path, file_name):
-        return f'{path}: "{file_name}" can\'t be shown (too big, or not a PNG, JPEG or WebP), so the layer was skipped.'
+    def image_bad_warning(path, file_name, used_default=False):
+        result = "the default picture was used" if used_default else "the layer was skipped"
+        return f'{path}: "{file_name}" can\'t be shown (too big, damaged, animated, or not a PNG, JPEG or WebP), so {result}. Check the file, or replace it with a still PNG, JPEG or WebP.'
 
     @staticmethod
     def canonical(o):

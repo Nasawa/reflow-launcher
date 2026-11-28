@@ -127,7 +127,7 @@
       "w": 2,
       "h": 2,
       "title": "Battery",
-      "summary": "Battery {battery} percent {batteryState}",
+      "summary": "{battery} percent, {batteryState|default:not charging}",
       "layouts": {
         "2x1": [
           {
@@ -171,13 +171,13 @@
       "w": 2,
       "h": 1,
       "title": "Next alarm",
-      "summary": "Next alarm {nextAlarm}",
+      "summary": "{nextAlarm|default:No alarm set}",
       "layouts": {
         "2x1": [
           {
             "type": "text",
             "role": "display",
-            "text": "{nextAlarm}"
+            "text": "{nextAlarm|default:No alarm set}"
           }
         ]
       }
@@ -192,13 +192,13 @@
       "w": 2,
       "h": 2,
       "title": "Note",
-      "summary": "Note",
+      "summary": "Your note goes here. Change it in your layout file.",
       "layouts": {
         "2x2": [
           {
             "type": "text",
             "role": "body",
-            "text": "Write your note here. To change this text, edit it in your config file.",
+            "text": "Your note goes here. Change it in your layout file.",
             "maxLines": 6
           }
         ]
@@ -215,7 +215,7 @@
       "h": 1,
       "title": "At a glance",
       "header": false,
-      "summary": "{date}, {time}. {nextAlarm} {batteryState}",
+      "summary": "{time}, {date}, {nextAlarm}, {batteryState}",
       "layouts": {
         "4x1": [
           {

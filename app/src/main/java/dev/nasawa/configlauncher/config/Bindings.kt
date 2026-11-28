@@ -307,17 +307,29 @@ object Bindings {
         return expand(parsed.parts, env)
     }
 
+    /** A literal that is only list separators (comma, period, semicolon, space). Dropped when the next token is empty. */
+    private fun sepOnly(s: String) = s.isNotEmpty() && s.all { it in " ,.;:" }
+
     fun expand(parts: List<Part>, env: Env): Value {
         if (parts.isEmpty()) return Value("", empty = true)
         if (parts.size == 1 && parts[0] is Tok) return expandTok(parts[0] as Tok, env)
         val sb = StringBuilder()
         var any = false
+        var pending: String? = null
         for (p in parts) {
             when (p) {
-                is Lit -> { sb.append(p.text); if (p.text.isNotEmpty()) any = true }
+                is Lit -> {
+                    // One separator is enough: stacking them would leave ", ," when a middle token is empty.
+                    if (sepOnly(p.text)) { if (pending == null) pending = p.text }
+                    else { pending = null; sb.append(p.text); if (p.text.isNotEmpty()) any = true }
+                }
                 is Tok -> {
                     val v = expandTok(p, env)
-                    if (!v.empty) { sb.append(v.text); any = true }
+                    if (!v.empty) {
+                        if (pending != null && any) sb.append(pending)
+                        pending = null
+                        sb.append(v.text); any = true
+                    }
                 }
                 is FmtHolder -> error("FmtHolder is not a template part")
             }
@@ -378,8 +390,9 @@ object Bindings {
         }
         for (f in tok.formatters) {
             if (missing || empty) {
-                // default applies only to a missing or null path, not to a present empty string (§4.3).
-                if (f is Fmt.Default && missing) {
+                // default applies to a missing or null path, not to a present empty data string (§4.3).
+                // On a path-less ambient token, empty means "no value" (no alarm, an uninteresting battery state), so default fills it.
+                if (f is Fmt.Default && (missing || (empty && tok.path == null))) {
                     text = f.text
                     missing = false
                     empty = text.isEmpty()
@@ -494,9 +507,9 @@ object Bindings {
     fun batteryState(env: Env): String {
         val b = env.batteryPercent ?: return ""
         return when {
-            env.full || (env.charging && b >= 100) -> "Full"
-            env.charging -> "Charging"
-            b <= 15 -> "Low"
+            env.full || (env.charging && b >= 100) -> "full"
+            env.charging -> "charging"
+            b <= 15 -> "low"
             else -> ""
         }
     }

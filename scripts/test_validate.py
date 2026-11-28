@@ -173,7 +173,7 @@ class CardOpenDrawer(unittest.TestCase):
         self.assertEqual(["elements[0].layouts.2x1[0].tap: ui.openDrawer isn't in this card's capabilities"], self.errs(None, {"kind": "ui.openDrawer"}))
 
     def test_kinds_message_names_it(self):
-        self.assertEqual(["elements[0].layouts.2x1[0].tap.kind: must be ui.openUrl, ui.openApp, ui.openDrawer or ui.reload"],
+        self.assertEqual(["elements[0].layouts.2x1[0].tap.kind: must be one of ui.openUrl, ui.openApp, ui.openDrawer or ui.reload, so the last working layout is shown. Use one of those kinds."],
                          self.errs([{"kind": "ui.openDrawer"}], {"kind": "ui.openSettings"}))
 
     def test_capability_takes_no_fields(self):
@@ -619,6 +619,28 @@ class Formatters(unittest.TestCase):
         self.assertEqual("1 day ago", self.text("{relative}", env))
         env["data"]["updatedAt"] = "2026-11-28T09:39:00-07:00"
         self.assertEqual("1 minute from now", self.text("{relative}", env))
+
+    def test_battery_state_words_and_empty_ambient_default(self):
+        self.assertEqual("", self.value("{batteryState}")["text"])
+        self.assertTrue(self.value("{batteryState}")["empty"])
+        self.assertEqual("not charging", self.text("{batteryState|default:not charging}"))
+        env = dict(self.env, charging=True)
+        self.assertEqual("charging", self.text("{batteryState}", env))
+        self.assertEqual("charging", self.text("{batteryState|default:not charging}", env))
+        env = dict(self.env, batteryPercent=15)
+        self.assertEqual("low", self.text("{batteryState}", env))
+        env = dict(self.env, batteryPercent=100, charging=True, full=True)
+        self.assertEqual("full", self.text("{batteryState}", env))
+        env = dict(self.env, nextAlarm=None)
+        self.assertEqual("No alarm set", self.text("{nextAlarm|default:No alarm set}", env))
+        self.assertEqual("80 percent, not charging", self.text("{battery} percent, {batteryState|default:not charging}"))
+        # Optional parts in a comma list drop empty tokens without leaving a trailing or doubled comma.
+        self.assertEqual(self.text("{time}", env) + ", " + self.text("{date}", env),
+                         self.text("{time}, {date}, {nextAlarm}, {batteryState}", env))
+        env = dict(self.env, charging=True, nextAlarm=None)
+        self.assertEqual(self.text("{time}", env) + ", " + self.text("{date}", env) + ", charging",
+                         self.text("{time}, {date}, {nextAlarm}, {batteryState}", env))
+
 
     def test_time_12_and_24(self):
         self.assertEqual("9:38 AM", self.text("{time}"))
