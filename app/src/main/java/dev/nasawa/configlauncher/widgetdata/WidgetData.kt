@@ -104,5 +104,5 @@ object WidgetData {
      * each missing value (not a placeholder tile).
      */
     fun unreadableNoValuesWarning(path: String, id: String) =
-        """$path: the data file for widget "$id" couldn't be read, and there are no last good values yet, so each value shows — until the file can be read. Check that the file exists and is valid JSON."""
+        """$path: the data file for widget "$id" couldn't be read, and there are no last good values yet, so values show — and progress bars stay empty until the file can be read. Check that the file exists and is valid JSON."""
 }
