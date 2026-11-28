@@ -496,19 +496,13 @@ Manual (TalkBack and keyboard, one tablet in landscape and one RTL point): focus
 → page label or title bar → grid in reading order → page dots → rail dock items top to bottom, whichever side the rail
 is on. D-pad from a grid cell next to the rail moves to the nearest rail slot and back. Side margins take no focus.
 
-## 21. Card placeholder in release builds (#257)
+## 21. Cards in release builds (#257, #378)
 
-Until card rendering lands in 1.1, a release build must not show an approved card as an empty box or an approval prompt. Covered by `CardPlaceholderTest`, `CardPlaceholderStatusTest`, `CardPlaceholderTileTest`, and a release-APK device pass (Grace, #265).
+`#257` put a "Cards arrive in a later version" placeholder in release builds until live cards landed. #378 (RW-13) removed that placeholder and the `CARDS_LIVE` flag, so a release APK no longer needs it: it draws the same live cards and consent UI as debug. The old `CardPlaceholder*Test` files are replaced by `CardsLiveTest` and `CardsLiveStatusTest`.
 
-Copy to check (also in ux.md §17.13):
+Automated: `BuildConfig.CARDS_LIVE`, `tile_later_version` and `tile_later_version_a11y` don't exist; a shown card is the consent tile until approved, then the live tile; a skipped card (`requires` too high, or an unknown kind) is still `tile_update` (`Update Reflow Launcher to show this`); the engine polls card data and writes the consent warning in every build; stored approvals are left alone; the home menu offers `Widget permissions` / `Review cards · N` when cards wait.
 
-| Resource / name | English | Where |
-|---|---|---|
-| `tile_later_version` | `Cards arrive in a later version.` | On-screen placeholder tile line |
-| `tile_later_version_a11y` | `%1$s, card, %2$s` | TalkBack. `%1$s` is the title, or the element id if there is no title; `%2$s` is `tile_later_version`. Example: `Weather, card, Cards arrive in a later version.` |
-| `CardPlaceholder.warning` | `elements[N]: card "<id>" isn't shown in this version of Reflow Launcher. It stays in the file.` | `status.json` / Warnings list, one line per shown card. Built in code, not `strings.xml`. |
-
-**Release APK:** each shown card is the plain, non-interactive placeholder (TalkBack and tile line as above). A skipped card (`requires` too high, or an unknown kind) still uses `tile_update` (`Update Reflow Launcher to show this`). No Allow sheet, no B9, no Widget permissions in the ⋮ or long-press menu. Debug builds keep the consent tile and live target.
+**Release APK:** a shown card asks for approval (the consent tile) and draws live once allowed, exactly as on debug. No "Cards arrive in a later version" tile, and no `isn't shown in this version of Reflow Launcher` line in `status.json` or the Warnings list. A skipped card still uses `tile_update`.
 
 ## 22. Live card renderer (#362 RW-2)
 
