@@ -1,0 +1,78 @@
+package dev.nasawa.configlauncher.card
+
+import dev.nasawa.configlauncher.config.Bindings
+import dev.nasawa.configlauncher.widgetdata.WidgetData
+import kotlinx.serialization.json.JsonObject
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+
+/**
+ * #362 RW-2 (reflow-widgets.md §4.5, ux.md §17.9): what the launcher draws around a card's content. Pure.
+ *
+ * The title row and the stale ▲ are launcher chrome. They are drawn above every layer, so no layer can cover them.
+ */
+object CardChrome {
+    /** The name shown and spoken for a card: its title, else the element id. Never skipped, never a warning. */
+    fun name(spec: CardSpec.Spec, env: Bindings.Env? = null): String {
+        val t = spec.title ?: return spec.id
+        val v = if (env != null && '{' in t) Bindings.expand(t, env).text else t
+        return v.takeIf { it.isNotBlank() && it != Bindings.MISSING } ?: spec.id
+    }
+
+    /**
+     * Whether `header: false` is honoured: only on a card that opens no links. A pending or changed approval forces the
+     * header on too, but a card that is waiting for approval is not drawn at all, so the renderer never sees that case.
+     * (`net.fetch` joins the rule with #368.)
+     */
+    fun honoursHeaderFalse(spec: CardSpec.Spec): Boolean = !spec.hasOpenUrl
+
+    fun headerShown(spec: CardSpec.Spec): Boolean = spec.headerKey || !honoursHeaderFalse(spec)
+
+    /** The surface actually drawn, after the §4.5 rules. */
+    sealed interface Surface {
+        data object Auto : Surface
+        data object None : Surface
+        data class Custom(val color: CardSpec.ColorSpec, val opacity: Int) : Surface
+    }
+
+    /**
+     * `none` needs the full header row: a headerless card, a 1-row card, or a chosen layout that leaves no room for the
+     * header (the caller says so with [headerFits]) is drawn on the default `auto` surface. Pass `headerFits = true`
+     * when the header has room.
+     */
+    fun surface(spec: CardSpec.Spec, headerFits: Boolean = true): Surface = when (val s = spec.surface) {
+        CardSpec.Surface.Auto -> Surface.Auto
+        is CardSpec.Surface.Custom -> Surface.Custom(s.color, s.opacity)
+        CardSpec.Surface.None ->
+            if (headerShown(spec) && spec.h > 1 && headerFits) Surface.None else Surface.Auto
+    }
+
+    /** Stale means: the data says when it was written and `staleAfter` has passed, or the file is missing or unreadable. */
+    data class Freshness(val asOf: Instant?, val stale: Boolean, val problem: Boolean)
+
+    fun freshness(spec: CardSpec.Spec, env: Bindings.Env, problem: Boolean): Freshness {
+        val at = Bindings.asOf(env.data, spec.asOf?.let(Bindings::asOfPath) ?: "updatedAt", env.zone)
+        val stale = WidgetData.isStale(at?.toEpochMilli(), spec.staleAfterMs, env.now.toEpochMilli())
+        return Freshness(at, stale || problem, problem)
+    }
+
+    /** `08:38` (24-hour) or `8:38 AM` (12-hour), in the phone's zone: the `as of` time (ux.md §17.9). */
+    fun clock(at: Instant, env: Bindings.Env): String =
+        DateTimeFormatter.ofPattern(if (env.is24Hour) "HH:mm" else "h:mm a", env.locale).format(at.atZone(env.zone))
+
+    /**
+     * What TalkBack reads after the title: `stale, as of 08:38`, or `stale` when there is no `updatedAt`; a fresh card
+     * adds nothing. [stale] and [asOf] are the localised words.
+     */
+    fun staleSpoken(f: Freshness, env: Bindings.Env, stale: String, asOf: (String) -> String): String? {
+        if (!f.stale) return null
+        val at = f.asOf ?: return stale
+        return "$stale, ${asOf(clock(at, env))}"
+    }
+
+    /** Whether the card has an `updatedAt` to show in the header (otherwise the 12 dp dashboard glyph marks it). */
+    fun hasAsOf(f: Freshness) = f.asOf != null
+
+    /** Root of the data for [Bindings.Env]; kept here so tests build one place. */
+    fun env(base: Bindings.Env, data: JsonObject?): Bindings.Env = base.copy(data = data)
+}
