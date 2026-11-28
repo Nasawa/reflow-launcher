@@ -841,6 +841,21 @@ class ConfigEngine(
         pictures.decoded(id, name, key, ok, hadLastGood)
         emitStatus()
     }
+
+    private var pictureBudget = emptyList<String>()
+
+    /**
+     * #363 / Pragma #379: phone-only 8-file / 4 MiB warnings from the picture cache, rechecked on each layout load
+     * like the contrast warnings. [notes] is the cache's current set (one per affected picture); cards not listed now
+     * have no line. status.json is rewritten only when the sentences change.
+     */
+    suspend fun setPictureBudgetNotes(notes: List<dev.nasawa.configlauncher.widgetdata.CardPictureFiles.BudgetNote>) = mutex.withLock {
+        val paths = pictureTargets().associate { it.id to it.path }
+        val next = notes.mapNotNull { n ->
+            paths[n.cardId]?.let { dev.nasawa.configlauncher.widgetdata.CardPictureFiles.budgetWarning(it, n.layerIndex, n.dropped) }
+        }.distinct()
+        if (next != pictureBudget) { pictureBudget = next; emitStatus() }
+    }
     private val _widgetData = MutableStateFlow<Map<String, dev.nasawa.configlauncher.widgetdata.WidgetDataReader.Snapshot>>(emptyMap())
     /** #139: each readable card's last data, by element id. Only cards allowed on this phone that declare `data.file`. */
     val widgetData: StateFlow<Map<String, dev.nasawa.configlauncher.widgetdata.WidgetDataReader.Snapshot>> = _widgetData
@@ -904,7 +919,7 @@ class ConfigEngine(
         val awConfig = statusConfig
         val appWidgetMap = if (aw != null && awConfig != null) runCatching { aw.states(awConfig) }.getOrNull() else null
         val appWidgetWarnings = if (aw != null && awConfig != null) runCatching { aw.warnings(awConfig) }.getOrDefault(emptyList()) else emptyList()
-        val warnings = (if (result == "ok") statusWarnings + phoneWarnings() + cardWarnings + widgetWarnings + tapWarnings.values + appWidgetWarnings else statusWarnings) +
+        val warnings = (if (result == "ok") statusWarnings + phoneWarnings() + cardWarnings + widgetWarnings + pictureBudget + tapWarnings.values + appWidgetWarnings else statusWarnings) +
             source.suppressedNames().map(::suppressedWarning) + source.tempWarnings()
         _warnings.value = warnings // the phone's ▲ line; B5 already says the save failed there
         // #334 / #321: agents see the pending phone change that didn't save (hash/result still describe the file).

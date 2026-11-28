@@ -120,7 +120,7 @@ class WidgetDataTest {
         assertTrue(v.e.widgetData.value["w-1"]!!.problem)
         // #363 (reflow-widgets.md §4.6): a file that is there but unreadable has its own sentence; "missing" stays `w`.
         assertFalse(v.warnings().contains(w))
-        assertTrue(v.warnings().any { it.startsWith("""elements[0]: the data file for widget "w-1" couldn't be read, so the last good values are shown (as of """) })
+        assertTrue(v.warnings().any { it.startsWith("""elements[0]: the data file for widget "w-1" couldn't be read, so the last good values are shown (as of """) && it.endsWith("Check that the file exists and is valid JSON.") })
         v.data("w-1", null); v.e.pollWidgets(force = true)
         assertEquals("one", WidgetData.text(v.e.widgetData.value["w-1"]!!.data!!.root, "a"))
     }

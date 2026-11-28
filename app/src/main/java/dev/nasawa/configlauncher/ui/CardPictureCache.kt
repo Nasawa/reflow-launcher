@@ -25,7 +25,9 @@ import kotlinx.coroutines.launch
  * - Decodes only a picture that a layer is showing ([want]), down to the size it will be drawn at (a power-of-two
  *   sample of a file at most 2048 px and 1 MiB), off the main thread ([io]).
  * - Keeps at most [CardPictureFiles.MAX_FILES] decoded files per card and at most [CardPictureFiles.BUDGET_BYTES] of
- *   decoded pixels for all of them; the pictures showing are sized to fit, the least recently used others are dropped.
+ *   decoded pixels for all of them; the pictures showing are sized to fit, or dropped when even a coarser decode
+ *   would not, and the least recently used others are evicted. A showing picture that is dropped or decoded coarser
+ *   than the size it is drawn at is reported ([onBudget]) so the engine can write the phone-only warning.
  * - A file that changes is read again and swapped in when it decodes; a failure keeps the last good bitmap (the card
  *   doesn't flash empty), and with none to keep the layer is skipped and the engine adds `warn_image_bad`.
  * - Never writes anywhere. [read] is the engine's checked read; [report] tells the engine a decode finished.
@@ -39,6 +41,8 @@ class CardPictureCache(
     private val retryMs: Long = 700L,
     /** Decodes [bytes] at 1/[sample] size, or null when they can't be decoded. */
     private val decode: (ByteArray, Int) -> ImageBitmap? = ::decodeSampled,
+    /** The pictures the 8-file or 4 MiB cap just dropped or coarsened, for status.json. */
+    private val onBudget: suspend (List<CardPictureFiles.BudgetNote>) -> Unit = {},
 ) : CardPictures {
     private data class Key(val card: String, val name: String)
     private data class Want(val name: String, val layer: CardSpec.Layer.Picture, val w: Int, val h: Int, val rtl: Boolean)
@@ -71,56 +75,111 @@ class CardPictureCache(
             for (k in bitmaps.keys.toList()) if (next[k.card]?.files?.containsKey(k.name) != true) drop(k)
             failed.keys.retainAll { next[it.card]?.files?.containsKey(it.name) == true }
             todo = wants.entries.map { Key(it.key.first, it.value.name) }.distinct()
+            evictDropped()
         }
         todo.forEach(::maybeLoad)
+        publishBudget()
     }
 
     override fun want(cardId: String, slot: Int, name: String, layer: CardSpec.Layer.Picture, cardWidthPx: Int, cardHeightPx: Int, rtl: Boolean) {
         if (cardWidthPx <= 0 || cardHeightPx <= 0) return
-        synchronized(this) { wants[cardId to slot] = Want(name, layer, cardWidthPx, cardHeightPx, rtl) }
+        synchronized(this) {
+            wants[cardId to slot] = Want(name, layer, cardWidthPx, cardHeightPx, rtl)
+            evictDropped()
+        }
         maybeLoad(Key(cardId, name))
+        publishBudget()
     }
 
     override fun release(cardId: String, slot: Int) {
-        synchronized(this) { wants.remove(cardId to slot) }
+        synchronized(this) { wants.remove(cardId to slot); evictDropped() }
+        publishBudget()
     }
 
     private fun drop(k: Key) { bitmaps.remove(k); loaded.remove(k); used.remove(k); dims.remove(k) }
 
     /**
-     * The sample each of [card]'s showing pictures is decoded at: first the size its layer draws it at, then, while all
-     * of them together would pass the card's 4 MiB, the largest is halved again. A picture not read yet (its size is
-     * unknown) holds a reserve. It depends only on what the layers ask and the sizes of the files, so a reload to a
-     * new plan always settles.
+     * The sample each of [card]'s showing pictures is decoded at, and which ones the 8-file or 4 MiB cap dropped.
+     * First the size its layer draws it at, then, if more than 8 files are showing, the least recently used (highest
+     * slot when unused) are dropped; then, while the rest would pass the card's 4 MiB, the largest is halved again;
+     * then, if they still would not fit, more are dropped. A picture not read yet (its size is unknown) holds a
+     * reserve and is not coarsened or dropped for the byte budget until it is known. It depends only on what the
+     * layers ask and the sizes of the files, so a reload to a new plan always settles.
      */
-    private fun plan(card: String): Map<Key, Int> {
-        val mine = wants.filter { it.key.first == card }.values.groupBy { it.name }.mapKeys { Key(card, it.key) }.mapValues { it.value.first() }
-        val known = mine.filter { dims.containsKey(it.key) }
-        val unknown = mine.size - known.size
+    private data class Plan(val sample: Map<Key, Int>, val ideal: Map<Key, Int>, val dropped: Set<Key>)
+
+    private fun plan(card: String): Plan {
+        val slots = wants.filter { it.key.first == card }
+        val mine = slots.values.groupBy { it.name }.mapKeys { Key(card, it.key) }.mapValues { it.value.first() }
+        val dropped = mutableSetOf<Key>()
+        var keep = mine.keys.toSet()
+        fun lru(): Key? = keep.minWithOrNull(compareBy<Key> { used[it] ?: 0L }.thenByDescending { k ->
+            slots.filter { it.value.name == k.name }.maxOfOrNull { it.key.second } ?: 0
+        })
+        while (keep.size > CardPictureFiles.MAX_FILES) {
+            val v = lru() ?: break
+            keep -= v; dropped += v
+        }
+        val known = keep.filter { dims.containsKey(it) }
+        val unknown = keep.size - known.size
         val s = HashMap<Key, Int>()
+        val ideal = HashMap<Key, Int>()
         val dim = HashMap<Key, Pair<Int, Int>>()
-        for ((k, w) in known) {
+        for (k in known) {
+            val w = mine.getValue(k)
             val (sw, sh) = dims.getValue(k)
             val place = CardLayers.place(w.layer, w.w.toDouble(), w.h.toDouble(), sw.toDouble(), sh.toDouble(), w.rtl).draw
             var n = 1
             while (n < 64 && sw / (n * 2) >= place.width && sh / (n * 2) >= place.height) n *= 2
-            s[k] = n; dim[k] = sw to sh
+            s[k] = n; ideal[k] = n; dim[k] = sw to sh
         }
         val room = (CardPictureFiles.BUDGET_BYTES - unknown * RESERVE).coerceAtLeast(MIN_ROOM)
-        while (s.keys.sumOf { bytes(dim.getValue(it).first, dim.getValue(it).second, s.getValue(it)) } > room) {
-            val big = s.keys.filter { s.getValue(it) < 1024 }.maxByOrNull { bytes(dim.getValue(it).first, dim.getValue(it).second, s.getValue(it)) } ?: break
+        fun total() = s.keys.filter { it in keep }.sumOf { bytes(dim.getValue(it).first, dim.getValue(it).second, s.getValue(it)) }
+        while (total() > room) {
+            val big = s.keys.filter { it in keep && s.getValue(it) < 1024 }.maxByOrNull { bytes(dim.getValue(it).first, dim.getValue(it).second, s.getValue(it)) } ?: break
             s[big] = s.getValue(big) * 2
         }
-        return s
+        if (unknown == 0) {
+            while (keep.isNotEmpty() && total() > CardPictureFiles.BUDGET_BYTES) {
+                val v = lru() ?: break
+                keep -= v; dropped += v; s.remove(v)
+            }
+        }
+        return Plan(s.filterKeys { it in keep }, ideal, dropped)
     }
 
-    private fun sampleFor(k: Key): Int = plan(k.card)[k] ?: 1
+    private fun sampleFor(k: Key): Int = plan(k.card).sample[k] ?: 1
+
+    private fun evictDropped() {
+        wants.keys.map { it.first }.toSet().flatMap { plan(it).dropped }.forEach(::drop)
+    }
+
+    /** The 8-file / 4 MiB warnings for the pictures layers are showing right now (tests read this). */
+    internal fun budgetNotes(): List<CardPictureFiles.BudgetNote> = synchronized(this) {
+        wants.keys.map { it.first }.toSet().flatMap { card ->
+            val p = plan(card)
+            wants.filter { it.key.first == card }.mapNotNull { (slot, w) ->
+                val k = Key(card, w.name)
+                when {
+                    k in p.dropped -> CardPictureFiles.BudgetNote(card, slot.second, dropped = true)
+                    (p.sample[k] ?: 1) > (p.ideal[k] ?: 1) -> CardPictureFiles.BudgetNote(card, slot.second, dropped = false)
+                    else -> null
+                }
+            }
+        }.sortedWith(compareBy({ it.cardId }, { it.layerIndex }, { it.dropped }))
+    }
+
+    private fun publishBudget() {
+        val notes = budgetNotes()
+        scope.launch { onBudget(notes) }
+    }
 
     private fun bytes(w: Int, h: Int, s: Int) = ((w + s - 1) / s).toLong() * ((h + s - 1) / s) * 4
 
     private fun maybeLoad(k: Key) {
         val info = folders[k.card]?.files?.get(k.name) ?: return
         synchronized(this) {
+            if (k in plan(k.card).dropped) { drop(k); return }
             if (k in busy || failed[k] == info.key) return
             val have = loaded[k]
             // Up to date, unless the plan for the card now wants this one at another sample than the one decoded.
@@ -148,6 +207,7 @@ class CardPictureCache(
                         }
                         report(k.card, k.name, r.key, true, true)
                         done = true
+                        publishBudget()
                         return
                     }
                     is CardPictureFolders.Read.Bad -> { failure(k, r.key); return }

@@ -213,7 +213,7 @@ fun rememberCardHost(
         onPauseOrDispose { job.cancel() }
     }
     // #363: the real pictures unless a caller (a test) brings its own.
-    val cache = remember(engine, scope) { CardPictureCache(scope, engine::readPicture, engine::pictureDecoded) }
+    val cache = remember(engine, scope) { CardPictureCache(scope, engine::readPicture, engine::pictureDecoded, onBudget = engine::setPictureBudgetNotes) }
     val folders by engine.pictureFolders.collectAsStateWithLifecycle()
     androidx.compose.runtime.LaunchedEffect(cache, folders) { cache.update(folders) }
     val shown = pictures ?: cache

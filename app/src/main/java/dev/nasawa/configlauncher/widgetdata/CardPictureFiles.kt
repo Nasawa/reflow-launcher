@@ -126,4 +126,16 @@ object CardPictureFiles {
             LayerRef(i, src, (l["default"] as? JsonPrimitive)?.takeIf { it.isString }?.content)
         }
     }
+
+    /**
+     * #363 / Pragma #379: a picture a layer is showing that the 8-file or 4 MiB cap forced out or to a coarser
+     * decode. Phone-only (the draw size is known only after layout), one per affected layer, rechecked on each
+     * layout load like the contrast warnings. Never in validate.py.
+     */
+    data class BudgetNote(val cardId: String, val layerIndex: Int, val dropped: Boolean)
+
+    fun budgetWarning(path: String, layerIndex: Int, dropped: Boolean): String {
+        val dest = if (dropped) "this picture isn't shown" else "this picture is shown at lower resolution"
+        return """$path.layers[$layerIndex].picture: pictures go over the 8-file or 4 MiB limit, so $dest. Use fewer or smaller pictures."""
+    }
 }

@@ -97,9 +97,12 @@ object WidgetData {
 
     /** reflow-widgets.md §4.6: the file is there but empty, mid-sync or not valid; the last good values stay. */
     fun unreadableWarning(path: String, id: String, asOf: String) =
-        """$path: the data file for widget "$id" couldn't be read, so the last good values are shown (as of $asOf)."""
+        """$path: the data file for widget "$id" couldn't be read, so the last good values are shown (as of $asOf). Check that the file exists and is valid JSON."""
 
-    /** §4.6: the same, before there is any good read to keep. */
+    /**
+     * §4.6 / Pragma #379: the same, before there is any good read to keep. The card still draws, with `—` for
+     * missing values (not a placeholder tile), so the sentence says the card is empty.
+     */
     fun unreadableNoValuesWarning(path: String, id: String) =
-        """$path: the data file for widget "$id" couldn't be read, and there are no last good values yet."""
+        """$path: the data file for widget "$id" couldn't be read, and there are no last good values yet, so the card is empty. Check that the file exists and is valid JSON."""
 }

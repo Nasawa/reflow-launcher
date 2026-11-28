@@ -142,6 +142,10 @@ class CardPictureCacheTest {
         names.forEach { assertNotNull(it, r.cache.bitmap("w-1", it)) }
         val total = r.cache.cached("w-1").values.sum()
         assertTrue("decoded $total B over ${CardPictureFiles.BUDGET_BYTES}", total <= CardPictureFiles.BUDGET_BYTES)
+        // All four are shown, but coarser than the draw size: one phone-only warning each.
+        val notes = r.cache.budgetNotes()
+        assertEquals(listOf(0, 1, 2, 3), notes.map { it.layerIndex })
+        assertTrue(notes.toString(), notes.all { it.cardId == "w-1" && !it.dropped })
     }
 
     @Test fun neverMoreThanEightFilesOrTheBudgetKeptForACardWhoseStateKeepsChanging() {
@@ -159,6 +163,22 @@ class CardPictureCacheTest {
         // Going back to an earlier value shows its kept bitmap at once or decodes it again, never a stale other one.
         r.cache.want("w-1", 0, names.first(), layer(), 500, 500, false)
         assertNotNull(r.cache.bitmap("w-1", names.first()))
+    }
+
+    @Test fun aNinthShowingPictureIsDroppedWithABudgetNote() {
+        val names = (0 until 9).map { "s$it.png" }
+        val r = rig(names.associateWith { ok(100, 100, "k") }, srcs = { 100 to 100 })
+        r.cache.update(folder(*names.map { it to "k" }.toTypedArray()))
+        names.forEachIndexed { i, n -> r.cache.want("w-1", i, n, layer(), 100, 100, false) }
+        // Slots 0–7 stay; the unused highest slot is the first to go.
+        (0 until 8).forEach { i -> assertNotNull(names[i], r.cache.bitmap("w-1", names[i])) }
+        assertNull("the ninth isn't shown", r.cache.bitmap("w-1", names[8]))
+        assertEquals(listOf(CardPictureFiles.BudgetNote("w-1", 8, dropped = true)), r.cache.budgetNotes())
+        // Releasing one makes room: the ninth can show, and the warning moves off.
+        r.cache.release("w-1", 0)
+        r.cache.want("w-1", 8, names[8], layer(), 100, 100, false)
+        assertNotNull(r.cache.bitmap("w-1", names[8]))
+        assertTrue(r.cache.budgetNotes().toString(), r.cache.budgetNotes().isEmpty())
     }
 
     // ---- the real decoder

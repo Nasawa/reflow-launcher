@@ -276,7 +276,7 @@ class CardPicturesTest {
             v.data("w-usage", bad); v.poll()
             val b = v.e.widgetData.value["w-usage"]!!
             assertTrue(b.problem); assertEquals(good.data, b.data)
-            val line = """elements[0]: the data file for widget "w-usage" couldn't be read, so the last good values are shown (as of 21:06)."""
+            val line = """elements[0]: the data file for widget "w-usage" couldn't be read, so the last good values are shown (as of 21:06). Check that the file exists and is valid JSON."""
             assertEquals(v.warnings().toString(), 1, v.warnings().count { "data file" in it })
             assertTrue(v.warnings().toString(), line in v.warnings())
         }
@@ -294,7 +294,7 @@ class CardPicturesTest {
         v.data("w-usage", """{"state":""")
         v.poll()
         assertNull(v.e.widgetData.value["w-usage"]!!.data)
-        assertTrue(v.warnings().toString(), """elements[0]: the data file for widget "w-usage" couldn't be read, and there are no last good values yet.""" in v.warnings())
+        assertTrue(v.warnings().toString(), """elements[0]: the data file for widget "w-usage" couldn't be read, and there are no last good values yet, so the card is empty. Check that the file exists and is valid JSON.""" in v.warnings())
     }
 
     @Test fun lastGoodSurvivesARestartAndIsNeverRepairedIntoTheFolder() = runBlocking {
@@ -312,6 +312,29 @@ class CardPicturesTest {
         val s = e.widgetData.value["w-usage"]!!
         assertTrue(s.problem); assertEquals("idle", WidgetData.text(s.data!!.root, "state"))
         assertEquals(before, first.tree()) // the broken file is left exactly as the agent wrote it
+    }
+
+    @Test fun pictureBudgetWarningsUseTheExactSentencesAndAreRechecked() = runBlocking {
+        val v = env(doc(card()))
+        v.pic("w-usage", "sticker-idle.webp", TestImages.webp(64, 64))
+        v.poll()
+        assertTrue(v.warnings().toString(), v.warnings().none { "4 MiB" in it })
+        val dropped = """elements[0].layers[0].picture: pictures go over the 8-file or 4 MiB limit, so this picture isn't shown. Use fewer or smaller pictures."""
+        val coarse = """elements[0].layers[0].picture: pictures go over the 8-file or 4 MiB limit, so this picture is shown at lower resolution. Use fewer or smaller pictures."""
+        assertEquals(dropped, CardPictureFiles.budgetWarning("elements[0]", 0, dropped = true))
+        assertEquals(coarse, CardPictureFiles.budgetWarning("elements[0]", 0, dropped = false))
+        v.e.setPictureBudgetNotes(listOf(CardPictureFiles.BudgetNote("w-usage", 0, dropped = true)))
+        assertTrue(v.warnings().toString(), dropped in v.warnings())
+        assertFalse(v.warnings().toString(), coarse in v.warnings())
+        // Rechecked: a later layout load replaces the set (the dropped line goes, the coarser one arrives).
+        v.e.setPictureBudgetNotes(listOf(CardPictureFiles.BudgetNote("w-usage", 0, dropped = false)))
+        assertTrue(v.warnings().toString(), coarse in v.warnings())
+        assertFalse(v.warnings().toString(), dropped in v.warnings())
+        v.e.setPictureBudgetNotes(emptyList())
+        assertTrue(v.warnings().toString(), v.warnings().none { "4 MiB" in it })
+        // An unknown card id is ignored (the path comes from the loaded file).
+        v.e.setPictureBudgetNotes(listOf(CardPictureFiles.BudgetNote("nope", 0, dropped = true)))
+        assertTrue(v.warnings().toString(), v.warnings().none { "4 MiB" in it })
     }
 
     @Test fun aCardThatIsGoneLosesItsPrivateCopy() = runBlocking {
