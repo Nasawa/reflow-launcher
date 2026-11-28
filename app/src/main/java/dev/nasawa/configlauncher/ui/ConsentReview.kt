@@ -321,5 +321,6 @@ fun ForgetDialog(title: String, onForget: () -> Unit, onCancel: () -> Unit) {
         dismissButton = { TextButton(onCancel, Modifier.focusRequester(cancelFocus)) { Text(stringResource(R.string.forget_cancel)) } },
         confirmButton = { TextButton(onForget) { Text(stringResource(R.string.forget_confirm), color = MaterialTheme.colorScheme.error) } },
     )
-    LaunchedEffect(Unit) { kotlinx.coroutines.delay(100); runCatching { cancelFocus.requestFocus() } }
+    // After the first frame so the requester is attached; a timed delay fails in touch mode (#380, as LinkConfirmSheet).
+    LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; runCatching { cancelFocus.requestFocus() } }
 }

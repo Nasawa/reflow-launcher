@@ -188,16 +188,22 @@ class CardPictureCacheTest {
         assertTrue("silent: no budget warning for an 8-file eviction", r.cache.budgetNotes().isEmpty())
     }
 
-    @Test fun trimDoesNotEvictAShowingPicture() {
+    @Test fun trimDoesNotEvictAShowingPictureEvenWhenItIsTheLeastRecentlyUsed() {
         val names = (0 until 9).map { "s$it.png" }
         val r = rig(names.associateWith { ok(100, 100, "k") }, srcs = { 100 to 100 })
         r.cache.update(folder(*names.map { it to "k" }.toTypedArray()))
-        // Fill the cache by cycling slot 0 through s0..s7, then show s0 and a new s8 together.
-        names.take(8).forEach { n -> r.cache.want("w-1", 0, n, layer(), 100, 100, false) }
+        // s0 shows in slot 0 and loads first. A later write makes it undecodable, so its last good bitmap is kept and
+        // showing, but nothing touches it again: it is now the least recently used file in the cache.
         r.cache.want("w-1", 0, names[0], layer(), 100, 100, false)
-        r.cache.want("w-1", 1, names[8], layer(), 100, 100, false)
-        assertNotNull("showing s0 stays", r.cache.bitmap("w-1", names[0]))
+        r.reads[names[0]] = Read.Bad("k2", "not a PNG, JPEG or WebP")
+        r.cache.update(folder(*names.map { it to if (it == names[0]) "k2" else "k" }.toTypedArray()))
+        assertNotNull("s0's last good picture is still there", r.cache.bitmap("w-1", names[0]))
+        // Slot 1 cycles through s1..s8: nine files in all, so the 8-file trim must take a file that is not showing.
+        (1..8).forEach { r.cache.want("w-1", 1, names[it], layer(), 100, 100, false) }
+        assertEquals(CardPictureFiles.MAX_FILES, r.cache.cached("w-1").size)
+        assertNotNull("showing s0 (the least recently used) stays", r.cache.bitmap("w-1", names[0]))
         assertNotNull("showing s8 stays", r.cache.bitmap("w-1", names[8]))
+        assertNull("the oldest file that is not showing is the one evicted", r.cache.bitmap("w-1", names[1]))
         assertTrue(r.cache.budgetNotes().isEmpty())
     }
 
