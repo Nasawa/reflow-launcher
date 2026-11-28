@@ -649,6 +649,8 @@ class Formatters(unittest.TestCase):
         self.assertEqual("idle, ", self.text("{data:state}, "))
         self.assertEqual("idle..webp", self.text("{data:state}.{data:blank}.webp"))
         self.assertEqual("a..webp", self.text("a.{data:blank}.webp"))
+        self.assertEqual("idle, , rest", self.text("{data:state}, {data:blank}, rest"))
+        self.assertEqual("..webp", self.text("{data:blank}.{data:blank}.webp"))
         env = dict(self.env, nextAlarm=None, charging=True)
         self.assertEqual("charging", self.text("{nextAlarm}, {batteryState}", env))
         self.assertEqual("charging, ", self.text("{nextAlarm}, {batteryState}, ", env))

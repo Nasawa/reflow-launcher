@@ -141,6 +141,9 @@ class BindingsTest {
         // Separators in a name around an empty token stay.
         assertEquals("idle..webp", text("{data:state}.{data:blank}.webp"))
         assertEquals("a..webp", text("a.{data:blank}.webp"))
+        // A held separator is kept when a non-separator literal follows an empty token.
+        assertEquals("idle, , rest", text("{data:state}, {data:blank}, rest"))
+        assertEquals("..webp", text("{data:blank}.{data:blank}.webp"))
         // A leading empty token must not flush a pending separator (no leading comma).
         val noAlarm = env(nextAlarm = null, charging = true)
         assertEquals("charging", text("{nextAlarm}, {batteryState}", noAlarm))
