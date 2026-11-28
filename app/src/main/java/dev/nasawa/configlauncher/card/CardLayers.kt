@@ -27,7 +27,8 @@ object CardLayers {
         }
     }
 
-    private val NAME = Regex("^[A-Za-z0-9][A-Za-z0-9._-]*\\.(png|jpg|jpeg|webp)$", RegexOption.IGNORE_CASE)
+    // ASCII only: Android ICU treats IGNORE_CASE as Unicode-folding, which would accept ſ and the Kelvin sign.
+    private val NAME = Regex("^[A-Za-z0-9][A-Za-z0-9._-]*\\.([Pp][Nn][Gg]|[Jj][Pp][Ee][Gg]|[Jj][Pp][Gg]|[Ww][Ee][Bb][Pp])$")
 
     /** A file name in the card's pictures folder (§4.4: `[A-Za-z0-9._-]+`, an image extension, no `/`, no `..`, no leading `.`); anything else is invalid. */
     fun legalName(s: String?): Boolean = s != null && s.length <= Card.MAX_FILE && NAME.matches(s) && ".." !in s
@@ -44,6 +45,29 @@ object CardLayers {
         if (legalName(resolved) && has(resolved)) return resolved
         if (default != null && legalName(default) && has(default)) return default
         return null
+    }
+
+    /**
+     * The resolved `src` when every token produced a concrete value, or null when a token has no value yet
+     * (a missing path, JSON null, or no data file yet). A null means there is no `warn_image_src` line.
+     */
+    fun concreteSrc(src: String, env: Bindings.Env): String? {
+        if ('{' !in src) return src
+        val parts = (Bindings.parse(src) as? Bindings.Result.Ok)?.parts ?: return null
+        val sb = StringBuilder()
+        for (p in parts) {
+            when (p) {
+                is Bindings.Lit -> sb.append(p.text)
+                is Bindings.Tok -> {
+                    val v = Bindings.expand(listOf(p), env)
+                    if (v.empty) continue
+                    if (v.text == Bindings.MISSING) return null
+                    sb.append(v.text)
+                }
+                else -> return null
+            }
+        }
+        return sb.toString()
     }
 
     /** The rectangle the picture is drawn in, and the rectangle it is clipped to. */

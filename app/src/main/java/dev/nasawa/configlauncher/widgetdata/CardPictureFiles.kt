@@ -43,8 +43,9 @@ object CardPictureFiles {
     }
 
     /**
-     * Reads only the header: the format by its magic bytes (the extension is never trusted), the pixel size, and, for
-     * PNG and WebP, whether it is animated. Pure, so the size caps are testable without decoding a pixel.
+     * The format by its magic bytes (the extension is never trusted), the pixel size, whether it is a complete file
+     * (PNG `IEND`, JPEG `EOI`, WebP RIFF size), and, for PNG and WebP, whether it is animated. Pure, so the size caps
+     * and a truncated file are testable without decoding a pixel.
      */
     fun probe(b: ByteArray): Probe {
         if (b.size > MAX_BYTES) return Probe.Bad("larger than 1 MiB")
@@ -66,40 +67,76 @@ object CardPictureFiles {
     private fun le16(b: ByteArray, at: Int) = (b[at].toInt() and 0xFF) or ((b[at + 1].toInt() and 0xFF) shl 8)
     private fun le24(b: ByteArray, at: Int) = le16(b, at) or ((b[at + 2].toInt() and 0xFF) shl 16)
 
+    /**
+     * True when [b] is a structurally complete PNG, JPEG or WebP (IEND / EOI / RIFF size). A truncated file with a
+     * valid header is not complete, so the decoder must not be asked for a partial bitmap.
+     */
+    fun complete(b: ByteArray): Boolean = when {
+        b.size >= 8 && b[0] == 0x89.toByte() && b[1] == 'P'.code.toByte() && b[2] == 'N'.code.toByte() && b[3] == 'G'.code.toByte() -> png(b) != null
+        b.size >= 3 && b[0] == 0xFF.toByte() && b[1] == 0xD8.toByte() && b[2] == 0xFF.toByte() -> jpeg(b) != null
+        b.size >= 12 && ascii(b, 0, "RIFF") && ascii(b, 8, "WEBP") -> webp(b) != null
+        else -> false
+    }
+
     private fun png(b: ByteArray): Triple<Format, Int, Int>? {
         if (b.size < 24 || !ascii(b, 12, "IHDR")) return null
         val w = be32(b, 16); val h = be32(b, 20)
-        // An APNG has an `acTL` chunk before its first `IDAT`: animated formats aren't shown.
-        var i = 8
-        while (i + 8 <= b.size) {
-            val len = be32(b, i)
-            if (ascii(b, i + 4, "acTL")) return null
-            if (ascii(b, i + 4, "IDAT") || len < 0) break
-            i += 12 + len
+        // Walk every chunk with unsigned lengths so a huge length can't overflow `i` or throw. An APNG has an `acTL`
+        // chunk; animated formats aren't shown. A file with no `IEND` is truncated.
+        var i = 8L
+        val n = b.size.toLong()
+        var iend = false
+        while (i + 8 <= n) {
+            val len = be32(b, i.toInt()).toLong() and 0xFFFFFFFFL
+            val next = i + 12 + len
+            if (next > n || next < i) return null
+            val at = i.toInt()
+            if (ascii(b, at + 4, "acTL")) return null
+            if (ascii(b, at + 4, "IEND")) { iend = true; break }
+            i = next
         }
+        if (!iend) return null
         return Triple(Format.Png, w, h)
     }
 
     private fun jpeg(b: ByteArray): Triple<Format, Int, Int>? {
         var i = 2
-        while (i + 4 <= b.size) {
+        var dim: Triple<Format, Int, Int>? = null
+        var eoi = false
+        while (i + 1 < b.size) {
             if (b[i] != 0xFF.toByte()) { i++; continue }
             val m = b[i + 1].toInt() and 0xFF
             if (m == 0xFF) { i++; continue }
+            if (m == 0xD9) { eoi = true; break } // EOI
             if (m == 0xD8 || m == 0x01 || m in 0xD0..0xD7) { i += 2; continue }
+            if (i + 4 > b.size) return null
             val len = be16(b, i + 2)
             // SOF0..SOF15 except DHT (C4), JPG (C8) and DAC (CC) carry the frame size.
             if (m in 0xC0..0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC) {
                 if (i + 9 > b.size) return null
-                return Triple(Format.Jpeg, be16(b, i + 7), be16(b, i + 5))
+                dim = Triple(Format.Jpeg, be16(b, i + 7), be16(b, i + 5))
+            }
+            if (m == 0xDA) {
+                // SOS: the scan is not length-prefixed; look for EOI in the rest of the file.
+                i += 2 + len
+                while (i + 1 < b.size) {
+                    if (b[i] == 0xFF.toByte() && (b[i + 1].toInt() and 0xFF) == 0xD9) { eoi = true; break }
+                    i++
+                }
+                break
             }
             if (len < 2) return null
             i += 2 + len
         }
-        return null
+        return if (eoi) dim else null
     }
 
     private fun webp(b: ByteArray): Triple<Format, Int, Int>? {
+        // RIFF size at offset 4 is the file size minus 8; a truncated file is shorter than it claims.
+        if (b.size < 12) return null
+        val declared = (b[4].toLong() and 0xFF) or ((b[5].toLong() and 0xFF) shl 8) or
+            ((b[6].toLong() and 0xFF) shl 16) or ((b[7].toLong() and 0xFF) shl 24)
+        if (b.size.toLong() != declared + 8) return null
         return when {
             ascii(b, 12, "VP8 ") -> if (b.size >= 30 && b[23] == 0x9d.toByte() && b[24] == 0x01.toByte() && b[25] == 0x2a.toByte())
                 Triple(Format.Webp, le16(b, 26) and 0x3fff, le16(b, 28) and 0x3fff) else null
@@ -128,14 +165,15 @@ object CardPictureFiles {
     }
 
     /**
-     * #363 / Pragma #379: a picture a layer is showing that the 8-file or 4 MiB cap forced out or to a coarser
-     * decode. Phone-only (the draw size is known only after layout), one per affected layer, rechecked on each
-     * layout load like the contrast warnings. Never in validate.py.
+     * #363 / Pragma #379: a picture a layer is showing that the 4 MiB decoded-pixel budget forced out or to a
+     * coarser decode. Phone-only (the draw size is known only after layout), one per affected layer, rechecked
+     * on each layout load like the contrast warnings. Never in validate.py. The 8-file cap is a silent eviction
+     * of pictures that are not showing, and never emits one of these lines.
      */
     data class BudgetNote(val cardId: String, val layerIndex: Int, val dropped: Boolean)
 
     fun budgetWarning(path: String, layerIndex: Int, dropped: Boolean): String {
         val dest = if (dropped) "this picture isn't shown" else "this picture is shown at lower resolution"
-        return """$path.layers[$layerIndex].picture: pictures go over the 8-file or 4 MiB limit, so $dest. Use fewer or smaller pictures."""
+        return """$path.layers[$layerIndex].picture: pictures go over the 4 MiB decoded-pixel limit, so $dest. Use fewer or smaller pictures."""
     }
 }

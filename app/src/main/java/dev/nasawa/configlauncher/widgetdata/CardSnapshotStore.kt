@@ -32,12 +32,25 @@ class CardSnapshotStore(private val dir: File) {
         } catch (_: Exception) { }
     }
 
-    /** Forget every stored file for a card that isn't live any more. */
+    /**
+     * Forget stored snapshots for cards that aren't live any more. Only files this store writes
+     * (`<id>.json` and a leftover `<id>.json.tmp`) are deleted; anything else in the folder is left alone.
+     */
     fun retain(ids: Set<String>) {
         saved.keys.retainAll(ids)
         dir.listFiles()?.forEach { f ->
-            val id = f.name.removeSuffix(".tmp").removeSuffix(".json")
+            val id = ownedId(f.name) ?: return@forEach
             if (id !in ids) f.delete()
         }
+    }
+
+    /** The card id if [name] is `<id>.json` or `<id>.json.tmp` for a valid element id, else null. */
+    private fun ownedId(name: String): String? {
+        val id = when {
+            name.endsWith(".json.tmp") -> name.removeSuffix(".json.tmp")
+            name.endsWith(".json") -> name.removeSuffix(".json")
+            else -> return null
+        }
+        return id.takeIf { WidgetData.fileName(it) == "$id.json" }
     }
 }

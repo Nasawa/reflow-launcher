@@ -559,6 +559,20 @@ object Card : Elements.ElementType {
     fun imageBadWarning(path: String, fileName: String) =
         """$path: "$fileName" can't be shown (too big, or not a PNG, JPEG or WebP), so the layer was skipped."""
 
+    /** `warn_image_kept` (Archimedes #379): the same failure, but a last-good bitmap is still on screen. */
+    fun imageKeptWarning(path: String, fileName: String) =
+        """$path: "$fileName" can't be shown (too big, or not a PNG, JPEG or WebP), so the last good picture is kept."""
+
+    /**
+     * `warn_image_src` (Archimedes #379): a template `src` resolved to a concrete name that is missing from the folder,
+     * or that fails the file-name check. [usedDefault] picks "the default picture was used" vs "the layer was skipped".
+     */
+    fun imageSrcMissingWarning(path: String, fileName: String, usedDefault: Boolean) =
+        """$path.src: "$fileName" isn't in this card's pictures folder, so ${if (usedDefault) "the default picture was used" else "the layer was skipped"}."""
+
+    fun imageSrcInvalidWarning(path: String, fileName: String, usedDefault: Boolean) =
+        """$path.src: "$fileName" isn't a valid picture file name, so ${if (usedDefault) "the default picture was used" else "the layer was skipped"}."""
+
     private fun intOf(o: JsonObject, k: String): Int? = (o[k] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toIntOrNull()
 
     private fun numOf(o: JsonObject, k: String): Double? {

@@ -8,13 +8,24 @@ internal object TestImages {
     private fun le16(o: ByteArrayOutputStream, v: Int) { o.write(v); o.write(v ushr 8) }
     private fun le32(o: ByteArrayOutputStream, v: Int) { le16(o, v); le16(o, v ushr 16) }
 
-    /** A PNG header (IHDR) and an IDAT stub; [animated] puts an `acTL` chunk first, like an APNG. [pad] grows the file. */
+    /** A complete PNG (IHDR, an IDAT stub, IEND); [animated] puts an `acTL` chunk first, like an APNG. [pad] grows the file. */
     fun png(w: Int, h: Int, animated: Boolean = false, pad: Int = 0): ByteArray {
         val o = ByteArrayOutputStream()
         o.write(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
         be32(o, 13); o.write("IHDR".toByteArray()); be32(o, w); be32(o, h); o.write(byteArrayOf(8, 6, 0, 0, 0)); be32(o, 0)
         if (animated) { be32(o, 8); o.write("acTL".toByteArray()); be32(o, 2); be32(o, 0); be32(o, 0) }
         be32(o, pad); o.write("IDAT".toByteArray()); o.write(ByteArray(pad)); be32(o, 0)
+        // Standard IEND: zero length, type IEND, CRC AE426082.
+        be32(o, 0); o.write("IEND".toByteArray()); be32(o, 0xAE426082.toInt())
+        return o.toByteArray()
+    }
+
+    /** A PNG whose first chunk after IHDR claims a length that would overflow a signed 32-bit walk. */
+    fun pngChunkOverflow(w: Int = 10, h: Int = 10): ByteArray {
+        val o = ByteArrayOutputStream()
+        o.write(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+        be32(o, 13); o.write("IHDR".toByteArray()); be32(o, w); be32(o, h); o.write(byteArrayOf(8, 6, 0, 0, 0)); be32(o, 0)
+        be32(o, 0x7FFFFFFF); o.write("ABCD".toByteArray()); be32(o, 0)
         return o.toByteArray()
     }
 
@@ -23,6 +34,7 @@ internal object TestImages {
         o.write(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0, 16)); o.write("JFIF".toByteArray()); o.write(ByteArray(11))
         o.write(byteArrayOf(0xFF.toByte(), 0xC0.toByte(), 0, 17, 8, (h ushr 8).toByte(), h.toByte(), (w ushr 8).toByte(), w.toByte(), 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1))
         o.write(ByteArray(pad))
+        o.write(byteArrayOf(0xFF.toByte(), 0xD9.toByte())) // EOI
         return o.toByteArray()
     }
 

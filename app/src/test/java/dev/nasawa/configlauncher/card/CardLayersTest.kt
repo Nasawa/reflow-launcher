@@ -132,6 +132,12 @@ class CardLayersTest {
         assertTrue(CardLayers.legalName("a.png")); assertTrue(CardLayers.legalName("A_b-1.WEBP"))
         assertFalse(CardLayers.legalName(".hidden.png")); assertFalse(CardLayers.legalName("a/b.png"))
         assertFalse(CardLayers.legalName("a.gif")); assertFalse(CardLayers.legalName("a—.png")); assertFalse(CardLayers.legalName(null))
+        // ICU IGNORE_CASE would fold these into ASCII letters; the spec is [A-Za-z0-9._-] only.
+        assertFalse(CardLayers.legalName("\u017Fticker.png")) // long s
+        assertFalse(CardLayers.legalName("sticker.pn\u212A")) // Kelvin sign in the extension
+        assertFalse(CardLayers.legalName("sticker.\u017Fpng"))
+        assertTrue(CardLayers.legalName("sticker.PNG"))
+        assertTrue(CardLayers.legalName("sticker.WebP"))
     }
 
     @Test fun hasOverflowLooksAtDrawnLayers() {

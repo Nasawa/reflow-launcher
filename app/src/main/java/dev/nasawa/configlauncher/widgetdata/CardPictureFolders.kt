@@ -44,9 +44,11 @@ class CardPictureFolders {
     }
 
     @Volatile private var listed: Map<String, Folder> = emptyMap()
-    /** Name → the key it was found bad at. A file replaced by another key is no longer bad until checked again. */
+    /** Name → the key it was found bad at, with no last-good bitmap (`warn_image_bad`). */
     private val bad = ConcurrentHashMap<Pair<String, String>, String>()
-    /** Files that once decoded in this run: the phone has a last-good bitmap, so a later bad write isn't warned about. */
+    /** Name → the key of a bad write that still has a last-good bitmap (`warn_image_kept`). */
+    private val kept = ConcurrentHashMap<Pair<String, String>, String>()
+    /** Files that once decoded in this run: a later bad write keeps last-good and uses [kept], not [bad]. */
     private val everGood = ConcurrentHashMap.newKeySet<Pair<String, String>>()
     private val checked = HashMap<Pair<String, String>, String>()
 
@@ -59,7 +61,7 @@ class CardPictureFolders {
      * a template `src` resolves the way the renderer will. Returns true when a listing or a bad-file result changed.
      */
     fun poll(src: ConfigSource, targets: List<Target>, env: (String) -> Bindings.Env): Boolean {
-        val before = listed to HashMap(bad)
+        val before = Triple(listed, HashMap(bad), HashMap(kept))
         val ids = targets.map { it.id }.toSet()
         val next = LinkedHashMap<String, Folder>()
         for (t in targets) {
@@ -72,6 +74,7 @@ class CardPictureFolders {
         }
         listed = next
         bad.keys.retainAll { (id, name) -> next[id]?.files?.containsKey(name) == true }
+        kept.keys.retainAll { (id, name) -> next[id]?.files?.containsKey(name) == true }
         everGood.retainAll { (id, _) -> id in ids }
         checked.keys.retainAll { (id, name) -> next[id]?.files?.containsKey(name) == true }
         for (t in targets) {
@@ -89,7 +92,7 @@ class CardPictureFolders {
                 }
             }
         }
-        return listed != before.first || bad != before.second
+        return listed != before.first || bad != before.second || kept != before.third
     }
 
     /** The name each picture layer of [t] would draw now (the renderer's rule, [CardLayers.pick]). */
@@ -117,28 +120,38 @@ class CardPictureFolders {
     }
 
     private fun markBad(id: String, name: String, key: String) {
-        if ((id to name) !in everGood) bad[id to name] = key
+        val k = id to name
+        if (k in everGood) { kept[k] = key; bad.remove(k) } else { bad[k] = key; kept.remove(k) }
     }
 
     /**
-     * The phone's decode of [name] at [key] finished: [ok], or it failed. A failure with a last-good bitmap in hand is
-     * not recorded (the card keeps showing it); [hadLastGood] says whether it had one.
+     * The phone's decode of [name] at [key] finished: [ok], or it failed. A failure with a last-good bitmap in hand
+     * records `warn_image_kept`; with none to keep, `warn_image_bad`. [hadLastGood] says whether the cache still has one.
      */
     fun decoded(id: String, name: String, key: String, ok: Boolean, hadLastGood: Boolean) {
         val k = id to name
-        if (ok) { everGood += k; bad.remove(k) }
-        else if (!hadLastGood && k !in everGood) bad[k] = key
+        if (ok) { everGood += k; bad.remove(k); kept.remove(k) }
+        else if (hadLastGood || k in everGood) { kept[k] = key; bad.remove(k) }
+        else { bad[k] = key; kept.remove(k) }
     }
 
-    /** True while [id]/[name] is recorded bad at its current listing key. */
+    /** True while [id]/[name] is recorded bad at its current listing key, with no last-good bitmap. */
     fun isBad(id: String, name: String): Boolean {
         val info = listed[id]?.files?.get(name) ?: return false
         return bad[id to name] == info.key
     }
 
+    /** True while [id]/[name] is a bad write that still has a last-good bitmap (`warn_image_kept`). */
+    fun isKept(id: String, name: String): Boolean {
+        val info = listed[id]?.files?.get(name) ?: return false
+        return kept[id to name] == info.key
+    }
+
     /**
-     * The load warnings that need the folder: a fixed `src` or a `default` not in it, and `warn_image_bad` for a layer
-     * whose picture can't be shown and has no last-good bitmap. Cards not listed yet say nothing.
+     * The load warnings that need the folder: a fixed `src` or a `default` not in it; `warn_image_src` for a template
+     * `src` that resolved to a concrete missing or invalid name; `warn_image_bad` or `warn_image_kept` for a showing
+     * picture that can't be decoded. Cards not listed yet say nothing. The set is sticky: the same sentences stay
+     * until the clear condition, and status.json is only rewritten when they change.
      */
     fun warnings(targets: List<Target>, env: (String) -> Bindings.Env): List<String> {
         val out = mutableListOf<String>()
@@ -153,8 +166,22 @@ class CardPictureFolders {
             }
             val e = env(t.id)
             for (l in CardPictureFiles.layers(t.element)) {
+                val lp = "${t.path}.layers[${l.index}]"
+                if ('{' in l.src) {
+                    val concrete = CardLayers.concreteSrc(l.src, e)
+                    if (concrete != null) {
+                        val defaultOk = l.default != null && CardLayers.legalName(l.default) && l.default in files
+                        when {
+                            !CardLayers.legalName(concrete) -> out += Card.imageSrcInvalidWarning(lp, concrete, defaultOk)
+                            concrete !in files -> out += Card.imageSrcMissingWarning(lp, concrete, defaultOk)
+                        }
+                    }
+                }
                 val name = CardLayers.pick(l.src, l.default, e) { it in files } ?: continue
-                if (isBad(t.id, name)) out += Card.imageBadWarning("${t.path}.layers[${l.index}]", name)
+                when {
+                    isKept(t.id, name) -> out += Card.imageKeptWarning(lp, name)
+                    isBad(t.id, name) -> out += Card.imageBadWarning(lp, name)
+                }
             }
         }
         return out

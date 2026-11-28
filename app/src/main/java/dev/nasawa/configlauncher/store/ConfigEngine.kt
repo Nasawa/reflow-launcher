@@ -845,9 +845,9 @@ class ConfigEngine(
     private var pictureBudget = emptyList<String>()
 
     /**
-     * #363 / Pragma #379: phone-only 8-file / 4 MiB warnings from the picture cache, rechecked on each layout load
-     * like the contrast warnings. [notes] is the cache's current set (one per affected picture); cards not listed now
-     * have no line. status.json is rewritten only when the sentences change.
+     * #363 / Pragma #379: phone-only 4 MiB decoded-pixel warnings from the picture cache, rechecked on each layout
+     * load like the contrast warnings. [notes] is the cache's current set (one per affected picture that's showing);
+     * cards not listed now have no line. status.json is rewritten only when the sentences change.
      */
     suspend fun setPictureBudgetNotes(notes: List<dev.nasawa.configlauncher.widgetdata.CardPictureFiles.BudgetNote>) = mutex.withLock {
         val paths = pictureTargets().associate { it.id to it.path }

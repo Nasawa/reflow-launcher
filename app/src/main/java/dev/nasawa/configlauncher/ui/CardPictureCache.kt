@@ -2,6 +2,7 @@ package dev.nasawa.configlauncher.ui
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -41,7 +42,7 @@ class CardPictureCache(
     private val retryMs: Long = 700L,
     /** Decodes [bytes] at 1/[sample] size, or null when they can't be decoded. */
     private val decode: (ByteArray, Int) -> ImageBitmap? = ::decodeSampled,
-    /** The pictures the 8-file or 4 MiB cap just dropped or coarsened, for status.json. */
+    /** The showing pictures the 4 MiB decoded-pixel budget just dropped or coarsened, for status.json. */
     private val onBudget: suspend (List<CardPictureFiles.BudgetNote>) -> Unit = {},
 ) : CardPictures {
     private data class Key(val card: String, val name: String)
@@ -96,15 +97,19 @@ class CardPictureCache(
         publishBudget()
     }
 
-    private fun drop(k: Key) { bitmaps.remove(k); loaded.remove(k); used.remove(k); dims.remove(k) }
+    /** Drop the decoded bitmap. Keep [dims] when a showing picture is over the 4 MiB budget, so the next plan still knows its size. */
+    private fun drop(k: Key, forgetSize: Boolean = true) {
+        bitmaps.remove(k); loaded.remove(k); used.remove(k)
+        if (forgetSize) dims.remove(k)
+    }
 
     /**
-     * The sample each of [card]'s showing pictures is decoded at, and which ones the 8-file or 4 MiB cap dropped.
-     * First the size its layer draws it at, then, if more than 8 files are showing, the least recently used (highest
-     * slot when unused) are dropped; then, while the rest would pass the card's 4 MiB, the largest is halved again;
-     * then, if they still would not fit, more are dropped. A picture not read yet (its size is unknown) holds a
-     * reserve and is not coarsened or dropped for the byte budget until it is known. It depends only on what the
-     * layers ask and the sizes of the files, so a reload to a new plan always settles.
+     * The sample each of [card]'s showing pictures is decoded at, and which ones the 4 MiB decoded-pixel budget
+     * dropped. First the size its layer draws it at; then, while all of them together would pass the card's 4 MiB,
+     * the largest is halved again; then, if they still would not fit even at the coarsest sample, showing pictures
+     * are dropped (least recently used first). The 8-file cap is a silent eviction of pictures that are not showing
+     * ([trim]), never of a showing picture. A picture not read yet (its size is unknown) holds a reserve and is not
+     * coarsened or dropped for the byte budget until it is known.
      */
     private data class Plan(val sample: Map<Key, Int>, val ideal: Map<Key, Int>, val dropped: Set<Key>)
 
@@ -116,10 +121,6 @@ class CardPictureCache(
         fun lru(): Key? = keep.minWithOrNull(compareBy<Key> { used[it] ?: 0L }.thenByDescending { k ->
             slots.filter { it.value.name == k.name }.maxOfOrNull { it.key.second } ?: 0
         })
-        while (keep.size > CardPictureFiles.MAX_FILES) {
-            val v = lru() ?: break
-            keep -= v; dropped += v
-        }
         val known = keep.filter { dims.containsKey(it) }
         val unknown = keep.size - known.size
         val s = HashMap<Key, Int>()
@@ -151,10 +152,10 @@ class CardPictureCache(
     private fun sampleFor(k: Key): Int = plan(k.card).sample[k] ?: 1
 
     private fun evictDropped() {
-        wants.keys.map { it.first }.toSet().flatMap { plan(it).dropped }.forEach(::drop)
+        wants.keys.map { it.first }.toSet().flatMap { plan(it).dropped }.forEach { drop(it, forgetSize = false) }
     }
 
-    /** The 8-file / 4 MiB warnings for the pictures layers are showing right now (tests read this). */
+    /** The 4 MiB decoded-pixel warnings for the pictures layers are showing right now (tests read this). */
     internal fun budgetNotes(): List<CardPictureFiles.BudgetNote> = synchronized(this) {
         wants.keys.map { it.first }.toSet().flatMap { card ->
             val p = plan(card)
@@ -179,7 +180,7 @@ class CardPictureCache(
     private fun maybeLoad(k: Key) {
         val info = folders[k.card]?.files?.get(k.name) ?: return
         synchronized(this) {
-            if (k in plan(k.card).dropped) { drop(k); return }
+            if (k in plan(k.card).dropped) { drop(k, forgetSize = false); return }
             if (k in busy || failed[k] == info.key) return
             val have = loaded[k]
             // Up to date, unless the plan for the card now wants this one at another sample than the one decoded.
@@ -196,7 +197,10 @@ class CardPictureCache(
             while (true) {
                 when (val r = read(k.card, k.name)) {
                     is CardPictureFolders.Read.Ok -> {
-                        val sample = synchronized(this) { dims[k] = r.probe.width to r.probe.height; sampleFor(k) }
+                        val sample = synchronized(this) {
+                            dims[k] = r.probe.width to r.probe.height
+                            if (k in plan(k.card).dropped) null else sampleFor(k)
+                        } ?: return
                         val bmp = decode(r.bytes, sample)
                         if (bmp == null) { failure(k, r.key); return }
                         synchronized(this) {
@@ -250,8 +254,29 @@ class CardPictureCache(
     }
 }
 
-/** `BitmapFactory` at 1/[sample] size, ARGB_8888 (a sticker keeps its alpha). Null when the bytes won't decode. */
-internal fun decodeSampled(bytes: ByteArray, sample: Int): ImageBitmap? = try {
-    val o = BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1); inPreferredConfig = Bitmap.Config.ARGB_8888 }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)?.asImageBitmap()
-} catch (_: Throwable) { null }
+/**
+ * Decodes [bytes] at 1/[sample] size, ARGB_8888 (a sticker keeps its alpha). Null when the file is truncated or
+ * won't decode, so a last-good bitmap is kept (§4.6).
+ *
+ * Production uses [ImageDecoder] (minSdk 29), which throws on an incomplete source; [BitmapFactory.decodeByteArray]
+ * would return a partial bitmap instead. A truncated file is also refused up front by [CardPictureFiles.complete]
+ * (PNG `IEND`, JPEG `EOI`, WebP RIFF size). Under Robolectric, `ImageDecoder` is often unimplemented, so a complete
+ * file then falls back to `BitmapFactory`; the completeness check is what stops a truncated file from becoming a
+ * partial bitmap in those tests.
+ */
+internal fun decodeSampled(bytes: ByteArray, sample: Int): ImageBitmap? {
+    if (!CardPictureFiles.complete(bytes)) return null
+    val step = sample.coerceAtLeast(1)
+    return try {
+        val src = ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))
+        ImageDecoder.decodeBitmap(src) { decoder, _, _ ->
+            decoder.setTargetSampleSize(step)
+            decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE)
+        }.asImageBitmap()
+    } catch (_: Throwable) {
+        try {
+            val o = BitmapFactory.Options().apply { inSampleSize = step; inPreferredConfig = Bitmap.Config.ARGB_8888 }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)?.asImageBitmap()
+        } catch (_: Throwable) { null }
+    }
+}

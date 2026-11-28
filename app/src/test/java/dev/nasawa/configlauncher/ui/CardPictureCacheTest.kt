@@ -165,20 +165,54 @@ class CardPictureCacheTest {
         assertNotNull(r.cache.bitmap("w-1", names.first()))
     }
 
-    @Test fun aNinthShowingPictureIsDroppedWithABudgetNote() {
+    @Test fun nineSmallShowingPicturesAreNotDroppedForTheEightFileCap() {
+        // A showing picture is never dropped for the 8-file cap (at most 4 layers in a real card). The cache may
+        // hold more than 8 if they are all showing and fit in 4 MiB; there is no user-facing "8-file" warning.
         val names = (0 until 9).map { "s$it.png" }
         val r = rig(names.associateWith { ok(100, 100, "k") }, srcs = { 100 to 100 })
         r.cache.update(folder(*names.map { it to "k" }.toTypedArray()))
         names.forEachIndexed { i, n -> r.cache.want("w-1", i, n, layer(), 100, 100, false) }
-        // Slots 0–7 stay; the unused highest slot is the first to go.
-        (0 until 8).forEach { i -> assertNotNull(names[i], r.cache.bitmap("w-1", names[i])) }
-        assertNull("the ninth isn't shown", r.cache.bitmap("w-1", names[8]))
-        assertEquals(listOf(CardPictureFiles.BudgetNote("w-1", 8, dropped = true)), r.cache.budgetNotes())
-        // Releasing one makes room: the ninth can show, and the warning moves off.
-        r.cache.release("w-1", 0)
-        r.cache.want("w-1", 8, names[8], layer(), 100, 100, false)
-        assertNotNull(r.cache.bitmap("w-1", names[8]))
+        names.forEach { assertNotNull(it, r.cache.bitmap("w-1", it)) }
         assertTrue(r.cache.budgetNotes().toString(), r.cache.budgetNotes().isEmpty())
+    }
+
+    @Test fun trimEvictsTheLeastRecentlyUsedPictureThatIsNotShowing() {
+        val names = (0 until 9).map { "s$it.png" }
+        val r = rig(names.associateWith { ok(100, 100, "k") }, srcs = { 100 to 100 })
+        r.cache.update(folder(*names.map { it to "k" }.toTypedArray()))
+        // One slot, cycling names: only the last is showing; the 8-file cap silently evicts the LRU non-showing one.
+        names.forEach { n -> r.cache.want("w-1", 0, n, layer(), 100, 100, false) }
+        assertEquals(CardPictureFiles.MAX_FILES, r.cache.cached("w-1").size)
+        assertNull("LRU non-showing is evicted", r.cache.bitmap("w-1", names[0]))
+        (1..8).forEach { i -> assertNotNull(names[i], r.cache.bitmap("w-1", names[i])) }
+        assertTrue("silent: no budget warning for an 8-file eviction", r.cache.budgetNotes().isEmpty())
+    }
+
+    @Test fun trimDoesNotEvictAShowingPicture() {
+        val names = (0 until 9).map { "s$it.png" }
+        val r = rig(names.associateWith { ok(100, 100, "k") }, srcs = { 100 to 100 })
+        r.cache.update(folder(*names.map { it to "k" }.toTypedArray()))
+        // Fill the cache by cycling slot 0 through s0..s7, then show s0 and a new s8 together.
+        names.take(8).forEach { n -> r.cache.want("w-1", 0, n, layer(), 100, 100, false) }
+        r.cache.want("w-1", 0, names[0], layer(), 100, 100, false)
+        r.cache.want("w-1", 1, names[8], layer(), 100, 100, false)
+        assertNotNull("showing s0 stays", r.cache.bitmap("w-1", names[0]))
+        assertNotNull("showing s8 stays", r.cache.bitmap("w-1", names[8]))
+        assertTrue(r.cache.budgetNotes().isEmpty())
+    }
+
+    @Test fun aShowingPictureThatWillNotFitTheFourMiBBudgetIsDropped() {
+        // Probe dimensions far above a real file (the cap is 2048 px) so even sample 1024 is still over 4 MiB.
+        // The fake decoder returns a tiny bitmap so this doesn't try to allocate a 2e6-px image.
+        val names = listOf("a.png", "b.png")
+        val r = rig(names.associateWith { ok(2_000_000, 2_000_000, "k") }, srcs = { 8 to 8 })
+        r.cache.update(folder(*names.map { it to "k" }.toTypedArray()))
+        names.forEachIndexed { i, n -> r.cache.want("w-1", i, n, layer(), 1000, 1000, false) }
+        // Re-state both wants now that sizes are known, so the plan can drop them together.
+        names.forEachIndexed { i, n -> r.cache.want("w-1", i, n, layer(), 1000, 1000, false) }
+        val notes = r.cache.budgetNotes()
+        assertTrue(notes.toString(), notes.any { it.dropped })
+        notes.filter { it.dropped }.forEach { assertNull(names[it.layerIndex], r.cache.bitmap("w-1", names[it.layerIndex])) }
     }
 
     // ---- the real decoder
@@ -199,5 +233,64 @@ class CardPictureCacheTest {
         }
         assertNull("garbage doesn't decode", decodeSampled(ByteArray(40), 1))
         assertNull(decodeSampled(TestImages.SVG, 1))
+    }
+
+    @Test fun aTruncatedPngJpegOrWebpKeepsTheLastGoodBitmap() {
+        val srcBmp = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF2266AA.toInt()) }
+        val cases = listOf(
+            "png" to encode(srcBmp, Bitmap.CompressFormat.PNG),
+            "jpeg" to encode(srcBmp, Bitmap.CompressFormat.JPEG),
+            "webp" to encode(srcBmp, Bitmap.CompressFormat.WEBP_LOSSY),
+        )
+        for ((label, full) in cases) {
+            assertTrue(label, CardPictureFiles.complete(full))
+            assertTrue(label, CardPictureFiles.probe(full) is CardPictureFiles.Probe.Ok)
+            assertNotNull(label, decodeSampled(full, 1))
+            // Leave the header intact: drop a tail large enough to lose IEND / EOI / the RIFF size, keep the first 32+.
+            val keep = (full.size * 3 / 4).coerceIn(32, full.size - 12)
+            val trunc = full.copyOf(keep)
+            assertTrue("$label was cut", trunc.size < full.size)
+            assertFalse("$label truncated is complete", CardPictureFiles.complete(trunc))
+            assertTrue("$label truncated probe", CardPictureFiles.probe(trunc) is CardPictureFiles.Probe.Bad)
+            assertNull("$label truncated decode", decodeSampled(trunc, 1))
+
+            val probe = CardPictureFiles.probe(full) as CardPictureFiles.Probe.Ok
+            val r = Rig(mutableMapOf("pic.webp" to Read.Ok(full, "k1", probe)))
+            r.cache = CardPictureCache(
+                CoroutineScope(Dispatchers.Unconfined),
+                read = { _, name -> r.reads[name] ?: Read.Gone },
+                report = { id, name, key, okk, had -> r.reports += listOf(id, name, key, okk, had) },
+                io = Dispatchers.Unconfined, retryMs = 0, decode = ::decodeSampled,
+            )
+            r.cache.update(folder("pic.webp" to "k1"))
+            r.cache.want("w-1", 0, "pic.webp", layer(), 64, 32, false)
+            val good = r.cache.bitmap("w-1", "pic.webp")
+            assertNotNull(label, good)
+            // The folder would now return Bad; also pass the truncated bytes as Ok so the decode path itself refuses.
+            r.reads["pic.webp"] = Read.Ok(trunc, "k2", probe)
+            r.cache.update(folder("pic.webp" to "k2"))
+            assertSame("$label last good kept", good, r.cache.bitmap("w-1", "pic.webp"))
+            assertEquals(listOf<Any>("w-1", "pic.webp", "k2", false, true), r.reports.last())
+        }
+    }
+
+    @Test fun aNullDecodeKeepsTheLastGoodBitmap() {
+        var fail = false
+        val r = Rig(mutableMapOf("a.png" to ok(100, 100, "k1")))
+        r.cache = CardPictureCache(
+            CoroutineScope(Dispatchers.Unconfined),
+            read = { _, name -> r.reads[name] ?: Read.Gone },
+            report = { id, name, key, okk, had -> r.reports += listOf(id, name, key, okk, had) },
+            io = Dispatchers.Unconfined, retryMs = 0,
+            decode = { _, sample -> if (fail) null else ImageBitmap(maxOf(1, 100 / sample), maxOf(1, 100 / sample)) },
+        )
+        r.cache.update(folder("a.png" to "k1"))
+        r.cache.want("w-1", 0, "a.png", layer(), 100, 100, false)
+        val good = r.cache.bitmap("w-1", "a.png")!!
+        fail = true
+        r.reads["a.png"] = ok(100, 100, "k2")
+        r.cache.update(folder("a.png" to "k2"))
+        assertSame("decode null keeps last good", good, r.cache.bitmap("w-1", "a.png"))
+        assertEquals(listOf<Any>("w-1", "a.png", "k2", false, true), r.reports.last())
     }
 }
