@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.nasawa.configlauncher.R
+import dev.nasawa.configlauncher.config.CardPlaceholder
 import dev.nasawa.configlauncher.consent.ConsentUi
 import dev.nasawa.configlauncher.consent.ConsentUi.Line
 
@@ -112,7 +113,7 @@ fun ConsentTile(tile: ConsentUi.Tile, onReview: () -> Unit, modifier: Modifier =
 
 /**
  * The shared placeholder frame (ux.md §16.2, §17.3): 2 dp inset, rounded 12 dp, white 12 % fill, dashed outline.
- * Used by hosted-widget placeholders (#300).
+ * Used by the card stand-in (#257) and hosted-widget placeholders (#300).
  */
 internal fun Modifier.placeholderFrame(outline: Color = Color(0x66FFFFFF)): Modifier = padding(2.dp)
     .background(Color(0x1FFFFFFF), RoundedCornerShape(12.dp))
@@ -123,8 +124,40 @@ internal fun Modifier.placeholderFrame(outline: Color = Color(0x66FFFFFF)): Modi
     }
 
 /**
- * A live card's cells (#142 S3-C.2). The #362 renderer draws the card ([CardTile]); this is the empty target used when the
- * renderer can't parse the card. It keeps the cells from opening the home menu, with the long-press sheet and the `Permissions` TalkBack action (§17.7).
+ * #257: release-build stand-in for a shown card (ux.md §17.3 frame). Plain and non-interactive: no approval
+ * prompt, no long-press sheet. TalkBack reads the title (or id) and the later-version line. Title is hidden
+ * at 1×1 or 2×1, and the later-version line at 1×1, matching [ConsentTile]; TalkBack still speaks both.
+ * White text with the home-label shadow, plus the 60 % scrim when Label backdrop is on, so it meets the grid
+ * label contrast check.
+ */
+@Composable
+fun CardPlaceholderTile(tile: CardPlaceholder.Tile, modifier: Modifier = Modifier) {
+    val title = consentText(tile.title) ?: tile.id
+    val later = stringResource(R.string.tile_later_version)
+    val said = stringResource(R.string.tile_later_version_a11y, title, later)
+    val outline = Color(0x66FFFFFF)
+    val focus = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val focused by focus.collectIsFocusedAsState()
+    Box(
+        modifier.fillMaxSize().placeholderFrame(outline)
+            .then(if (focused) Modifier.focusRing() else Modifier)
+            .focusable(interactionSource = focus)
+            .clearAndSetSemantics { contentDescription = said }
+            .padding(6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val p = tile.placement
+        val shadowed = androidx.compose.ui.text.TextStyle(shadow = LabelShadow.shadow)
+        Column(LabelBackdrop.modifier(LocalLabelBackdrop.current), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (title.isNotEmpty() && CardPlaceholder.showTitle(p.w, p.h)) Text(title, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, style = shadowed)
+            if (CardPlaceholder.showMessage(p.w, p.h)) Text(later, color = Color.White, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, style = shadowed)
+        }
+    }
+}
+
+/**
+ * A live card's cells (#142 S3-C.2). The #140 renderer draws its content here; until then it's an empty target that
+ * keeps the cells from opening the home menu, with the long-press sheet and the `Permissions` TalkBack action (§17.7).
  * No tap action unless [onTap] is given, so TalkBack doesn't offer a "double-tap to activate" that does nothing
  * (Grace #164 review).
  */

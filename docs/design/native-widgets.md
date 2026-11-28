@@ -29,7 +29,7 @@ Christopher's decisions (§4), and the issue breakdown in build order (§5).
 | Device-local store pattern | `consent/ConsentStore.kt:17-40`: `filesDir/consent/consent.json`, temp + rename, GC of IDs that left the file after each good load. `data_extraction_rules.xml` excludes `consent/` from backup and transfer. | A twin for bindings (same pattern, separate file). `widgets/` needs the same backup exclusion. |
 | Sizing a widget host in cells | `HomeGeometry.widgetHostSizeDp` / `widgetHostOffsetDp` (`ui/HomeGeometry.kt:226-240`). They cap each span at 80 dp × 1.5 per cell and centre it. They're used by cards (`ui/HomeScreen.kt:1062-1086`). | Report that capped size to the provider (`updateAppWidgetSize` / `OPTION_APPWIDGET_SIZES`) |
 | Grid drawing of elements | `PageGrid` draws consent tiles, live targets and #257 placeholders in their cells, and counts their cells as occupied (`HomeScreen.kt:924-1086`). | A fourth list: hosted widgets and their placeholders |
-| Placeholder tile | The release card placeholder (#257) is gone (#362); the frame is `placeholderFrame` in `ui/ConsentTile.kt`. | ux.md §16.2 states (`Tap to set up`, `Not installed`, `Tap to allow`, …). Reuse the frame. |
+| Placeholder tile | `CardPlaceholderTile` (`ui/ConsentTile.kt:120`), `CardPlaceholder` (#257/PR #265, `config/CardPlaceholder.kt`). Release builds use it while `CARDS_LIVE=false` (`app/build.gradle.kts:77,84`). | ux.md §16.2 states (`Tap to set up`, `Not installed`, `Tap to allow`, …). Reuse the frame. |
 | Widget long-press sheet | `WidgetItemSheet` (`ConsentTile.kt:238`) with `REVIEW`, `PERMISSIONS`, `EDIT_LAYOUT` only (`consent/ConsentUi.kt:58`). Opened from `HomeScreen.kt:705-713`. | ux.md §16.7.3 actions: `Reconfigure`, `App info`, **`Remove from home`, `Move to…`, `Resize…`** (missing for cards too) |
 | Element edits | `Edit.AddElement`, `Edit.SetElement` (`Edit.kt:42-52`). | Element remove + Undo hold (ux §16.7.1), move with a span collision check (§16.7.2), resize (§16.4). **None exist for any element.** |
 | Widget picker | None. The home menu has Edit layout / Pages / Review / Reload / Settings / Wallpaper (`ui/ItemSheet.kt:97-99`). | ux §16.1 `Widgets` entry and picker |
@@ -111,7 +111,7 @@ device unless D2 is chosen.
 span collision check, the `Resize…` sheet, drag-move of a span, and the NW-8 (#304) drag-resize handles. ux.md §16.7 already specs these for every
 grid-placed element, none exist yet, and cards need them anyway. Building them once is clearly cheaper. The
 placeholder **frame** composable is reused too (a refactor, not a feature).
-**Don't share** rendering, consent or data files. Hosted widgets are RemoteViews in an
+**Don't share** rendering, consent, data files or `CARDS_LIVE`. Hosted widgets are RemoteViews in an
 `AndroidView`. Cards are Compose with a consent store. Coupling their pipelines buys nothing. S3-E/F/G stay on their
 own track and can land before or after this milestone.
 

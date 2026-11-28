@@ -56,7 +56,7 @@
 | Card schema, codec, validator, `validate.py` (`config/Card.kt`) | Yes (#137 code merged; the issue is still open) | Extend (§4) |
 | Consent store, fingerprint, approval ceiling, `status.json` `consent` (`consent/Consent.kt`, `store/StatusJson.kt`) | Yes (#138) | Extend with `net.fetch` + secret lines |
 | Local data file reader (`widgetdata/WidgetData.kt`, `WidgetDataReader.kt`: derived path, 256 KiB, `updatedAt`, `staleAfter`, polled with `launcher.json`) | Yes (#139) | Extend with **images** (local files only, still in the folder). The **fetch snapshot** is not an extension of this reader: it lives in app-private `filesDir/cards/`, never in the synced folder (§6) |
-| Card **render**, templates and taps (#140, #141); consent UX (#142); fixtures (#143) | **Renderer: yes (#362 RW-2).** The release `CardPlaceholder` and `CARDS_LIVE` are removed; debug and release draw live cards and show the consent tile | **Prerequisites** (§12) |
+| Card **render**, templates and taps (#140, #141); consent UX (#142); fixtures (#143) | **No.** Release builds draw `CardPlaceholder` (#257); debug has the consent tile | **Prerequisites** (§12) |
 | Edits: Remove+Undo, `Move to…`, `Resize…`, drag-resize handles for any grid element (`model/ElementEdits.kt`, `ui/ResizeHandles.kt`, #303/#304) | Yes | Reuse: readouts get them for free |
 | Title-bar template tokenizer (`config/Template.kt`: `{time[:p]}`, `{date[:p]}`, allow-listed patterns, no seconds) | Yes | Reuse for the card token grammar |
 | Minute ticker for time tokens (title bar), foreground only | Yes | Reuse |
