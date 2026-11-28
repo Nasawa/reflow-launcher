@@ -150,9 +150,8 @@ Shape in brief:
   `content` or `style` on one page. Unknown element types and elements whose `requires` is above 6 are skipped with a
   warning and kept in the file. See [docs/design/title-bar.md](docs/design/title-bar.md).
 - **Dashboard cards.** `type: "card"` (grid-placed; `requires: 4`, or `requires: 6` when it uses readout keys) is parsed and validated, and its cells stay reserved.
-  Release builds show a plain "Cards arrive in a later version" tile and a `status.json` warning naming the element id
-  (no approval prompt). Debug builds keep the consent tile and live target so card rendering work can continue. Drawing
-  the card itself is 1.1: see [docs/design/dynamic-widgets.md](docs/design/dynamic-widgets.md). A card whose capability
+  Every build asks for approval on the phone (the consent tile), then draws the card live
+  (see [docs/design/dynamic-widgets.md](docs/design/dynamic-widgets.md)). A card whose capability
   kind this launcher doesn't know is skipped with a warning (its cells stay reserved); `scripts/validate.py` reports
   that kind as an error.
 - **Android widgets.** `type: "appWidget"` (`requires: 5`, grid-placed) names a widget provider in
