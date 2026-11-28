@@ -2369,6 +2369,38 @@ field and the bare `ui.openUrl` are confirmed by Archimedes in [#146](https://gi
 | `import_delete` | `Delete file without importing` | — | R · M2 | Secondary button |
 | `import_not_now` | `Not now` | — | R · M2 | Dismiss; the file stays untouched until the next load, and the prompt returns on the next load, reload or resume. Until an option is picked, only names and origins are read; values are never parsed, logged or displayed |
 
+### 17.14 Card renderer: conventions the spec left open (#362 RW-2)
+What the renderer does where §17.7–17.9 and `reflow-widgets.md` §4 don't pin a detail. Pragma owns the copy marked ◇; the rest is behaviour.
+- **`list` rows.** `items` is a list of strings or numbers, or of objects with `text` (required), `caption` (end-aligned, caption role) and `status`. `null` entries are skipped. `maxItems` defaults to `auto`: as many rows as fit, less one when `+N more` takes the last line. An empty list shows `emptyText` (`Nothing to show` when it has none, as in the §17.9 table).
+- **Thresholds** compare the value as a percent: a `progress` uses `value / max × 100`, a `metric` reads its value as 0–100. With `by: "position"` each tick or segment takes the tone of its own position; otherwise the whole fill takes the tone of the value.
+- **`maxLines`** defaults to 1 and is 1–6 (§17.9); a value outside is a warning and is set to the nearest end.
+- **`as of`** is the file's `updatedAt` in the phone's zone: `HH:mm` on a 24-hour phone, `h:mm a` otherwise, so `as of 08:38` or `as of 8:38 AM`. Stale adds ` · stale` and the 12 dp warn-colour ▲. TalkBack says `stale, as of 08:38` (or just `stale` with no `updatedAt`) on the header, or on the corner marker when there is no header.
+- **Header with no `updatedAt`** shows a 12 dp `dashboard` glyph where `as of` would be. While a reload runs, `Reloading…` takes its place for at least 400 ms.
+- **Short cards (h = 1)** have no header row: the title becomes a leading caption in the content row and the stale ▲ moves to the top-end corner.
+- **Layout with no room.** At h = 1 the header is always collapsed. For taller cards a header that doesn't fit isn't dropped at run time. `surface: "none"` on an h = 1 card is caught at load (`$path.surface: "none" needs room for the header row, so the default card surface was used.`) and falls back to Auto.
+- **Auto surface.** Light theme: the theme surface at 90 %; dark: `#121218` at 90 %. Tone colours (`accent`, `ok`, `warn`, `error`, `muted`) have a light and a dark value (lightened on a dark surface or the wallpaper); the contrast warnings use whichever theme the phone is in.
+- **Scrim.** The default scrim is drawn only when the next layer above the picture is `content`: light = card surface at 60 %, dark = black at 45 %. Opacity above `content` is capped at 0.6. While a picture is loading or has failed, the card surface shows and no scrim is drawn.
+- **Overflow** is decorative ink: 25 % past each edge at most, never tappable or focusable, drawn under neighbouring cards, inside the page (so it moves with a swipe) and clipped to the pager slot, so it never reaches the title bar, dock, rail, banner, page label, page indicator or system bars. The card's rounded shape is the hit area, so a tap in a rounded corner goes to what is under it.
+- **Contrast** (phone-only, `status.json`, never `validate.py`): text, metric, list and button need 4.5:1; icon and progress 3:1; measured over the scrim colour over the surface when a scrim is drawn, and on both white and black wallpaper for a translucent surface. Not measured for `surface: "none"`. Wording reuses the title-bar sentence: `elements[N].<path>.color[.dark|.light]: contrast 3.2:1 on the backdrop (4.5:1 recommended), checked on this phone in dark theme. Shown anyway.` ◇
+- **Links.** `https:` with no `//` is treated as unparseable (`warn_tap_scheme`). A refused tap also writes its `warn_tap_*` line to `status.json`, and a later good tap on the same link clears it. A link opens only as `Intent(ACTION_VIEW, uri)` with `CATEGORY_BROWSABLE` (never `Intent.parseUri`).
+- **Glyphs.** `icon` names draw from a built-in set of 12 shapes; any other name draws a ring. `{ "app": "<package>" }` icons come from the package manager.
+
+New strings (R = `strings.xml`, A = TalkBack only; ◇ = Pragma to confirm):
+| Resource | English | Where |
+|---|---|---|
+| `card_as_of` / `card_stale` | `as of %1$s` / `as of %1$s · stale` | R · header caption |
+| `card_stale_a11y` / `card_stale_as_of_a11y` | `stale` / `stale, as of %1$s` | A · header or corner marker |
+| `reload_in_progress` | `Reloading…` | R · header caption |
+| `reload_a11y_updated` / `reload_a11y_same` | `Updated` / `No new data` | A · polite, after a reload |
+| `reload_action_a11y` / `widget_action_reload` | `Reload` | A custom action · R sheet row (shown only when the card declares `ui.reload`) |
+| `tap_link_blocked` / `tap_link_empty` | the §17.13 snackbar copy | R · refused link |
+| `open_confirm_title` / `_from` / `_url_a11y` / `_always` / `_open` / `_cancel` | `Open %1$s?` / `From "%1$s"` / `Address: %1$s` / `Always allow %1$s` / `Open` / `Cancel` | R · link confirm sheet |
+| `card_button_a11y` | `%1$s, button` | A |
+| `card_list_a11y` / `_unlabelled`, `card_list_items` | `%1$s, list, %2$s` / `List, %1$s` / `1 item`, `%d items` | A (the §17.9 table's `Unhealthy monitors, list, 1 item.` pattern) |
+| `card_percent_a11y` / `_unlabelled` | `%1$s, %2$d percent` / `%1$d percent` | A ◇ |
+| `card_more` / `card_list_empty` | `+%1$d more` / `Nothing to show` | R (§17.9 table) |
+| `card_more_a11y` | `%1$d more` | A ◇ |
+
 ## Open questions for Christopher
 
 
