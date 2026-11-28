@@ -1401,17 +1401,26 @@ class Bindings:
             return Bindings._expand_tok(parts[0][1], env)
         def sep_only(t):
             return bool(t) and all(c in " ,.;:" for c in t)
-        sb, any_, pending = [], False, None
+        # Collapse droppable separators only in templates that contain a token.
+        if not any(kind == "tok" for kind, _ in parts):
+            text = "".join(val for _, val in parts)
+            if text == "":
+                return {"text": "", "empty": True, "number": None}
+            return {"text": text, "empty": False, "number": None}
+        sb, any_, pending, tail_after_content = [], False, None, False
         for kind, val in parts:
             if kind == "lit":
                 if sep_only(val):
                     if pending is None:
                         pending = val
                 else:
-                    pending = None
+                    if pending is not None:
+                        sb.append(pending)
+                        pending = None
                     sb.append(val)
                     if val:
                         any_ = True
+                    tail_after_content = True
             else:
                 v = Bindings._expand_tok(val, env)
                 if not v["empty"]:
@@ -1419,6 +1428,11 @@ class Bindings:
                         sb.append(pending)
                     pending = None
                     sb.append(v["text"]); any_ = True
+                    tail_after_content = True
+                else:
+                    tail_after_content = False
+        if pending is not None and tail_after_content:
+            sb.append(pending)
         text = "".join(sb)
         if not any_ and text == "":
             return {"text": "", "empty": True, "number": None}

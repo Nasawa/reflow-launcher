@@ -129,6 +129,25 @@ class BindingsTest {
         assertEquals(text("{time}", chargingNoAlarm) + ", " + text("{date}", chargingNoAlarm) + ", charging", text("{time}, {date}, {nextAlarm}, {batteryState}", chargingNoAlarm))
     }
 
+    @Test fun expandKeepsLiteralOnlyTextAndSeparatorsExceptBeforeAnEmptyToken() {
+        // Literal-only texts are drawn as written; they are not treated as droppable separators.
+        for (lit in listOf("...", ".", ",", ":", ";", " ")) {
+            val v = value(lit)
+            assertEquals(lit, v.text)
+            assertFalse(v.empty)
+        }
+        // Trailing separator after a non-empty token stays.
+        assertEquals("idle, ", text("{data:state}, "))
+        // Separators in a name around an empty token stay.
+        assertEquals("idle..webp", text("{data:state}.{data:blank}.webp"))
+        assertEquals("a..webp", text("a.{data:blank}.webp"))
+        // A leading empty token must not flush a pending separator (no leading comma).
+        val noAlarm = env(nextAlarm = null, charging = true)
+        assertEquals("charging", text("{nextAlarm}, {batteryState}", noAlarm))
+        assertEquals("charging, ", text("{nextAlarm}, {batteryState}, ", noAlarm))
+        assertTrue(value("{nextAlarm}, ", noAlarm).empty)
+    }
+
     @Test fun relativeJustNowAndMinutes() {
         assertEquals("5 minutes ago", text("{relative}", env()))
         assertEquals("just now", text("{relative}", env(data = """{"updatedAt":"2026-11-28T09:37:30-07:00"}""")))

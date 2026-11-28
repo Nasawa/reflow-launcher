@@ -307,21 +307,34 @@ object Bindings {
         return expand(parsed.parts, env)
     }
 
-    /** A literal that is only list separators (comma, period, semicolon, space). Dropped when the next token is empty. */
+    /** A literal that is only list separators (comma, period, semicolon, colon, space). */
     private fun sepOnly(s: String) = s.isNotEmpty() && s.all { it in " ,.;:" }
 
     fun expand(parts: List<Part>, env: Env): Value {
         if (parts.isEmpty()) return Value("", empty = true)
         if (parts.size == 1 && parts[0] is Tok) return expandTok(parts[0] as Tok, env)
+        // Collapse droppable separators only in templates that contain a token. A literal-only text
+        // ("...", ".", ":") stays exactly as written.
+        if (parts.none { it is Tok }) {
+            val text = buildString { for (p in parts) append((p as Lit).text) }
+            return if (text.isEmpty()) Value("", empty = true) else Value(text)
+        }
         val sb = StringBuilder()
         var any = false
         var pending: String? = null
+        var tailAfterContent = false
         for (p in parts) {
             when (p) {
                 is Lit -> {
                     // One separator is enough: stacking them would leave ", ," when a middle token is empty.
                     if (sepOnly(p.text)) { if (pending == null) pending = p.text }
-                    else { pending = null; sb.append(p.text); if (p.text.isNotEmpty()) any = true }
+                    else {
+                        // Keep a held separator before a non-separator literal (idle.{blank}.webp → idle..webp).
+                        if (pending != null) { sb.append(pending); pending = null }
+                        sb.append(p.text)
+                        if (p.text.isNotEmpty()) any = true
+                        tailAfterContent = true
+                    }
                 }
                 is Tok -> {
                     val v = expandTok(p, env)
@@ -329,11 +342,18 @@ object Bindings {
                         if (pending != null && any) sb.append(pending)
                         pending = null
                         sb.append(v.text); any = true
+                        tailAfterContent = true
+                    } else {
+                        // Keep pending for a later non-separator literal; do not flush a leading sep
+                        // (pending without prior text). A trailing sep after an empty token is not kept.
+                        tailAfterContent = false
                     }
                 }
                 is FmtHolder -> error("FmtHolder is not a template part")
             }
         }
+        // A trailing separator after a non-empty token is kept (`{data:state}, ` → `idle, `).
+        if (pending != null && tailAfterContent) sb.append(pending)
         val text = sb.toString()
         return if (!any && text.isEmpty()) Value("", empty = true) else Value(text)
     }

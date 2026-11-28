@@ -641,6 +641,18 @@ class Formatters(unittest.TestCase):
         self.assertEqual(self.text("{time}", env) + ", " + self.text("{date}", env) + ", charging",
                          self.text("{time}, {date}, {nextAlarm}, {batteryState}", env))
 
+    def test_expand_keeps_literal_only_text_and_separators_except_before_an_empty_token(self):
+        for lit in ("...", ".", ",", ":", ";", " "):
+            v = self.value(lit)
+            self.assertEqual(lit, v["text"])
+            self.assertFalse(v["empty"])
+        self.assertEqual("idle, ", self.text("{data:state}, "))
+        self.assertEqual("idle..webp", self.text("{data:state}.{data:blank}.webp"))
+        self.assertEqual("a..webp", self.text("a.{data:blank}.webp"))
+        env = dict(self.env, nextAlarm=None, charging=True)
+        self.assertEqual("charging", self.text("{nextAlarm}, {batteryState}", env))
+        self.assertEqual("charging, ", self.text("{nextAlarm}, {batteryState}, ", env))
+        self.assertTrue(self.value("{nextAlarm}, ", env)["empty"])
 
     def test_time_12_and_24(self):
         self.assertEqual("9:38 AM", self.text("{time}"))

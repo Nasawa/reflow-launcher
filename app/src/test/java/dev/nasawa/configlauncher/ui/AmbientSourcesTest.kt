@@ -5,7 +5,9 @@ import android.app.Application
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Looper
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -87,6 +89,19 @@ class AmbientSourcesTest {
         scope.cancel()
     }
 
+    @Test fun batteryMathUsesScaleAndTreatsFullAsCharging() {
+        val scaled = AmbientValues.battery(50, 200, BatteryManager.BATTERY_STATUS_DISCHARGING)
+        assertEquals(25, scaled.first)
+        assertFalse(scaled.second)
+        assertFalse(scaled.third)
+        assertNull(AmbientValues.battery(50, 0, BatteryManager.BATTERY_STATUS_DISCHARGING).first)
+        assertNull(AmbientValues.battery(-1, 100, BatteryManager.BATTERY_STATUS_DISCHARGING).first)
+        val full = AmbientValues.battery(100, 100, BatteryManager.BATTERY_STATUS_FULL)
+        assertEquals(100, full.first)
+        assertTrue("FULL counts as charging", full.second)
+        assertTrue(full.third)
+    }
+
     @Test fun batteryValuesFeedTheTokens() {
         val p = Fake(); val s = AmbientSources(p); s.start()
         fun env(): Bindings.Env = s.values.value.let { v ->
@@ -107,6 +122,18 @@ class AmbientSourcesTest {
         assertEquals("full", Bindings.batteryState(env()))
         p.battery(-1, scale = -1)
         assertNull("no level, no reading", s.values.value.batteryPercent)
+        p.battery(50, scale = 200)
+        assertEquals("50/200 is 25 percent", "25", Bindings.expand("{battery}", env()).text)
+        p.battery(50, scale = 0)
+        assertNull(s.values.value.batteryPercent)
+        assertEquals(Bindings.MISSING, Bindings.expand("{battery}", env()).text)
+        p.battery(-1, scale = 100)
+        assertNull(s.values.value.batteryPercent)
+        assertEquals(Bindings.MISSING, Bindings.expand("{battery}", env()).text)
+        p.battery(80, status = BatteryManager.BATTERY_STATUS_FULL)
+        assertTrue(s.values.value.charging)
+        assertTrue(s.values.value.full)
+        assertEquals("full", Bindings.batteryState(env()))
     }
 
     @Test fun nextAlarmIsReadOnStartAndOnTheChangedBroadcast() {
@@ -182,6 +209,25 @@ class AmbientSourcesTest {
         assertEquals(14, s.values.value.batteryPercent)
         s.stop()
         assertEquals("every receiver is gone after stop", before, shadow.registeredReceivers.size)
+    }
+
+    /** Pins RECEIVER_EXPORTED so the sticky BATTERY_CHANGED is accepted below API 33 (Grace #383). */
+    @Test @Config(sdk = [29, 35])
+    fun theRealPlatformRegistersExportedReceivers() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val shadow = shadowOf(app)
+        val before = shadow.registeredReceivers.size
+        val s = AmbientSources(AndroidAmbientPlatform(app))
+        s.start()
+        val added = shadow.registeredReceivers.drop(before)
+        val actions = added.flatMap { r -> (0 until r.intentFilter.countActions()).map { r.intentFilter.getAction(it) } }
+        assertEquals(setOf(Intent.ACTION_BATTERY_CHANGED, AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED), actions.toSet())
+        assertTrue("no DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION on either receiver", added.all { it.broadcastPermission == null })
+        if (Build.VERSION.SDK_INT >= 33) {
+            assertTrue(added.all { it.flags and ContextCompat.RECEIVER_EXPORTED != 0 })
+            assertTrue(added.all { it.flags and ContextCompat.RECEIVER_NOT_EXPORTED == 0 })
+        }
+        s.stop()
     }
 
     @Test fun theRealPlatformReadsTheNextAlarmWithNoPermission() {

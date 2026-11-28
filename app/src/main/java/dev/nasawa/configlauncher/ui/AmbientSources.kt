@@ -83,8 +83,11 @@ class AndroidAmbientPlatform(private val context: Context) : AmbientPlatform {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context?, intent: Intent?) { if (intent != null) onIntent(intent) }
         }
-        // System broadcasts: not exported to other apps, and a sticky one is delivered to the receiver as soon as it registers.
-        ContextCompat.registerReceiver(context, receiver, IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED)
+        // Both actions are protected system broadcasts, so only the system can send them. RECEIVER_EXPORTED is
+        // required below API 33: ContextCompat.RECEIVER_NOT_EXPORTED would add
+        // <pkg>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION, and the sticky BATTERY_CHANGED (no sender uid) is then
+        // denied, so a cold start shows no level until the next real change.
+        ContextCompat.registerReceiver(context, receiver, IntentFilter(action), ContextCompat.RECEIVER_EXPORTED)
         return { runCatching { context.unregisterReceiver(receiver) } }
     }
 
