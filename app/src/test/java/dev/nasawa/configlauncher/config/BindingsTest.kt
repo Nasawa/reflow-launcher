@@ -112,11 +112,40 @@ class BindingsTest {
         assertEquals("0.8", text("{batteryFraction}"))
         assertEquals("", value("{batteryState}").text)
         assertTrue(value("{batteryState}").empty)
-        assertEquals("Charging", text("{batteryState}", env(charging = true)))
-        assertEquals("Full", text("{batteryState}", env(battery = 100, charging = true)))
-        assertEquals("Low", text("{batteryState}", env(battery = 15)))
+        assertEquals("charging", text("{batteryState}", env(charging = true)))
+        assertEquals("full", text("{batteryState}", env(battery = 100, charging = true)))
+        assertEquals("low", text("{batteryState}", env(battery = 15)))
         assertEquals(Bindings.MISSING, text("{battery}", env(battery = null)))
         assertTrue(value("{nextAlarm}", env(nextAlarm = null)).empty)
+        // Path-less ambient empty is "no value", so default fills it (a present empty data string still does not).
+        assertEquals("not charging", text("{batteryState|default:not charging}"))
+        assertEquals("charging", text("{batteryState|default:not charging}", env(charging = true)))
+        assertEquals("No alarm set", text("{nextAlarm|default:No alarm set}", env(nextAlarm = null)))
+        // A summary of optional parts must not keep trailing or doubled commas when a token is empty.
+        assertEquals("80 percent, not charging", text("{battery} percent, {batteryState|default:not charging}"))
+        val noAlarm = env(nextAlarm = null)
+        assertEquals(text("{time}", noAlarm) + ", " + text("{date}", noAlarm), text("{time}, {date}, {nextAlarm}, {batteryState}", noAlarm))
+        val chargingNoAlarm = env(charging = true, nextAlarm = null)
+        assertEquals(text("{time}", chargingNoAlarm) + ", " + text("{date}", chargingNoAlarm) + ", charging", text("{time}, {date}, {nextAlarm}, {batteryState}", chargingNoAlarm))
+    }
+
+    @Test fun expandKeepsLiteralOnlyTextAndSeparatorsExceptBeforeAnEmptyToken() {
+        // Literal-only texts are drawn as written; they are not treated as droppable separators.
+        for (lit in listOf("...", ".", ",", ":", ";", " ")) {
+            val v = value(lit)
+            assertEquals(lit, v.text)
+            assertFalse(v.empty)
+        }
+        // Trailing separator after a non-empty token stays.
+        assertEquals("idle, ", text("{data:state}, "))
+        // Separators in a name around an empty token stay.
+        assertEquals("idle..webp", text("{data:state}.{data:blank}.webp"))
+        assertEquals("a..webp", text("a.{data:blank}.webp"))
+        // A leading empty token must not flush a pending separator (no leading comma).
+        val noAlarm = env(nextAlarm = null, charging = true)
+        assertEquals("charging", text("{nextAlarm}, {batteryState}", noAlarm))
+        assertEquals("charging, ", text("{nextAlarm}, {batteryState}, ", noAlarm))
+        assertTrue(value("{nextAlarm}, ", noAlarm).empty)
     }
 
     @Test fun relativeJustNowAndMinutes() {

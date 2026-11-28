@@ -150,9 +150,10 @@ These cover `state` strings, boot timestamps and `last_updated` without a langua
 | `{time[:p]}`, `{date[:p]}` | Existing title-bar grammar |
 | `{battery}` | Integer 0–100 |
 | `{batteryFraction}` | 0–1, for `progress` |
-| `{batteryState}` | `Charging`, `Full`, `Low` (≤15 %), or empty (not drawn) |
+| `{batteryState}` | `charging`, `full`, `low` (15% or less), or empty (not drawn). A TalkBack summary may add `default:not charging` so a healthy battery is spoken as `not charging` |
 | `{nextAlarm[:p]}` | Next alarm as a time; bare `{nextAlarm}` uses the locale medium time, same as `{time}`. Empty (not drawn) when none is set |
 
+- **Separators around empty tokens.** This applies only to a template that contains at least one token. A literal made only of ` ,.;:` is a list separator: it is dropped when it would sit before an empty token or at the start with no earlier text, and separators are not stacked, so `{time}, {date}, {nextAlarm}, {batteryState}` with no alarm and no state is `9:38 AM, Nov 28`. A trailing separator after a non-empty token is kept (`{data:state}, ` → `idle, `). Literals that are not only separators stay as written, including around an empty token in a name (`{data:state}.{data:blank}.webp` → `idle..webp`, `a.{data:blank}.webp` → `a..webp`). A literal-only text (`...`, `.`, `:`, `;`, a single space) is left exactly as written.
 - Unknown token, formatter or key in a card at the right level → B2 with a plain sentence, as in the title bar. A card that needs a higher `requires` is skipped before this check.
 
 ### 4.4 Layers and local pictures (C6)
@@ -185,8 +186,8 @@ A card may have `layers[]`, ordered **back to front**. The kinds are **`picture`
 - If the resolved name is invalid or the file is missing, use `default`. If that is also missing (or there is no `default`), skip that layer and keep the other layers. When a template `src` has resolved to a **concrete name** (the binding produced a string) and that name is invalid or the file is missing, write a `warn_image_src` line, one per layer, while that resolved name stays bad:
   - Missing file, default used: `elements[N].layers[I].src: "status-ok.webp" isn't in this card's pictures folder, so the default picture was used. Add the file there or fix the name.`
   - Missing file, layer skipped: `elements[N].layers[I].src: "status-ok.webp" isn't in this card's pictures folder, so the layer was skipped. Add the file there or fix the name.`
-  - Name fails the file-name check, default used: `elements[N].layers[I].src: "status ok.webp" isn't a valid picture file name, so the default picture was used. Use up to 80 ASCII letters, numbers, dashes, underscores and dots, starting with a letter or number.`
-  - Name fails the file-name check, layer skipped: `elements[N].layers[I].src: "status ok.webp" isn't a valid picture file name, so the layer was skipped. Use up to 80 ASCII letters, numbers, dashes, underscores and dots, starting with a letter or number.`
+  - Name fails the file-name check, default used: `elements[N].layers[I].src: "status ok.webp" isn't a valid picture file name, so the default picture was used. Use up to 80 ASCII letters, numbers, dashes, underscores and dots (never two dots in a row), starting with a letter or number.`
+  - Name fails the file-name check, layer skipped: `elements[N].layers[I].src: "status ok.webp" isn't a valid picture file name, so the layer was skipped. Use up to 80 ASCII letters, numbers, dashes, underscores and dots (never two dots in a row), starting with a letter or number.`
   The line is part of the current `status.json` set (rewritten only when the sentence changes), not a new event on every poll or data tick. It clears when the resolved name is valid and present, the layer moves to a name that works, or the card is gone. Do not warn when the token has no value yet (a missing path, `null`, or a first load before the data file is readable): that still takes `default` or is skipped, with no `warn_image_src`.
 - **Files** live in `.configlauncher/widgets-data/<elementId>/<name>`, the card's own folder. Like the JSON file, the folder is **derived from the element id** by the launcher. A card can't name a path, only a file inside its own folder.
 - **No SVG**, no animated formats, **no web addresses**: a remote `src` is a validation error (`elements[N].layers[I].src must be a file name in the card's pictures folder, not a web address.`).
@@ -210,7 +211,7 @@ The default scrim is a **full-card fill, never a gradient**: the `surface` colou
 **Load warnings, for what can be checked statically** (listing the card's folder; each is in `status.json`):
 - A **fixed** `src` (no tokens) is missing: `elements[N].layers[I].src: "status-ok.webp" isn't in this card's pictures folder, so the layer was skipped.`
 - A `default` file is missing: `elements[N].layers[I].default: "status-idle.webp" isn't in this card's pictures folder, so the default picture was skipped.`
-- A file can't be decoded or is too big (`warn_image_bad`), when there is no last-good bitmap to keep: `elements[N].layers[I]: "status-ok.webp" can't be shown (too big, or not a PNG, JPEG or WebP), so the layer was skipped.`
+- A file can't be decoded or is too big (`warn_image_bad`), when there is no last-good bitmap to keep: `elements[N].layers[I]: "status-ok.webp" can't be shown (too big, damaged, animated, or not a PNG, JPEG or WebP), so the layer was skipped. Check the file, or replace it with a still PNG, JPEG or WebP.` The same sentence with `so the default picture was used` is ready if a decode failure ever falls back to `default`; today a file that is in the folder and fails to decode does not, so the runtime only emits the skipped form.
 - The same failure when a last-good bitmap is kept (`warn_image_kept`): `elements[N].layers[I]: "status-ok.webp" can't be shown (too big, damaged, animated, or not a PNG, JPEG or WebP), so the last good picture is kept. Check the file, or replace it with a still PNG, JPEG or WebP.` One line per layer and file, while that file stays bad and last-good is shown. It stays in the current `status.json` set (rewritten only when the sentence changes), not a new event on every poll. It clears when the file decodes, the layer moves to another file that works, or the card is gone. A mid-write `.tmp`, `.part` or dotfile in the folder is ignored, not a failure, and does not warn. (A template that resolves to a name starting with `.` is an invalid name and does write `warn_image_src`.)
 - A template `src` is not warned at load for values that don't exist yet. At runtime, an invalid or missing resolved name follows the `warn_image_src` rule above. A missing token in `src` is an invalid name, not a load error, and has no `warn_image_src` until a concrete name is resolved.
 
@@ -630,9 +631,24 @@ Screenshot → schema: a teal rounded card (`surface.color`) with a **decorative
 ## 9. Built-in readouts and Pragma's opinions (secondary)
 
 The priority is §8. The first-party set is therefore **recipes: ready-made cards**, not types.
-- **Clock/date**, **text/note**, **battery** (`{battery}`, `{batteryFraction}` for a `progress`, `{batteryState}`), **next alarm** (`{nextAlarm[:p]}`) and an **At a glance** strip that combines them. Parts resolve empty when uninteresting (`{batteryState}` is `Charging`, `Full`, `Low` (≤15%) or empty, the Kvaesitso rule), so an empty text isn't drawn. Token names are the ones in §4.3.
+- **Clock/date**, **text/note**, **battery** (`{battery}`, `{batteryFraction}` for a `progress`, `{batteryState}`), **next alarm** (`{nextAlarm[:p]}`) and an **At a glance** strip that combines them. Parts resolve empty when uninteresting (`{batteryState}` is `charging`, `full`, `low` (15% or less) or empty, the Kvaesitso rule), so an empty text isn't drawn. Token names are the ones in §4.3.
 - **Sources and lifecycle:** time via the existing minute ticker. Battery via the sticky `ACTION_BATTERY_CHANGED` ([BatteryManager](https://developer.android.com/reference/android/os/BatteryManager), [battery monitoring](https://developer.android.com/training/monitoring-device-state/battery-monitoring)), registered dynamically on `onStart` and unregistered on `onStop`. Next alarm via `AlarmManager.getNextAlarmClock` plus `ACTION_NEXT_ALARM_CLOCK_CHANGED` ([AlarmManager](https://developer.android.com/reference/android/app/AlarmManager)), no permission. None of these can leave the phone, because fetch URLs are literals.
 - **Picker:** a `Reflow Launcher` group inserts these recipes as card elements (a normal `AddElement`, one write). There is no phone-side style editor. Look is set in the file.
+- **How RW-5 builds it (#364).**
+  - **Lifecycle and redraw.** The two receivers are registered when home starts and unregistered when it stops, so none exists while home is stopped. A start reads the next alarm again, because broadcasts were missed while stopped. The cards read four values: the battery percent, charging, full, and the next alarm. A sticky battery intent that changes only voltage or temperature is an equal value and redraws nothing.
+  - **`ui.openDrawer`.** Capability `{ "kind": "ui.openDrawer" }` (no fields); tap `{ "kind": "ui.openDrawer" }` with an optional `"keyboard"` boolean, `true` when left out. It opens the app drawer, as the `Apps` button does. `keyboard` overrides the menu's "open with keyboard" setting for that one open, and the drawer's own rule still holds (with TalkBack or a hardware keyboard the field is focused but the keyboard isn't forced up). It is silent: no prompt line, no review row. An older launcher skips a card that declares it, as for any unknown kind.
+  - **The six recipes** (`RecipeEdits.kt`; one `AddElement` each, placed like a provider widget: this page, then the later pages, then the earlier ones, then a new page). All are `requires` 6 and Show-only:
+
+    | Recipe | Cells | Draws |
+    |---|---|---|
+    | Clock and date | 2×2 (and a 2×1 layout) | `{time}` and `{date}`, no header. TalkBack summary: `{time}, {date}` |
+    | Battery | 2×2 (and a 2×1 layout) | `{battery}%`, a `progress` from `{batteryFraction}`, and `{batteryState}` when it isn't empty. TalkBack summary: `{battery} percent, {batteryState}` with `default:not charging` (never repeats the title) |
+    | Next alarm | 2×1 | `{nextAlarm}`, or `No alarm set` on screen and in the TalkBack summary when none is set (`{nextAlarm|default:No alarm set}`) |
+    | At a glance | 4×1 | `{time}`, `{date}`, `{nextAlarm}`, `{batteryState}`; the empty ones aren't drawn; no header. TalkBack summary uses the same parts, comma-separated |
+    | Note | 2×2 | `Your note goes here. Change it in your layout file.` (the layout file is `launcher.json`) |
+    | Search bar | 4×1 | the text `Search apps` in a tile whose tap is `ui.openDrawer`; no header |
+
+    The same six cards are in `test-fixtures/configs/valid/card-recipes.json`, and a JVM test fails if `RecipeEdits.kt` and that file differ.
 - **Weather and agenda:** cards with a `source` (§5), or an `appWidget` for store users. Not built in. **Now playing:** cut (notification access, restricted-settings friction on sideloaded builds). **Calendar:** later, as a `phone.calendar` capability, only if wanted. **Analog clock:** cut for now.
 
 **Pragma's opinions in [polish-audit.md](polish-audit.md), point by point:**
@@ -782,7 +798,7 @@ Defaults applied without asking: weather and calendar come from agent files or U
 ## 14. Follow-ups outside this PR
 
 - [dynamic-widgets.md](dynamic-widgets.md) carries an "amended" note and the wording fixes in this PR (levels, secret retention, `auth` placement, and the https/http private-address rule). A fuller rewrite of its §3, §4, §8 and §9 to match §3's table here can wait until the design ships.
-- ux.md §17.9 (the header sentence) and §17.8 rule 6 (pointer to layers) are updated in this PR. The `display` tier is now in §17.8 (Pragma, 2026-11-28). Still for Pragma: §16.1 (first-party group), §16.6, §16.7.3 (`text`/`clock` rows), folding the Settings screen and menu rule of this doc's §13 into ux.md §8 / §13, and **§17.1** (ambient `{battery}` / `{nextAlarm[:p]}` tokens are not Phone-data prompts).
+- ux.md §17.9 (the header sentence) and §17.8 rule 6 (pointer to layers) are updated in this PR. The `display` tier is now in §17.8 (Pragma, 2026-11-28). Still for Pragma: §16.1 (first-party group), §16.6, §16.7.3 (`text`/`clock` rows), folding the Settings screen and menu rule of this doc's §13 into ux.md §8 / §13, and **§17.1** (done as a minimal edit in the RW-5 PR, #364: the ambient tokens left the Phone-data row, `ui.openDrawer` is a silent Show kind; Pragma to polish the wording).
 - [native-widgets.md](native-widgets.md) §2.1 now uses the merge-order wording of C9.
 - [layout-overrides.md](layout-overrides.md) and ARCHITECTURE.md §19 use `FL_WINDOW_OVERRIDES`, `FL_CARDS_READOUT` and `FL_FETCH`, with no reserved 6 or 7.
 - research/widgets.md §5.5 points here, and the old `text`/`clock` sketch is marked historical.

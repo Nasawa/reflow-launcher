@@ -23,4 +23,15 @@ class WidgetPickerModelTest {
         assertEquals(listOf("Digital"), WidgetPickerModel.groups(picks, "DIG").flatMap { it.rows }.map { it.label })
         assertEquals(emptyList<Any>(), WidgetPickerModel.groups(picks, "zzz"))
     }
+
+    // #364 RW-5: the `Reflow Launcher` group
+    @Test fun recipesAreTheFirstPartyGroupAndSearchMatchesItsNameOrALabel() {
+        val label = { r: dev.nasawa.configlauncher.model.RecipeEdits.Recipe -> r.key.replaceFirstChar { it.uppercase() } }
+        val all = dev.nasawa.configlauncher.model.RecipeEdits.ALL
+        assertEquals(all, WidgetPickerModel.recipes(all, "Reflow Launcher", label, ""))
+        assertEquals("the group name matches them all", all, WidgetPickerModel.recipes(all, "Reflow Launcher", label, " reflow "))
+        assertEquals(listOf("battery"), WidgetPickerModel.recipes(all, "Reflow Launcher", label, "batt").map { it.key })
+        assertEquals(emptyList<String>(), WidgetPickerModel.recipes(all, "Reflow Launcher", label, "zzz").map { it.key })
+        assertEquals(emptyList<String>(), WidgetPickerModel.recipes(emptyList(), "Reflow Launcher", label, "").map { it.key })
+    }
 }

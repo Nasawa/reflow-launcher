@@ -116,6 +116,9 @@ fun HomeScreen(vm: HomeViewModel) {
     fun consentTiles(pageId: String) = ConsentUi.tiles(ui.load.config, consentReport, pageId)
     // #362 RW-2: live card renderer state (data, clock tick, link taps, reload).
     val cards = if (BuildConfig.CARDS_LIVE) rememberCardHost(vm.store.engine, consent, ui.load.config) else null
+    // #364 `ui.openDrawer`: a card's tap opens the drawer; its `keyboard` (true unless the file says false) beats the menu setting for this one open.
+    var drawerKeyboard by remember { mutableStateOf<Boolean?>(null) }
+    cards?.openDrawer = { keyboard -> drawerKeyboard = keyboard; drawerOpen = true }
     var consentOpen by remember { mutableStateOf<ConsentUi.Opened?>(null) }
     var updateHint by remember { mutableStateOf(false) }
     var widgetSheet by remember { mutableStateOf<WidgetSheetFor?>(null) }
@@ -955,9 +958,9 @@ fun HomeScreen(vm: HomeViewModel) {
         if (pickerOpen) {
             val grid = ui.load.config.effectiveGrid
             val picks = remember(widgetsVersion, grid) { widgets.picks(grid) }
-            WidgetPicker(picks, onPick = { p ->
+            // The edit is the same for a provider and a recipe: one write, then edit mode with the new element selected.
+            fun added(edit: Edit.AddElement?) {
                 val cfg = vm.store.shownConfig()
-                val edit = dev.nasawa.configlauncher.hosted.WidgetPlacement.place(cfg, pages.getOrNull(pager.currentPage)?.id, p.pkg, p.cls, p.w, p.h, p.label)
                 if (edit == null || !Edits.apply(cfg, edit).applied) toast(res.getString(R.string.home_full))
                 else {
                     pickerOpen = false
@@ -968,7 +971,12 @@ fun HomeScreen(vm: HomeViewModel) {
                     val target = (edit.element["page"] as kotlinx.serialization.json.JsonPrimitive).content
                     pickedPage = target
                 }
-            }, onAppInfo = { pkg -> vm.apps.appInfo(pkg, null, Profile.PERSONAL) }, onDismiss = { pickerOpen = false })
+            }
+            WidgetPicker(picks, onPick = { p ->
+                added(dev.nasawa.configlauncher.hosted.WidgetPlacement.place(vm.store.shownConfig(), pages.getOrNull(pager.currentPage)?.id, p.pkg, p.cls, p.w, p.h, p.label))
+            }, onAppInfo = { pkg -> vm.apps.appInfo(pkg, null, Profile.PERSONAL) }, onDismiss = { pickerOpen = false },
+                recipes = if (cards != null) dev.nasawa.configlauncher.model.RecipeEdits.ALL else emptyList(),
+                onPickRecipe = { r -> added(dev.nasawa.configlauncher.model.RecipeEdits.place(vm.store.shownConfig(), pages.getOrNull(pager.currentPage)?.id, r)) })
         }
         bindPending?.takeIf { it.step == dev.nasawa.configlauncher.hosted.BindFlow.Step.EXPLAIN }?.let { p ->
             BindExplainSheet(p.target.label ?: p.target.pkg, onContinue = { widgets.flow.explainContinue() }, onNotNow = { widgets.flow.explainNotNow() })
@@ -1091,8 +1099,10 @@ fun HomeScreen(vm: HomeViewModel) {
                 val talkBack = remember { (ctx.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager).isTouchExplorationEnabled }
                 val config = androidx.compose.ui.platform.LocalConfiguration.current
                 LaunchedEffect(Unit) {
-                    if (DrawerKeyboard.focus(keyboardOnOpen)) focus.requestFocus()
-                    if (DrawerKeyboard.showIme(keyboardOnOpen, talkBack, config)) ime?.show()
+                    val keyboard = drawerKeyboard ?: keyboardOnOpen
+                    drawerKeyboard = null
+                    if (DrawerKeyboard.focus(keyboard)) focus.requestFocus()
+                    if (DrawerKeyboard.showIme(keyboard, talkBack, config)) ime?.show()
                 }
                 val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
                 // Scrolling the list hides the keyboard; tapping the field brings it back.

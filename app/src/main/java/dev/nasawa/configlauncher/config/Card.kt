@@ -10,7 +10,7 @@ import kotlinx.serialization.json.*
  * - Grid-placed (`page`, `x`, `y`, `w`, `h`), `requires` 4 or higher (level 3 is retired; `appWidget` is level 5).
  *   A card that uses any readout key needs `requires` at least [Elements.FL_CARDS_READOUT].
  * - `capabilities`: the stage-3 kinds only, with kind-specific keys (§4): `data.file` and `ui.reload` (no fields),
- *   `ui.openApp` + `packages`, and a bare `ui.openUrl` (Q-D5: no `hosts`; taps to the card's optional `source` site
+ *   `ui.openApp` + `packages`, `ui.openDrawer` (#364, no fields; silent, opens the app drawer), and a bare `ui.openUrl` (Q-D5: no `hosts`; taps to the card's optional `source` site
  *   open silently, any other host asks on every tap). On the phone, a kind this launcher doesn't know **skips the
  *   card** with a warning and keeps its cells ([unknownCapability]); `scripts/validate.py` reports it as an error so
  *   agents catch typos.
@@ -27,8 +27,10 @@ object Card : Elements.ElementType {
 
     val KEYS = listOf("id", "type", "requires", "page", "x", "y", "w", "h", "minSpan", "title", "author", "source", "surface", "header", "summary", "layers", "capabilities", "data", "layouts")
     /** Stage-3 capability kinds and their fields (§4 "Capability field names"). */
-    val KINDS: Map<String, List<String>> = linkedMapOf("data.file" to emptyList(), "ui.reload" to emptyList(), "ui.openApp" to listOf("packages"), "ui.openUrl" to emptyList())
-    val TAP_KINDS: Map<String, List<String>> = linkedMapOf("ui.openUrl" to listOf("url"), "ui.openApp" to listOf("package"), "ui.reload" to emptyList())
+    val KINDS: Map<String, List<String>> = linkedMapOf("data.file" to emptyList(), "ui.reload" to emptyList(), "ui.openApp" to listOf("packages"), "ui.openUrl" to emptyList(), "ui.openDrawer" to emptyList())
+    val TAP_KINDS: Map<String, List<String>> = linkedMapOf("ui.openUrl" to listOf("url"), "ui.openApp" to listOf("package"), "ui.reload" to emptyList(), "ui.openDrawer" to listOf("keyboard"))
+    /** Tap fields that may be left out (#364: `keyboard` on `ui.openDrawer`, true when absent). */
+    val TAP_OPTIONAL: Map<String, Set<String>> = mapOf("ui.openDrawer" to setOf("keyboard"))
     val NODES: Map<String, List<String>> = linkedMapOf(
         "column" to listOf("children"), "row" to listOf("children"), "tile" to listOf("children"),
         "text" to listOf("text", "role", "maxLines", "align", "font", "status"),
@@ -339,9 +341,10 @@ object Card : Elements.ElementType {
         val o = c.obj(e, tp) ?: return
         val kind = c.str(o, "kind", tp)
         if (kind == null) { if ("kind" !in o) c.err(tp, "missing required \"kind\""); return }
-        val fields = TAP_KINDS[kind] ?: run { c.err("$tp.kind", "must be ui.openUrl, ui.openApp or ui.reload"); return }
-        c.keys(o, tp, (listOf("kind") + fields).toSet(), fields.toSet(), xKeys = false)
+        val fields = TAP_KINDS[kind] ?: run { c.err("$tp.kind", "must be one of ui.openUrl, ui.openApp, ui.openDrawer or ui.reload, so the last working layout is shown. Use one of those kinds."); return }
+        c.keys(o, tp, (listOf("kind") + fields).toSet(), (fields.toSet() - TAP_OPTIONAL[kind].orEmpty()), xKeys = false)
         if (kind !in caps.kinds) { c.err(tp, "$kind isn't in this card's capabilities"); return }
+        if (kind == "ui.openDrawer") c.bool(o, "keyboard", tp)
         c.str(o, "package", tp, re = Validator.PKG)?.let { if (it !in caps.packages) c.err("$tp.package", "\"$it\" isn't in the ui.openApp packages") }
         c.str(o, "url", tp, max = MAX_URL, min = 1)?.let { url ->
             if (mentionsSecret(url)) c.err("$tp.url", "a link can't use a secret.")
@@ -556,8 +559,8 @@ object Card : Elements.ElementType {
     }
 
     /** Exact sentence for a decode / size failure (`warn_image_bad`, emitted by the picture folders, #363). */
-    fun imageBadWarning(path: String, fileName: String) =
-        """$path: "$fileName" can't be shown (too big, or not a PNG, JPEG or WebP), so the layer was skipped."""
+    fun imageBadWarning(path: String, fileName: String, usedDefault: Boolean = false) =
+        """$path: "$fileName" can't be shown (too big, damaged, animated, or not a PNG, JPEG or WebP), so ${if (usedDefault) "the default picture was used" else "the layer was skipped"}. Check the file, or replace it with a still PNG, JPEG or WebP."""
 
     /** `warn_image_kept` (Archimedes #379): the same failure, but a last-good bitmap is still on screen. */
     fun imageKeptWarning(path: String, fileName: String) =
@@ -571,7 +574,7 @@ object Card : Elements.ElementType {
         """$path.src: "$fileName" isn't in this card's pictures folder, so ${if (usedDefault) "the default picture was used" else "the layer was skipped"}. Add the file there or fix the name."""
 
     fun imageSrcInvalidWarning(path: String, fileName: String, usedDefault: Boolean) =
-        """$path.src: "$fileName" isn't a valid picture file name, so ${if (usedDefault) "the default picture was used" else "the layer was skipped"}. Use up to 80 ASCII letters, numbers, dashes, underscores and dots, starting with a letter or number."""
+        """$path.src: "$fileName" isn't a valid picture file name, so ${if (usedDefault) "the default picture was used" else "the layer was skipped"}. Use up to 80 ASCII letters, numbers, dashes, underscores and dots (never two dots in a row), starting with a letter or number."""
 
     private fun intOf(o: JsonObject, k: String): Int? = (o[k] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toIntOrNull()
 

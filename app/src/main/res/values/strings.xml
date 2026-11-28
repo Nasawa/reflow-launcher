@@ -394,6 +394,14 @@
     <string name="widget_search_hint">Search widgets</string>
     <string name="widget_picker_empty">No widgets found</string>
     <string name="widget_size_chip">%1$d × %2$d</string>
+    <!-- #364 RW-5: the picker's first-party group and its ready-made cards (copy for Pragma). -->
+    <string name="recipe_group">Reflow Launcher</string>
+    <string name="recipe_clock">Clock and date</string>
+    <string name="recipe_battery">Battery</string>
+    <string name="recipe_alarm">Next alarm</string>
+    <string name="recipe_glance">At a glance</string>
+    <string name="recipe_note">Note</string>
+    <string name="recipe_search">Search bar</string>
     <string name="hosted_reconfigure">Reconfigure</string>
     <string name="bind_explain_title">Allow this widget?</string>
     <string name="bind_explain_body">Android will ask you to let Reflow Launcher add the widget \"%1$s\". Your layout file only names the widget; the phone still needs your OK, once per app.</string>

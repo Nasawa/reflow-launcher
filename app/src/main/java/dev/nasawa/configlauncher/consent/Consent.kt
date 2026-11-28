@@ -11,7 +11,9 @@ import kotlinx.serialization.json.JsonPrimitive
  * #138 (S3-B): the per-widget approval model, pure Kotlin (dynamic-widgets.md §4 at #146 3237674; ux.md §17.2).
  *
  * A card's capabilities become **lines**, one `(kind, target)` each: `data.file`, `ui.reload`, `ui.openApp <package>`
- * and, only when the card has a `source`, `ui.openUrl <scheme://host>`. The sorted lines are the card's fingerprint.
+ * and, only when the card has a `source`, `ui.openUrl <scheme://host>`. `ui.openDrawer` (#364) adds no line: it is silent and
+ * opens only the launcher's own drawer. Ambient tokens (`{battery}`, `{nextAlarm}`, …) are not capabilities, so they never
+ * prompt. The sorted lines are the card's fingerprint.
  * Layout, text, style, span and `author` aren't in it, so editing them never changes the consent state.
  *
  * Only lines in [needsOk] can make a card wait. Show-tier `data.file` and `ui.reload` and Open-tier `ui.openApp` are
@@ -88,6 +90,8 @@ object Consent {
             when (val kind = o.str("kind")) {
                 "ui.openApp" -> (o["packages"] as? JsonArray).orEmpty().forEach { p -> (p as? JsonPrimitive)?.content?.let { out += "ui.openApp $it" } }
                 "ui.openUrl" -> if (source != null) out += "ui.openUrl $source"
+                // #364: silent and never listed; it opens the launcher's own drawer and reaches nothing.
+                "ui.openDrawer" -> {}
                 null -> {}
                 else -> out += kind
             }

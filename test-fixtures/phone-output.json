@@ -84,6 +84,16 @@
       "elements[0].layouts.1x1[0].type: unknown node type \"chart\". Use column, row, tile, text, metric, list, icon, progress, button."
     ]
   },
+  "invalid/card-opendrawer-keyboard-text.json": {
+    "errors": [
+      "elements[0].layouts.1x1[0].tap.keyboard: must be true or false"
+    ]
+  },
+  "invalid/card-opendrawer-undeclared.json": {
+    "errors": [
+      "elements[0].layouts.1x1[0].tap: ui.openDrawer isn't in this card's capabilities"
+    ]
+  },
   "invalid/card-openurl-hosts.json": {
     "errors": [
       "elements[0].capabilities[0]: unknown key \"hosts\""
@@ -649,6 +659,12 @@
   },
   "valid/card-key-order.json": {
     "canonicalSha256": "04221304d220914bb5e1ebd127325d29b207aec809b27e4dbd0afd29f06ced0e"
+  },
+  "valid/card-opendrawer-keyboard-false.json": {
+    "canonicalSha256": "8ef0755357015a31223e159c1db3dc3bcc9e515088a8966f87522d3600840a73"
+  },
+  "valid/card-recipes.json": {
+    "canonicalSha256": "53551ccd09980aaced9c1bbbff77aab6a04c1f82e1dec1bfa63f566a3d6009f4"
   },
   "valid/card-status.json": {
     "canonicalSha256": "82420983149c04c24c5e8e88c44d414109120c9438104682cf80f64142c650cc"

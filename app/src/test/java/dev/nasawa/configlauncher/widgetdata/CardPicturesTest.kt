@@ -239,7 +239,7 @@ class CardPicturesTest {
         v.data("w-usage", """{"updatedAt":"2026-11-27T21:06:00-07:00","state":" ok"}""")
         v.pic("w-usage", "status-idle.webp", TestImages.webp(64, 64))
         v.poll()
-        val line = """elements[0].layers[0].src: "status ok.webp" isn't a valid picture file name, so the default picture was used. Use up to 80 ASCII letters, numbers, dashes, underscores and dots, starting with a letter or number."""
+        val line = """elements[0].layers[0].src: "status ok.webp" isn't a valid picture file name, so the default picture was used. Use up to 80 ASCII letters, numbers, dashes, underscores and dots (never two dots in a row), starting with a letter or number."""
         assertEquals(line, dev.nasawa.configlauncher.config.Card.imageSrcInvalidWarning("elements[0].layers[0]", "status ok.webp", usedDefault = true))
         assertTrue(v.warnings().toString(), line in v.warnings())
         v.poll()
@@ -249,7 +249,7 @@ class CardPicturesTest {
         val v2 = env(doc(card(layers = noDef)))
         v2.data("w-usage", """{"updatedAt":"2026-11-27T21:06:00-07:00","state":" ok"}""")
         v2.poll()
-        val skipped = """elements[0].layers[0].src: "status ok.webp" isn't a valid picture file name, so the layer was skipped. Use up to 80 ASCII letters, numbers, dashes, underscores and dots, starting with a letter or number."""
+        val skipped = """elements[0].layers[0].src: "status ok.webp" isn't a valid picture file name, so the layer was skipped. Use up to 80 ASCII letters, numbers, dashes, underscores and dots (never two dots in a row), starting with a letter or number."""
         assertEquals(skipped, dev.nasawa.configlauncher.config.Card.imageSrcInvalidWarning("elements[0].layers[0]", "status ok.webp", usedDefault = false))
         assertTrue(v2.warnings().toString(), skipped in v2.warnings())
         // A typo'd name that is legal but missing uses the folder sentence, not the invalid-name one.
@@ -278,7 +278,7 @@ class CardPicturesTest {
 
     @Test fun warnImageBadForBigWrongFormatAndOversizedFiles() = runBlocking {
         val v = env(doc(card(layers = """"layers":[{"kind":"picture","src":"status-ok.webp","scrim":"none"},{"kind":"content"}],""")))
-        val bad = """elements[0].layers[0]: "status-ok.webp" can't be shown (too big, or not a PNG, JPEG or WebP), so the layer was skipped."""
+        val bad = """elements[0].layers[0]: "status-ok.webp" can't be shown (too big, damaged, animated, or not a PNG, JPEG or WebP), so the layer was skipped. Check the file, or replace it with a still PNG, JPEG or WebP."""
         for ((what, bytes) in listOf("5 MiB" to TestImages.webp(10, 10, pad = 5 shl 20), "4000 px" to TestImages.webp(4000, 100),
             "an SVG named .webp" to TestImages.SVG, "a GIF" to TestImages.GIF, "an empty file" to ByteArray(0))) {
             v.pic("w-usage", "status-ok.webp", bytes); v.poll()
@@ -301,7 +301,7 @@ class CardPicturesTest {
         assertTrue(v.warnings().toString(), v.warnings().none { "can't be shown" in it })
         // state idle → busy swaps the sticker: now the busy file is the one shown, and it's bad.
         v.data("w-usage", busy); v.poll()
-        assertTrue(v.warnings().toString(), """elements[0].layers[0]: "sticker-busy.webp" can't be shown (too big, or not a PNG, JPEG or WebP), so the layer was skipped.""" in v.warnings())
+        assertTrue(v.warnings().toString(), """elements[0].layers[0]: "sticker-busy.webp" can't be shown (too big, damaged, animated, or not a PNG, JPEG or WebP), so the layer was skipped. Check the file, or replace it with a still PNG, JPEG or WebP.""" in v.warnings())
         // The agent replaces it with a real picture: the warning goes.
         v.pic("w-usage", "sticker-busy.webp", TestImages.webp(64, 64)); v.poll()
         assertTrue(v.warnings().toString(), v.warnings().none { "can't be shown" in it })
@@ -349,7 +349,7 @@ class CardPicturesTest {
         v.pic("w-usage", "status-off.webp", TestImages.SVG); v.poll()
         val info = v.e.pictureFolders.value["w-usage"]!!.files["status-off.webp"]!!
         v.e.pictureDecoded("w-usage", "status-off.webp", info.key, ok = false, hadLastGood = false)
-        val skipped = """elements[0].layers[0]: "status-off.webp" can't be shown (too big, or not a PNG, JPEG or WebP), so the layer was skipped."""
+        val skipped = """elements[0].layers[0]: "status-off.webp" can't be shown (too big, damaged, animated, or not a PNG, JPEG or WebP), so the layer was skipped. Check the file, or replace it with a still PNG, JPEG or WebP."""
         assertTrue(v.warnings().toString(), skipped in v.warnings())
         assertTrue(v.warnings().none { "status-off.webp" in it && "last good picture is kept" in it })
     }
@@ -387,7 +387,7 @@ class CardPicturesTest {
         assertTrue(v.warnings().toString(), kept in v.warnings())
         assertTrue(v.warnings().none { "status-ok.webp" in it && "layer was skipped" in it })
         v.e.pictureDecoded("w-usage", "status-ok.webp", key, ok = false, hadLastGood = false)
-        val skipped = """elements[0].layers[0]: "status-ok.webp" can't be shown (too big, or not a PNG, JPEG or WebP), so the layer was skipped."""
+        val skipped = """elements[0].layers[0]: "status-ok.webp" can't be shown (too big, damaged, animated, or not a PNG, JPEG or WebP), so the layer was skipped. Check the file, or replace it with a still PNG, JPEG or WebP."""
         assertTrue(v.warnings().toString(), skipped in v.warnings())
         assertTrue(v.warnings().none { "last good picture is kept" in it })
     }
@@ -524,7 +524,7 @@ class CardPicturesTest {
     @Test fun aPngChunkOverflowIsRememberedAsBadUntilTheFileChanges() = runBlocking {
         val v = env(doc(card(layers = """"layers":[{"kind":"picture","src":"status-ok.webp","scrim":"none"},{"kind":"content"}],""")))
         v.pic("w-usage", "status-ok.webp", TestImages.pngChunkOverflow()); v.poll()
-        val bad = """elements[0].layers[0]: "status-ok.webp" can't be shown (too big, or not a PNG, JPEG or WebP), so the layer was skipped."""
+        val bad = """elements[0].layers[0]: "status-ok.webp" can't be shown (too big, damaged, animated, or not a PNG, JPEG or WebP), so the layer was skipped. Check the file, or replace it with a still PNG, JPEG or WebP."""
         assertTrue(v.warnings().toString(), bad in v.warnings())
         v.poll(); v.poll()
         assertEquals(listOf(bad), v.warnings().filter { "status-ok.webp" in it })

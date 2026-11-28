@@ -52,6 +52,8 @@ object CardSpec {
         data class OpenUrl(val url: String) : Tap
         data class OpenApp(val pkg: String) : Tap
         data object Reload : Tap
+        /** #364: open the app drawer; [keyboard] is true when the file leaves it out. */
+        data class OpenDrawer(val keyboard: Boolean) : Tap
     }
 
     /** What every node takes. [path] is relative to the element. */
@@ -142,6 +144,7 @@ object CardSpec {
             "ui.openUrl" -> o.str("url")?.let { Tap.OpenUrl(it) }
             "ui.openApp" -> o.str("package")?.let { Tap.OpenApp(it) }
             "ui.reload" -> Tap.Reload
+            "ui.openDrawer" -> Tap.OpenDrawer(o.bool("keyboard") ?: true)
             else -> null
         }
     }

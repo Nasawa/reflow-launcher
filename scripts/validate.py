@@ -1257,11 +1257,11 @@ class Bindings:
         if b is None:
             return ""
         if env.get("full") or (env.get("charging") and b >= 100):
-            return "Full"
+            return "full"
         if env.get("charging"):
-            return "Charging"
+            return "charging"
         if b <= 15:
-            return "Low"
+            return "low"
         return ""
 
     @staticmethod
@@ -1399,16 +1399,40 @@ class Bindings:
             return {"text": "", "empty": True, "number": None}
         if len(parts) == 1 and parts[0][0] == "tok":
             return Bindings._expand_tok(parts[0][1], env)
-        sb, any_ = [], False
+        def sep_only(t):
+            return bool(t) and all(c in " ,.;:" for c in t)
+        # Collapse droppable separators only in templates that contain a token.
+        if not any(kind == "tok" for kind, _ in parts):
+            text = "".join(val for _, val in parts)
+            if text == "":
+                return {"text": "", "empty": True, "number": None}
+            return {"text": text, "empty": False, "number": None}
+        sb, any_, pending, tail_after_content = [], False, None, False
         for kind, val in parts:
             if kind == "lit":
-                sb.append(val)
-                if val:
-                    any_ = True
+                if sep_only(val):
+                    if pending is None:
+                        pending = val
+                else:
+                    if pending is not None:
+                        sb.append(pending)
+                        pending = None
+                    sb.append(val)
+                    if val:
+                        any_ = True
+                    tail_after_content = True
             else:
                 v = Bindings._expand_tok(val, env)
                 if not v["empty"]:
+                    if pending and any_:
+                        sb.append(pending)
+                    pending = None
                     sb.append(v["text"]); any_ = True
+                    tail_after_content = True
+                else:
+                    tail_after_content = False
+        if pending is not None and tail_after_content:
+            sb.append(pending)
         text = "".join(sb)
         if not any_ and text == "":
             return {"text": "", "empty": True, "number": None}
@@ -1485,7 +1509,8 @@ class Bindings:
         for f in tok["formatters"]:
             name, arg = f
             if missing or empty:
-                if name == "default" and missing:
+                # default fills a missing path, or an empty path-less ambient token (no alarm, uninteresting battery state).
+                if name == "default" and (missing or (empty and not tok.get("path"))):
                     text = arg
                     missing = False
                     empty = text == ""
@@ -1543,8 +1568,10 @@ class Card:
     """Card.kt (#137 S3-A + #360 RW-1): dashboard card schema, M1 readout keys at FL_CARDS_READOUT."""
     LEVEL, SINGLE = 4, False
     KEYS = ("id", "type", "requires", "page", "x", "y", "w", "h", "minSpan", "title", "author", "source", "surface", "header", "summary", "layers", "capabilities", "data", "layouts")
-    KINDS = {"data.file": (), "ui.reload": (), "ui.openApp": ("packages",), "ui.openUrl": ()}
-    TAP_KINDS = {"ui.openUrl": ("url",), "ui.openApp": ("package",), "ui.reload": ()}
+    KINDS = {"data.file": (), "ui.reload": (), "ui.openApp": ("packages",), "ui.openUrl": (), "ui.openDrawer": ()}
+    TAP_KINDS = {"ui.openUrl": ("url",), "ui.openApp": ("package",), "ui.reload": (), "ui.openDrawer": ("keyboard",)}
+    # Tap fields that may be left out (#364: `keyboard` on ui.openDrawer, true when absent).
+    TAP_OPTIONAL = {"ui.openDrawer": ("keyboard",)}
     NODES = {"column": ("children",), "row": ("children",), "tile": ("children",),
              "text": ("text", "role", "maxLines", "align", "font", "status"),
              "metric": ("label", "value", "unit", "status", "thresholds"),
@@ -2021,13 +2048,15 @@ class Card:
                 r.err(tp, 'missing required "kind"')
             return
         if kind not in Card.TAP_KINDS:
-            r.err(f"{tp}.kind", "must be ui.openUrl, ui.openApp or ui.reload")
+            r.err(f"{tp}.kind", "must be one of ui.openUrl, ui.openApp, ui.openDrawer or ui.reload, so the last working layout is shown. Use one of those kinds.")
             return
         fields = Card.TAP_KINDS[kind]
-        r.keys(o, tp, {"kind", *fields}, list(fields), x_keys=False)
+        r.keys(o, tp, {"kind", *fields}, [f for f in fields if f not in Card.TAP_OPTIONAL.get(kind, ())], x_keys=False)
         if kind not in kinds:
             r.err(tp, f"{kind} isn't in this card's capabilities")
             return
+        if kind == "ui.openDrawer":
+            r.bool(o, "keyboard", tp)
         pk = r.str(o, "package", tp, rx=PKG)
         if pk is not None and pk not in packages:
             r.err(f"{tp}.package", f'"{pk}" isn\'t in the ui.openApp packages')
@@ -2248,8 +2277,9 @@ class Card:
         return out
 
     @staticmethod
-    def image_bad_warning(path, file_name):
-        return f'{path}: "{file_name}" can\'t be shown (too big, or not a PNG, JPEG or WebP), so the layer was skipped.'
+    def image_bad_warning(path, file_name, used_default=False):
+        result = "the default picture was used" if used_default else "the layer was skipped"
+        return f'{path}: "{file_name}" can\'t be shown (too big, damaged, animated, or not a PNG, JPEG or WebP), so {result}. Check the file, or replace it with a still PNG, JPEG or WebP.'
 
     @staticmethod
     def canonical(o):

@@ -152,6 +152,34 @@ class ThemeInfo(unittest.TestCase):
                       'see "checked on this phone" in .configlauncher/status.json.', out)
 
 
+class CardOpenDrawer(unittest.TestCase):
+    """#364 RW-5: ui.openDrawer, the silent in-launcher tap (mirrors CardOpenDrawerTest.kt)."""
+    def errs(self, caps, tap):
+        card = {"id": "w-1", "type": "card", "requires": 6, "page": "home", "x": 0, "y": 0, "w": 2, "h": 1,
+                "layouts": {"2x1": [{"type": "button", "label": "Apps", "tap": tap}]}}
+        if caps is not None:
+            card["capabilities"] = caps
+        raw = json.dumps({"schemaVersion": 1, "pages": [{"id": "home", "items": []}], "elements": [card]}).encode()
+        return V.validate(raw, use_schema=False)[1]
+
+    def test_optional_boolean_keyboard(self):
+        decl = [{"kind": "ui.openDrawer"}]
+        self.assertEqual([], self.errs(decl, {"kind": "ui.openDrawer"}))
+        self.assertEqual([], self.errs(decl, {"kind": "ui.openDrawer", "keyboard": False}))
+        self.assertEqual(["elements[0].layouts.2x1[0].tap.keyboard: must be true or false"], self.errs(decl, {"kind": "ui.openDrawer", "keyboard": "yes"}))
+        self.assertTrue(any('unknown key "page"' in e for e in self.errs(decl, {"kind": "ui.openDrawer", "page": 2})))
+
+    def test_needs_the_capability(self):
+        self.assertEqual(["elements[0].layouts.2x1[0].tap: ui.openDrawer isn't in this card's capabilities"], self.errs(None, {"kind": "ui.openDrawer"}))
+
+    def test_kinds_message_names_it(self):
+        self.assertEqual(["elements[0].layouts.2x1[0].tap.kind: must be one of ui.openUrl, ui.openApp, ui.openDrawer or ui.reload, so the last working layout is shown. Use one of those kinds."],
+                         self.errs([{"kind": "ui.openDrawer"}], {"kind": "ui.openSettings"}))
+
+    def test_capability_takes_no_fields(self):
+        self.assertTrue(any('unknown key "keyboard"' in e for e in self.errs([{"kind": "ui.openDrawer", "keyboard": True}], {"kind": "ui.openDrawer"})))
+
+
 class CardKinds(unittest.TestCase):
     """#137: the phone skips a card with an unknown capability kind (warning); the script (CI) calls it an error."""
     doc = {"schemaVersion": 1, "pages": [{"id": "home", "items": []}], "elements": [
@@ -166,7 +194,7 @@ class CardKinds(unittest.TestCase):
         self.assertEqual(['elements[0]: capability kind "net.fetch" isn\'t supported by this Reflow Launcher, so the widget was skipped. '
                           'It stays in the file. Update the app, or check the kind for a typo.'], V.warnings(tree))
         _, errs = V.validate(raw, use_schema=False, ci=True)
-        self.assertEqual(['elements[0].capabilities[1].kind: unknown capability "net.fetch". Use data.file, ui.reload, ui.openApp, ui.openUrl.'], errs)
+        self.assertEqual(['elements[0].capabilities[1].kind: unknown capability "net.fetch". Use data.file, ui.reload, ui.openApp, ui.openUrl, ui.openDrawer.'], errs)
 
     def test_cli_rejects_unknown_kind(self):
         with tempfile.TemporaryDirectory() as d:
@@ -591,6 +619,40 @@ class Formatters(unittest.TestCase):
         self.assertEqual("1 day ago", self.text("{relative}", env))
         env["data"]["updatedAt"] = "2026-11-28T09:39:00-07:00"
         self.assertEqual("1 minute from now", self.text("{relative}", env))
+
+    def test_battery_state_words_and_empty_ambient_default(self):
+        self.assertEqual("", self.value("{batteryState}")["text"])
+        self.assertTrue(self.value("{batteryState}")["empty"])
+        self.assertEqual("not charging", self.text("{batteryState|default:not charging}"))
+        env = dict(self.env, charging=True)
+        self.assertEqual("charging", self.text("{batteryState}", env))
+        self.assertEqual("charging", self.text("{batteryState|default:not charging}", env))
+        env = dict(self.env, batteryPercent=15)
+        self.assertEqual("low", self.text("{batteryState}", env))
+        env = dict(self.env, batteryPercent=100, charging=True, full=True)
+        self.assertEqual("full", self.text("{batteryState}", env))
+        env = dict(self.env, nextAlarm=None)
+        self.assertEqual("No alarm set", self.text("{nextAlarm|default:No alarm set}", env))
+        self.assertEqual("80 percent, not charging", self.text("{battery} percent, {batteryState|default:not charging}"))
+        # Optional parts in a comma list drop empty tokens without leaving a trailing or doubled comma.
+        self.assertEqual(self.text("{time}", env) + ", " + self.text("{date}", env),
+                         self.text("{time}, {date}, {nextAlarm}, {batteryState}", env))
+        env = dict(self.env, charging=True, nextAlarm=None)
+        self.assertEqual(self.text("{time}", env) + ", " + self.text("{date}", env) + ", charging",
+                         self.text("{time}, {date}, {nextAlarm}, {batteryState}", env))
+
+    def test_expand_keeps_literal_only_text_and_separators_except_before_an_empty_token(self):
+        for lit in ("...", ".", ",", ":", ";", " "):
+            v = self.value(lit)
+            self.assertEqual(lit, v["text"])
+            self.assertFalse(v["empty"])
+        self.assertEqual("idle, ", self.text("{data:state}, "))
+        self.assertEqual("idle..webp", self.text("{data:state}.{data:blank}.webp"))
+        self.assertEqual("a..webp", self.text("a.{data:blank}.webp"))
+        env = dict(self.env, nextAlarm=None, charging=True)
+        self.assertEqual("charging", self.text("{nextAlarm}, {batteryState}", env))
+        self.assertEqual("charging, ", self.text("{nextAlarm}, {batteryState}, ", env))
+        self.assertTrue(self.value("{nextAlarm}, ", env)["empty"])
 
     def test_time_12_and_24(self):
         self.assertEqual("9:38 AM", self.text("{time}"))
