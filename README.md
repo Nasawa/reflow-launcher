@@ -74,6 +74,7 @@ only reads and writes `launcher.json` in that folder.
    ```
    Never commit `.tmp`, `status.json` or `apps.json`. They change on every phone write and cause pointless conflicts. `backup/`
    and `broken/` are yours to commit or ignore. Configure the phone's git app to respect `.gitignore` (most do).
+   Do commit `.configlauncher/widgets-data/` (the card data files and their pictures): it is your agent's input, not scratch. Write each file temp-then-rename (a `.tmp` copy in the same folder, then rename) so a sync never picks up half a file.
 
 **Other sync tools (secondary).** Syncthing works the same without commits: edit, save, and it syncs. Its conflict
 copies (`launcher.sync-conflict-*.json`) are never read; merge them by hand. Cloud folders (Google Drive and similar)

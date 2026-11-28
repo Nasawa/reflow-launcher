@@ -747,5 +747,78 @@ class Formatters(unittest.TestCase):
         self.assertEqual("28.11.2026", self.text("{date}", env))
 
 
+class AgentKitDocs(unittest.TestCase):
+    """RW-6 (#365): every JSON snippet in the agent kit validates, and the kit says what the spec says."""
+    FILES = ("templates/config-folder/AGENTS.md", "skills/reflow-launcher/SKILL.md")
+    FENCE = re.compile(r"```json\n(.*?)\n```", re.S)
+
+    def snippets(self, rel):
+        return [json.loads(m.group(1)) for m in self.FENCE.finditer((ROOT / rel).read_text())]
+
+    @staticmethod
+    def wrap(card):
+        return json.dumps({"schemaVersion": 1, "revision": 1, "grid": {"columns": 4, "rows": 12},
+                           "pages": [{"id": "home", "items": []}], "elements": [card]}).encode()
+
+    @staticmethod
+    def data_paths(card):
+        return re.findall(r"\{data:([^}|]+)", json.dumps(card))
+
+    @staticmethod
+    def has_path(data, path):
+        cur = data
+        for part in path.split("."):
+            if not isinstance(cur, dict) or part not in cur:
+                return False
+            cur = cur[part]
+        return True
+
+    def test_every_card_snippet_validates_and_its_data_file_has_every_path(self):
+        seen = 0
+        for rel in self.FILES:
+            waiting = None
+            for s in self.snippets(rel):
+                if s.get("type") == "card":
+                    seen += 1
+                    _, errs = V.validate(self.wrap(s))
+                    self.assertEqual([], errs, f"{rel} {s['id']}")
+                    self.assertEqual(6, s["requires"], f"{rel} {s['id']}")
+                    waiting = s if self.data_paths(s) else None
+                elif "updatedAt" in s:
+                    datetime_ok = re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d", s["updatedAt"])
+                    self.assertTrue(datetime_ok, rel)
+                    self.assertIsNotNone(waiting, f"{rel}: a data file with no card before it")
+                    for path in self.data_paths(waiting):
+                        self.assertTrue(self.has_path(s, path), f"{rel} {waiting['id']}: {{data:{path}}} is not in its data file")
+                    waiting = None
+            self.assertIsNone(waiting, f"{rel}: a card with data tokens and no data file after it")
+        self.assertEqual(5, seen)  # AGENTS.md: 1; SKILL.md: 2 examples + 2 recipes
+
+    def test_the_two_worked_examples_are_the_valid_fixtures(self):
+        cards = {s["id"]: s for s in self.snippets(self.FILES[1]) if s.get("type") == "card"}
+        for card_id, fixture in (("w-status", "card-status.json"), ("w-usage", "card-usage.json")):
+            fx = json.loads((FIX / "valid" / fixture).read_text())["elements"][0]
+            self.assertEqual(fx, cards[card_id], card_id)
+
+    def test_snippets_use_placeholder_hosts_only(self):
+        for rel in self.FILES:
+            for m in self.FENCE.finditer((ROOT / rel).read_text()):
+                for host in re.findall(r"https?://([^/\"\s]+)", m.group(1)):
+                    self.assertTrue(host == "example.com" or host.endswith(".example.com"), f"{rel}: {host}")
+
+    def test_the_kit_carries_the_write_rule_the_files_the_ha_advice_and_the_readme_line(self):
+        agents, skill = ((ROOT / f).read_text() for f in self.FILES)
+        for text in (agents, skill):
+            self.assertIn("temp-then-rename", text)
+            self.assertIn(".configlauncher/widgets-data/<card id>.json", text)
+            self.assertIn(".configlauncher/widgets-data/<card id>/", text)
+            self.assertIn("non-admin", text)
+            self.assertIn("x-", text)
+        self.assertIn('auth: [{ "secret": "ha", "as": "bearer" }]', skill)
+        self.assertIn("Settings, People, add a non-admin user", skill)
+        self.assertIn("anything inside `.configlauncher/` except `widgets-data/`", agents)
+        self.assertIn("Do commit `.configlauncher/widgets-data/`", (ROOT / "README.md").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

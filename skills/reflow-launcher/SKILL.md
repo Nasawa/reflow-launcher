@@ -31,8 +31,140 @@ The working folder contains `launcher.json` (usually with `.configlauncher/` bes
 ## Android widgets
 Root `elements[]` entry, not a page item: `{"id": "w-…", "type": "appWidget", "requires": 5, "page", "x", "y", "w", "h", "content": {"provider": {"package", "class"}}}`, optional `enabled`, `content.label` (≤ 40), `content.profile` (`personal` | `work`). Cells inside the grid, no overlap with items or elements. No `style` (rejected). Never invent a provider: use `widgets[]` in `apps.json` (`package`, `class`, `label`, `size` = default cells on this phone's grid, `minSize`, `maxSize`, `resize`, `configure`) and take `w`/`h` from `size`. The phone binds it silently when Android allows and no setup screen is needed; otherwise it shows `Tap to set up`. `status.json` `appWidgets` maps element ID → `bound` | `needsSetup` | `needsConfig` | `notInstalled` | `unsupported` | `failed`; setup states are fixed on the phone, not in the file. Size warnings use the current cell size, so landscape-only warnings after a rotation need no change. Older app versions skip it with an "Update the app" warning and keep its cells.
 
+## Dashboard cards
+A `card` is a read-only readout in the root `elements` array (`requires` 6), drawn from a data file you write. The rules (shape, nodes, tokens, capabilities, limits) are in the folder's `AGENTS.md`; this section has the worked examples.
+
+**Where files go.** The data file is `.configlauncher/widgets-data/<card id>.json` (UTF-8 object, `updatedAt` at the root, at most 256 KiB). Pictures go in `.configlauncher/widgets-data/<card id>/` (PNG, JPEG or WebP, still, at most 1 MiB and 2048 px; names of up to 80 ASCII letters, numbers, dashes, underscores and dots, never two dots in a row, starting with a letter or number). Commit `widgets-data/` with the layout: it is yours, unlike `status.json` and `apps.json`.
+
+**Write temp-then-rename.** Write `.<name>.tmp` (or `<name>.tmp`) in the same folder, then rename it over the real name. Never write the final name in place. The phone ignores names that start with `.` or end in `.tmp` or `.part`, and keeps the last good values or picture if a file is half-written or can't be read. Do the same for every picture.
+
+**Notes.** Put notes in keys that start with `x-`, on the card or in `launcher.json`. Any other unknown key is an error.
+
+### Example 1: a status card with a link (data file only)
+A card with `source` and `ui.openUrl`: a tap on a link under `status.example.com` opens silently after the user approves the source once; any other host asks every time. `header: false` would be ignored here, because the card opens links.
+```json
+{
+  "id": "w-status", "type": "card", "requires": 6,
+  "page": "home", "x": 0, "y": 2, "w": 4, "h": 5,
+  "minSpan": { "w": 2, "h": 2 },
+  "title": "Example Co", "author": "agent",
+  "source": "https://status.example.com",
+  "capabilities": [ { "kind": "data.file" }, { "kind": "ui.reload" }, { "kind": "ui.openUrl" } ],
+  "data": { "staleAfter": "PT30M" },
+  "layouts": {
+    "2x2": [
+      { "type": "metric", "label": "Monitors", "value": "{data:monitors.summary}", "status": "{data:monitors.status}" }
+    ],
+    "4x5": [
+      { "type": "tile", "tap": { "kind": "ui.openUrl", "url": "{data:blog.url}" }, "children": [
+        { "type": "text", "role": "caption", "text": "Latest on status.example.com" },
+        { "type": "text", "role": "title", "text": "{data:blog.title}", "maxLines": 2 },
+        { "type": "text", "role": "body", "text": "{data:blog.excerpt}", "maxLines": 1 }
+      ] },
+      { "type": "row", "children": [
+        { "type": "metric", "label": "Site A", "value": "{data:site_a.value}", "status": "{data:site_a.status}", "weight": 1 },
+        { "type": "metric", "label": "Site B", "value": "{data:site_b.value}", "status": "{data:site_b.status}", "weight": 1, "priority": 4 },
+        { "type": "metric", "label": "Monitors", "value": "{data:monitors.summary}", "status": "{data:monitors.status}", "weight": 1 }
+      ] },
+      { "type": "tile", "children": [
+        { "type": "text", "role": "caption", "text": "Unhealthy monitors" },
+        { "type": "row", "children": [
+          { "type": "text", "text": "{data:unhealthy.text}", "status": "{data:unhealthy.status}", "weight": 1 },
+          { "type": "text", "text": "{data:monitors.summary}", "align": "end" }
+        ] }
+      ] }
+    ]
+  }
+}
+```
+Its data file, `.configlauncher/widgets-data/w-status.json`:
+```json
+{
+  "updatedAt": "2026-11-27T19:41:00-07:00",
+  "blog": { "title": "Why the launcher reads a file", "excerpt": "A short story about config, agents and phones that stay…", "url": "https://status.example.com/launcher-file" },
+  "site_a": { "value": "up", "status": "ok" },
+  "site_b": { "value": "up", "status": "ok" },
+  "monitors": { "summary": "All up", "status": "ok" },
+  "unhealthy": { "text": "All healthy", "status": "ok" }
+}
+```
+
+### Example 2: an agent-usage card with a sticker (no link, no prompt)
+Pictures `sticker-idle.webp` (the `default`) and `sticker-brain_full.webp` go in `.configlauncher/widgets-data/w-usage/`. The sticker is `sticker-` plus `state` plus `.webp`, so changing `state` in the data file swaps it. With no link and no `source`, `header: false` is honoured.
+```json
+{
+  "id": "w-usage", "type": "card", "requires": 6,
+  "page": "home", "x": 0, "y": 8, "w": 4, "h": 3,
+  "title": "Agent usage", "author": "agent",
+  "header": false,
+  "surface": { "color": "#0F6E6E" },
+  "layers": [
+    { "kind": "picture",
+      "src": "sticker-{data:state}.webp",
+      "default": "sticker-idle.webp",
+      "fit": "fixed",
+      "width": 0.4,
+      "align": "bottom",
+      "offset": { "x": 0, "y": 0.15 },
+      "overflow": true,
+      "opacity": 0.8,
+      "scrim": "none" },
+    { "kind": "content" }
+  ],
+  "summary": "Agent usage, {data:state}. Context {data:ctx|round} percent",
+  "capabilities": [ { "kind": "data.file" }, { "kind": "ui.reload" } ],
+  "data": { "staleAfter": "PT15M" },
+  "layouts": {
+    "4x3": [
+      { "type": "text", "role": "caption", "font": "mono", "align": "end", "text": "up {data:started_at|since}" },
+      { "type": "progress", "label": "ctx", "value": "{data:ctx}", "max": 100, "style": "ticks", "by": "position",
+        "thresholds": [ { "from": 0, "tone": "accent" }, { "from": 75, "tone": "warn" } ] },
+      { "type": "progress", "label": "5h", "value": "{data:five_hour}", "max": 100, "style": "ticks", "by": "position",
+        "thresholds": [ { "from": 0, "tone": "accent" }, { "from": 75, "tone": "warn" } ] },
+      { "type": "progress", "label": "7d", "value": "{data:seven_day}", "max": 100, "style": "ticks", "by": "position",
+        "thresholds": [ { "from": 0, "tone": "accent" }, { "from": 75, "tone": "warn" } ] },
+      { "type": "text", "role": "caption", "font": "mono", "align": "end", "text": "status: {data:state|default:unknown}" }
+    ]
+  }
+}
+```
+Its data file, `.configlauncher/widgets-data/w-usage.json`:
+```json
+{ "updatedAt": "2026-11-27T21:06:00-07:00", "ctx": 79, "five_hour": 31, "seven_day": 8, "started_at": "2026-11-27T20:53:00-07:00", "state": "idle" }
+```
+
+### Recipes that need no data file
+The phone supplies `{time}`, `{date}`, `{battery}`, `{batteryFraction}`, `{batteryState}` (`charging`, `full`, `low` or empty) and `{nextAlarm}`. Parts that resolve empty aren't drawn, and `{token|default:text}` fills an empty phone value. A summary is one sentence for TalkBack and doesn't repeat the title.
+```json
+{
+  "id": "w-battery", "type": "card", "requires": 6, "page": "home", "x": 2, "y": 2, "w": 2, "h": 2,
+  "title": "Battery",
+  "summary": "{battery} percent, {batteryState|default:not charging}",
+  "layouts": {
+    "2x2": [ { "type": "column", "children": [
+      { "type": "text", "role": "display", "text": "{battery}%" },
+      { "type": "progress", "value": "{batteryFraction}", "max": 1 },
+      { "type": "text", "role": "caption", "text": "{batteryState}" }
+    ] } ]
+  }
+}
+```
+```json
+{
+  "id": "w-search", "type": "card", "requires": 6, "page": "home", "x": 0, "y": 7, "w": 4, "h": 1,
+  "title": "Search", "header": false, "summary": "Search apps",
+  "capabilities": [ { "kind": "ui.openDrawer" } ],
+  "layouts": {
+    "4x1": [ { "type": "tile", "tap": { "kind": "ui.openDrawer" }, "children": [ { "type": "text", "role": "body", "text": "Search apps" } ] } ]
+  }
+}
+```
+
+### Home Assistant (needs a later version)
+This version can't fetch, so don't write `net.fetch`, `auth` or `data.sources` yet (the validator rejects `net.fetch`). Until then, write the Home Assistant values into the data file yourself. When fetching ships, the source is planned to carry `auth: [{ "secret": "ha", "as": "bearer" }]`, and the token stays on the phone. Use a **separate non-admin Home Assistant user** for that token, because a token can do anything its user can: in Home Assistant, Settings, People, add a non-admin user for the phone; sign in as that user, open the profile, create a long-lived access token, and use it as `ha`. Don't use an administrator account.
+
 ## Never
-Private-space apps, user IDs or serials, work-profile items unless `apps.json` lists them, writes inside `.configlauncher/`, comments, unknown non-`x-` keys, `widget`/`text` items, files over 2 MiB.
+Private-space apps, user IDs or serials, work-profile items unless `apps.json` lists them, writes inside `.configlauncher/` other than `widgets-data/`, comments, unknown non-`x-` keys, `widget`/`text` items, files over 2 MiB.
 
 ## Limits
 20 pages, 144 items per page, 2000 items, grid 2–12, labels 60 chars, IDs 64, other strings 256, 16 tags.

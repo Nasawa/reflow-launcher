@@ -26,6 +26,7 @@ object AgentDocs {
         "1a9fd9640eafec21eeabfd02106e845f9828b22174d1d84d7f496a66a3ac6e8a",   // #302 widgets[], appWidgets states, landscape warnings
         "22b92923a15e4c238f86b098b86c9b7de79bfea2875f8bccc151b4ceb15b685f",   // #340 follow-up: write again when a parse error stays
         "0f7dd857595abc19628b1eb85626ea490a82ace008a6d9aeecd2ad32da7dfdf2",   // #346 follow-up: re-read to confirm your change survived
+        "e23ca47c505c9414169c06a099a25051bb946283d5ef2b9e2dd97ae0052ba956",   // #365 RW-6: dashboard cards, widgets-data, temp-then-rename
     )
 
     enum class Outcome { WROTE, UPDATED, UP_TO_DATE, USER_CHANGED, USER_DELETED, OFF, FAILED }
