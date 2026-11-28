@@ -1,6 +1,7 @@
 package dev.nasawa.configlauncher.widgetdata
 
 import dev.nasawa.configlauncher.config.Bindings
+import dev.nasawa.configlauncher.config.Card
 import dev.nasawa.configlauncher.consent.ConsentStore
 import dev.nasawa.configlauncher.store.ConfigEngine
 import dev.nasawa.configlauncher.store.LastGoodStore
@@ -60,6 +61,32 @@ class CardPicturesTest {
         // A huge PNG chunk length must be Probe.Bad (not an exception, not retried every poll).
         assertTrue("chunk overflow", bad(TestImages.pngChunkOverflow()))
         CardPictureFiles.probe(TestImages.pngChunkOverflow()) // must not throw
+    }
+
+    // Grace #379 review 6099777057: each end-of-file rule has its own test.
+    @Test fun aJpegWithNoEoiIsRefused() {
+        val whole = TestImages.jpeg(10, 10)
+        assertTrue(CardPictureFiles.probe(whole) is CardPictureFiles.Probe.Ok)
+        val noEoi = whole.copyOf(whole.size - 2) // the FF D9 is the last two bytes
+        assertTrue("no EOI", CardPictureFiles.probe(noEoi) is CardPictureFiles.Probe.Bad)
+        assertFalse(CardPictureFiles.complete(noEoi))
+    }
+
+    @Test fun aPngCutExactlyAtAChunkBoundaryWithNoIendIsRefused() {
+        val whole = TestImages.png(10, 10)
+        assertTrue(CardPictureFiles.probe(whole) is CardPictureFiles.Probe.Ok)
+        val noIend = whole.copyOf(whole.size - 12) // the IEND chunk is 12 bytes: length, type, CRC
+        assertEquals("cut right after the last whole chunk", "IDAT", String(noIend, noIend.size - 8, 4)) // length, type, CRC
+        assertTrue("no IEND", CardPictureFiles.probe(noIend) is CardPictureFiles.Probe.Bad)
+        assertFalse(CardPictureFiles.complete(noIend))
+    }
+
+    @Test fun aWebpMustMatchItsRiffSizeExactly() {
+        val whole = TestImages.webp(10, 10)
+        assertTrue(CardPictureFiles.probe(whole) is CardPictureFiles.Probe.Ok)
+        assertTrue("one byte short", CardPictureFiles.probe(whole.copyOf(whole.size - 1)) is CardPictureFiles.Probe.Bad)
+        assertTrue("a byte past the declared size", CardPictureFiles.probe(whole + byteArrayOf(0)) is CardPictureFiles.Probe.Bad)
+        assertFalse(CardPictureFiles.complete(whole + byteArrayOf(0)))
     }
 
     @Test fun nameRules() {
@@ -212,7 +239,7 @@ class CardPicturesTest {
         v.data("w-usage", """{"updatedAt":"2026-11-27T21:06:00-07:00","state":" ok"}""")
         v.pic("w-usage", "status-idle.webp", TestImages.webp(64, 64))
         v.poll()
-        val line = """elements[0].layers[0].src: "status ok.webp" isn't a valid picture file name, so the default picture was used. Rename it using only ASCII letters, numbers, dashes, underscores and dots, starting with a letter or number."""
+        val line = """elements[0].layers[0].src: "status ok.webp" isn't a valid picture file name, so the default picture was used. Use up to 80 ASCII letters, numbers, dashes, underscores and dots, starting with a letter or number."""
         assertEquals(line, dev.nasawa.configlauncher.config.Card.imageSrcInvalidWarning("elements[0].layers[0]", "status ok.webp", usedDefault = true))
         assertTrue(v.warnings().toString(), line in v.warnings())
         v.poll()
@@ -222,7 +249,7 @@ class CardPicturesTest {
         val v2 = env(doc(card(layers = noDef)))
         v2.data("w-usage", """{"updatedAt":"2026-11-27T21:06:00-07:00","state":" ok"}""")
         v2.poll()
-        val skipped = """elements[0].layers[0].src: "status ok.webp" isn't a valid picture file name, so the layer was skipped. Rename it using only ASCII letters, numbers, dashes, underscores and dots, starting with a letter or number."""
+        val skipped = """elements[0].layers[0].src: "status ok.webp" isn't a valid picture file name, so the layer was skipped. Use up to 80 ASCII letters, numbers, dashes, underscores and dots, starting with a letter or number."""
         assertEquals(skipped, dev.nasawa.configlauncher.config.Card.imageSrcInvalidWarning("elements[0].layers[0]", "status ok.webp", usedDefault = false))
         assertTrue(v2.warnings().toString(), skipped in v2.warnings())
         // A typo'd name that is legal but missing uses the folder sentence, not the invalid-name one.
@@ -305,7 +332,7 @@ class CardPicturesTest {
         v.e.pictureDecoded("w-usage", "status-ok.webp", v.e.pictureFolders.value["w-usage"]!!.files["status-ok.webp"]!!.key, ok = true, hadLastGood = true)
         v.pic("w-usage", "status-ok.webp", ByteArray(200)) // mid-sync garbage under the real name
         v.poll()
-        val kept = """elements[0].layers[0]: "status-ok.webp" can't be shown (too big, or not a PNG, JPEG or WebP), so the last good picture is kept. Use a smaller PNG, JPEG or WebP file."""
+        val kept = """elements[0].layers[0]: "status-ok.webp" can't be shown (too big, damaged, animated, or not a PNG, JPEG or WebP), so the last good picture is kept. Check the file, or replace it with a still PNG, JPEG or WebP."""
         assertEquals(kept, dev.nasawa.configlauncher.config.Card.imageKeptWarning("elements[0].layers[0]", "status-ok.webp"))
         assertTrue(v.warnings().toString(), kept in v.warnings())
         assertTrue(v.warnings().none { "so the layer was skipped" in it })
@@ -327,13 +354,36 @@ class CardPicturesTest {
         assertTrue(v.warnings().none { "status-off.webp" in it && "last good picture is kept" in it })
     }
 
+    @Test fun everGoodAloneSelectsKeptOnADecodeFailure() = runBlocking {
+        val v = env(doc(card(layers = """"layers":[{"kind":"picture","src":"status-ok.webp","scrim":"none"},{"kind":"content"}],""")))
+        v.pic("w-usage", "status-ok.webp", TestImages.webp(64, 64)); v.poll()
+        val key = v.e.pictureFolders.value["w-usage"]!!.files["status-ok.webp"]!!.key
+        v.e.pictureDecoded("w-usage", "status-ok.webp", key, ok = true, hadLastGood = true)
+        // The cache says it has nothing to keep (hadLastGood = false), but this file did decode once: kept, not skipped.
+        v.e.pictureDecoded("w-usage", "status-ok.webp", key, ok = false, hadLastGood = false)
+        assertEquals(listOf(Card.imageKeptWarning("elements[0].layers[0]", "status-ok.webp")), v.warnings().filter { "status-ok.webp" in it })
+    }
+
+    @Test fun aLaterAnimatedWriteOverAGoodPictureTakesTheKeptPath() = runBlocking {
+        val v = env(doc(card(layers = """"layers":[{"kind":"picture","src":"status-ok.webp","scrim":"none"},{"kind":"content"}],""")))
+        // Each write has its own size, so the listing key changes whatever the file system's time resolution is.
+        v.pic("w-usage", "status-ok.webp", TestImages.webp(64, 64, pad = 8)); v.poll()
+        v.e.pictureDecoded("w-usage", "status-ok.webp", v.e.pictureFolders.value["w-usage"]!!.files["status-ok.webp"]!!.key, ok = true, hadLastGood = true)
+        v.pic("w-usage", "status-ok.webp", TestImages.webpExtended(64, 64, animated = true)); v.poll()
+        val kept = Card.imageKeptWarning("elements[0].layers[0]", "status-ok.webp")
+        assertEquals(listOf(kept), v.warnings().filter { "status-ok.webp" in it })
+        // An animated PNG is the same.
+        v.pic("w-usage", "status-ok.webp", TestImages.png(64, 64, animated = true)); v.poll()
+        assertEquals(listOf(kept), v.warnings().filter { "status-ok.webp" in it })
+    }
+
     @Test fun hadLastGoodOnDecodeSelectsKeptRatherThanSkipped() = runBlocking {
         val v = env(doc(card(layers = """"layers":[{"kind":"picture","src":"status-ok.webp","scrim":"none"},{"kind":"content"}],""")))
         v.pic("w-usage", "status-ok.webp", TestImages.SVG); v.poll()
         val key = v.e.pictureFolders.value["w-usage"]!!.files["status-ok.webp"]!!.key
         // The header already marked it bad (skipped). Reporting a failure *with* last-good switches to kept.
         v.e.pictureDecoded("w-usage", "status-ok.webp", key, ok = false, hadLastGood = true)
-        val kept = """elements[0].layers[0]: "status-ok.webp" can't be shown (too big, or not a PNG, JPEG or WebP), so the last good picture is kept. Use a smaller PNG, JPEG or WebP file."""
+        val kept = """elements[0].layers[0]: "status-ok.webp" can't be shown (too big, damaged, animated, or not a PNG, JPEG or WebP), so the last good picture is kept. Check the file, or replace it with a still PNG, JPEG or WebP."""
         assertTrue(v.warnings().toString(), kept in v.warnings())
         assertTrue(v.warnings().none { "status-ok.webp" in it && "layer was skipped" in it })
         v.e.pictureDecoded("w-usage", "status-ok.webp", key, ok = false, hadLastGood = false)
@@ -399,7 +449,7 @@ class CardPicturesTest {
         v.data("w-usage", """{"state":""")
         v.poll()
         assertNull(v.e.widgetData.value["w-usage"]!!.data)
-        assertTrue(v.warnings().toString(), """elements[0]: the data file for widget "w-usage" couldn't be read, and there are no last good values yet, so each value shows — until the file can be read. Check that the file exists and is valid JSON.""" in v.warnings())
+        assertTrue(v.warnings().toString(), """elements[0]: the data file for widget "w-usage" couldn't be read, and there are no last good values yet, so values show — and progress bars stay empty until the file can be read. Check that the file exists and is valid JSON.""" in v.warnings())
     }
 
     @Test fun lastGoodSurvivesARestartAndIsNeverRepairedIntoTheFolder() = runBlocking {

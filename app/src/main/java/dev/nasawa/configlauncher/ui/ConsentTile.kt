@@ -343,7 +343,8 @@ fun ConsentSheet(prompt: ConsentUi.Prompt, appLabel: (String) -> String, onAllow
             }
         }
     }
-    androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.delay(100); runCatching { titleFocus.requestFocus() } }
+    // After the first frame so the requester is attached; a timed delay fails in touch mode (#380, as LinkConfirmSheet).
+    androidx.compose.runtime.LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; runCatching { titleFocus.requestFocus() } }
 }
 
 @Composable
