@@ -227,6 +227,49 @@ class CardTileTest {
         override fun bitmap(cardId: String, name: String) = files[name]
     }
 
+    // ---- #363 (Grace): CardPrimitives hands `positionTones` to Thresholds.barUnitTone for ticks and for segments
+
+    private fun barCard(bar: String): JsonObject = JsonObject(withSpan(usage, 4, 3) + mapOf(
+        "surface" to kotlinx.serialization.json.JsonPrimitive("auto"),
+        "layers" to kotlinx.serialization.json.Json.parseToJsonElement("""[{"kind":"content"}]"""),
+        "layouts" to kotlinx.serialization.json.Json.parseToJsonElement("""{"4x3":[$bar]}"""),
+    ))
+
+    /** How many separate `ok`-toned and `error`-toned bars (ticks or segments) are drawn along the bar's row. */
+    private fun toneRuns(): Pair<Int, Int> {
+        val img = rule.onNodeWithTag("root").captureToImage().toPixelMap()
+        fun near(c: Color, vararg t: Long) = t.any { v -> val k = Color(v); Math.abs(c.red - k.red) < 0.03f && Math.abs(c.green - k.green) < 0.03f && Math.abs(c.blue - k.blue) < 0.03f }
+        fun ok(c: Color) = near(c, 0xFF1E8E3E, 0xFF4CD964)
+        fun err(c: Color) = near(c, 0xFFD93025, 0xFFFF6363)
+        val rows = (0 until img.height).filter { y -> (0 until img.width).any { x -> ok(img[x, y]) || err(img[x, y]) } }
+        assertTrue("a bar is drawn", rows.isNotEmpty())
+        val y = rows[rows.size / 2]
+        var okRuns = 0; var errRuns = 0; var prev = 0
+        for (x in 0 until img.width) {
+            val k = when { ok(img[x, y]) -> 1; err(img[x, y]) -> 2; else -> 0 }
+            if (k != prev) { if (k == 1) okRuns++; if (k == 2) errRuns++ }
+            prev = k
+        }
+        return okRuns to errRuns
+    }
+
+    private fun bar(style: String, by: String): Pair<Int, Int> {
+        val node = """{"type":"progress","value":"{data:ctx}","max":100,$style"by":"$by","thresholds":[{"from":0,"tone":"ok"},{"from":75,"tone":"error"}]}"""
+        show(view(barCard(node), """{"ctx":100}"""), 320f, 240f, 80f, px1 = true)
+        rule.waitForIdle()
+        return toneRuns()
+    }
+
+    @Test fun ticksAndSegmentsTakeTheirToneFromThePositionOnlyWhenByIsPosition() {
+        // 20 ticks: tick i is at i*100/20, so 0..70 are `ok` (15 of them: 0,5,..,70) and 75..95 are `error` (5).
+        assertEquals("ticks by position", 15 to 5, bar(""""style":"ticks","count":20,""", "position"))
+        // By value the whole bar takes the value's tone (100 → error): no `ok` tick at all.
+        assertEquals("ticks by value", 0 to 20, bar(""""style":"ticks","count":20,""", "value"))
+        // 4 segments: far edges 25, 50, 75, 100, so two `ok` and two `error`.
+        assertEquals("segments by position", 2 to 2, bar(""""segments":4,""", "position"))
+        assertEquals("segments by value", 0 to 4, bar(""""segments":4,""", "value"))
+    }
+
     private val teal = Color(0xFF0F6E6E)
 
     @Test fun pictureLoadingOrFailedShowsTheSurface() {
