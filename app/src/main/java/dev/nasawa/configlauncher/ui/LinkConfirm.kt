@@ -55,7 +55,7 @@ fun LinkConfirmSheet(ask: LinkAsk, onOpen: (always: Boolean) -> Unit, onCancel: 
     var whole by remember(ask) { mutableStateOf(false) }
     val title = stringResource(R.string.open_confirm_title, ask.ask.host)
     val cancelFocus = remember { FocusRequester() }
-    LaunchedEffect(ask) { runCatching { cancelFocus.requestFocus() } }
+    LaunchedEffect(ask) { kotlinx.coroutines.delay(100); runCatching { cancelFocus.requestFocus() } }
     ModalBottomSheet(onCancel, sheetState = sheet) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp).semantics { paneTitle = title }) {
             Text(title, style = MaterialTheme.typography.titleMedium)

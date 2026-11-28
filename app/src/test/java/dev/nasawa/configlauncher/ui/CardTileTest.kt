@@ -112,6 +112,25 @@ class CardTileTest {
         }
     }
 
+    @Test fun everySpanRendersInsideItsBoundsAtFontScale2() {
+        for ((w, h) in listOf(1 to 1, 2 to 1, 2 to 2, 3 to 2, 4 to 1, 4 to 2, 4 to 5, 6 to 3)) {
+            for ((el, data) in listOf(example to exampleData, usage to CardFixtures.USAGE_DATA)) {
+                show(view(withSpan(el, w, h), data), 76f * w, 76f * h, 76f, 2f)
+                val card = rule.onNodeWithTag("root").fetchSemanticsNode().boundsInRoot
+                rule.onAllNodes(hasText("", substring = true), useUnmergedTree = true).fetchSemanticsNodes().forEach { n ->
+                    val b = n.boundsInRoot
+                    assertTrue("${w}x$h ${el["id"]}: ${n.config.getOrNull(SemanticsProperties.Text)} inside $card, was $b",
+                        b.left >= card.left - 1f && b.top >= card.top - 1f && b.right <= card.right + 1f && b.bottom <= card.bottom + 1f)
+                }
+            }
+        }
+    }
+
+    @Test fun darkThemeDrawsTheSameContent() {
+        show(view(example, exampleData), 304f, 228f, 76f, dark = true)
+        rule.onNodeWithContentDescription("Example Co, widget", useUnmergedTree = true).assertExists()
+    }
+
     @Test fun exampleDrawsContentAndReadsAsAWidget() {
         show(view(example, exampleData), 304f, 228f, 76f)
         // The blog tile is tappable, so TalkBack reads its flattened text as one node.
