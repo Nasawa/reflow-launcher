@@ -125,8 +125,8 @@ class RecipeEditsTest {
     // ---- what they draw
 
     private val denver = CardFixtures.ZONE
-    private fun env(percent: Int?, charging: Boolean = false, full: Boolean = false, alarm: Instant? = null) =
-        CardFixtures.env().copy(batteryPercent = percent, charging = charging, full = full, nextAlarm = alarm)
+    private fun env(percent: Int?, charging: Boolean = false, full: Boolean = false, plugged: Boolean = false, alarm: Instant? = null) =
+        CardFixtures.env().copy(batteryPercent = percent, charging = charging, full = full, plugged = plugged, nextAlarm = alarm)
 
     private fun texts(r: Recipe, env: Bindings.Env, w: Int = r.w, h: Int = r.h): List<String> {
         val spec = CardSpec.parse(RecipeEdits.element(r, "w-x", "home", 0, 0))!!
@@ -146,6 +146,7 @@ class RecipeEditsTest {
         assertEquals(14.0, low.filterIsInstance<CardResolve.Progress>().single().percent!!, 1e-9)
         assertEquals(listOf("14%", "low"), low.filterIsInstance<CardResolve.Text>().map { it.text })
         assertEquals("a healthy battery draws no state line", listOf("80%"), texts(Recipe.Battery, env(80)))
+        assertEquals(listOf("80%", "not charging"), texts(Recipe.Battery, env(80, plugged = true)))
         assertEquals(listOf("80%", "charging"), texts(Recipe.Battery, env(80, charging = true)))
         assertEquals(listOf("100%", "full"), texts(Recipe.Battery, env(100, charging = true, full = true)))
         // No reading yet: the bar is an empty track and the number is a dash.
@@ -183,7 +184,9 @@ class RecipeEditsTest {
     @Test fun talkBackSummariesDoNotRepeatTheTitleAndUseCommas() {
         assertEquals("9:00, Oct 19, 2026", summary(Recipe.ClockDate, env(80)))
         assertEquals("82 percent, charging", summary(Recipe.Battery, env(82, charging = true)))
-        assertEquals("82 percent, not charging", summary(Recipe.Battery, env(82)))
+        assertEquals("82 percent", summary(Recipe.Battery, env(82)))
+        assertEquals("82 percent, not charging", summary(Recipe.Battery, env(82, plugged = true)))
+        assertEquals("15 percent, low", summary(Recipe.Battery, env(15)))
         assertEquals("14 percent, low", summary(Recipe.Battery, env(14)))
         assertEquals("100 percent, full", summary(Recipe.Battery, env(100, charging = true, full = true)))
         assertEquals("No alarm set", summary(Recipe.NextAlarm, env(80)))

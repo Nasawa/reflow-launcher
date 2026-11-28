@@ -127,7 +127,7 @@
       "w": 2,
       "h": 2,
       "title": "Battery",
-      "summary": "{battery} percent, {batteryState|default:not charging}",
+      "summary": "{battery} percent, {batteryState}",
       "layouts": {
         "2x1": [
           {

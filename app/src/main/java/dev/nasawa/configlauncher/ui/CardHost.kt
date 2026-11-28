@@ -45,7 +45,7 @@ import java.util.Locale
 class LinkAsk(val cardId: String, val cardName: String, val ask: CardLinks.Decision.Confirm)
 
 /** What a card tile needs from the phone beyond its data: ambient values that `{battery}`, `{nextAlarm}` and `{time}` read. */
-class CardAmbient(val is24Hour: Boolean, val batteryPercent: Int?, val charging: Boolean, val full: Boolean, val nextAlarm: Instant?, val zone: ZoneId = ZoneId.systemDefault(), val locale: Locale = Locale.getDefault())
+class CardAmbient(val is24Hour: Boolean, val batteryPercent: Int?, val charging: Boolean, val full: Boolean, val plugged: Boolean, val nextAlarm: Instant?, val zone: ZoneId = ZoneId.systemDefault(), val locale: Locale = Locale.getDefault())
 
 /**
  * #362 RW-2: the state behind the live cards on home: one card's view, its taps (link, app, reload), the confirm sheet,
@@ -69,7 +69,7 @@ class CardHost internal constructor(
     var config by mutableStateOf(LauncherConfig(pages = emptyList()))
     var snapshots by mutableStateOf<Map<String, WidgetDataReader.Snapshot>>(emptyMap())
     var now by mutableStateOf(Instant.EPOCH)
-    var ambient by mutableStateOf(CardAmbient(true, null, false, false, null))
+    var ambient by mutableStateOf(CardAmbient(true, null, false, false, false, null))
 
     /** `ui.openDrawer`: set by the home screen, which owns the drawer. The argument is the tap's `keyboard` (true unless the file says false). */
     var openDrawer: (Boolean) -> Unit = {}
@@ -87,7 +87,7 @@ class CardHost internal constructor(
 
     fun env(id: String): Bindings.Env = Bindings.Env(
         now = now, zone = ambient.zone, locale = ambient.locale, is24Hour = ambient.is24Hour,
-        data = snapshots[id]?.data?.root, batteryPercent = ambient.batteryPercent, charging = ambient.charging, full = ambient.full, nextAlarm = ambient.nextAlarm,
+        data = snapshots[id]?.data?.root, batteryPercent = ambient.batteryPercent, charging = ambient.charging, full = ambient.full, plugged = ambient.plugged, nextAlarm = ambient.nextAlarm,
     )
 
     /** The card as it should draw now, or null when it isn't a card this launcher can parse. */
@@ -217,7 +217,7 @@ fun rememberCardHost(
     val sources = remember(ctx) { AmbientSources(AndroidAmbientPlatform(ctx.applicationContext)) }
     val values by rememberAmbientValues(sources)
     host.ambient = remember(tick, values) {
-        CardAmbient(readIs24Hour(ctx), values.batteryPercent, values.charging, values.full, values.nextAlarm)
+        CardAmbient(readIs24Hour(ctx), values.batteryPercent, values.charging, values.full, values.plugged, values.nextAlarm)
     }
     return host
 }

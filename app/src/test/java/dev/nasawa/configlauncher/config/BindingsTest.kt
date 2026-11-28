@@ -22,6 +22,7 @@ class BindingsTest {
         battery: Int? = 80,
         charging: Boolean = false,
         full: Boolean = false,
+        plugged: Boolean = false,
         nextAlarm: Instant? = Instant.parse("2026-11-28T18:00:00Z"),
         locale: Locale = Locale.US,
         instant: Instant = now,
@@ -36,6 +37,7 @@ class BindingsTest {
         batteryPercent = battery,
         charging = charging,
         full = full,
+        plugged = plugged,
         nextAlarm = nextAlarm,
     )
 
@@ -115,14 +117,22 @@ class BindingsTest {
         assertEquals("charging", text("{batteryState}", env(charging = true)))
         assertEquals("full", text("{batteryState}", env(battery = 100, charging = true)))
         assertEquals("low", text("{batteryState}", env(battery = 15)))
+        assertEquals("not charging", text("{batteryState}", env(plugged = true)))
+        assertEquals("", value("{batteryState}").text) // unplugged and healthy: empty, not drawn
+        assertTrue(value("{batteryState}").empty)
         assertEquals(Bindings.MISSING, text("{battery}", env(battery = null)))
         assertTrue(value("{nextAlarm}", env(nextAlarm = null)).empty)
-        // Path-less ambient empty is "no value", so default fills it (a present empty data string still does not).
+        // Path-less ambient empty is "no value", so default still fills it (a present empty data string still does not).
         assertEquals("not charging", text("{batteryState|default:not charging}"))
         assertEquals("charging", text("{batteryState|default:not charging}", env(charging = true)))
         assertEquals("No alarm set", text("{nextAlarm|default:No alarm set}", env(nextAlarm = null)))
         // A summary of optional parts must not keep trailing or doubled commas when a token is empty.
-        assertEquals("80 percent, not charging", text("{battery} percent, {batteryState|default:not charging}"))
+        assertEquals("80 percent", text("{battery} percent, {batteryState}"))
+        assertEquals("80 percent.", text("{battery} percent."))
+        assertEquals("80 percent, not charging", text("{battery} percent, {batteryState}", env(plugged = true)))
+        assertEquals("15 percent, low", text("{battery} percent, {batteryState}", env(battery = 15)))
+        assertEquals("15 percent, low", text("{battery} percent, {batteryState}", env(battery = 15, plugged = true)))
+        assertEquals("100 percent, full", text("{battery} percent, {batteryState}", env(battery = 100, charging = true, full = true)))
         val noAlarm = env(nextAlarm = null)
         assertEquals(text("{time}", noAlarm) + ", " + text("{date}", noAlarm), text("{time}, {date}, {nextAlarm}, {batteryState}", noAlarm))
         val chargingNoAlarm = env(charging = true, nextAlarm = null)
@@ -141,6 +151,9 @@ class BindingsTest {
         // Separators in a name around an empty token stay.
         assertEquals("idle..webp", text("{data:state}.{data:blank}.webp"))
         assertEquals("a..webp", text("a.{data:blank}.webp"))
+        // A held separator is kept when a non-separator literal follows an empty token.
+        assertEquals("idle, , rest", text("{data:state}, {data:blank}, rest"))
+        assertEquals("..webp", text("{data:blank}.{data:blank}.webp"))
         // A leading empty token must not flush a pending separator (no leading comma).
         val noAlarm = env(nextAlarm = null, charging = true)
         assertEquals("charging", text("{nextAlarm}, {batteryState}", noAlarm))

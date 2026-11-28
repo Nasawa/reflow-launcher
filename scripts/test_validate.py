@@ -633,8 +633,16 @@ class Formatters(unittest.TestCase):
         self.assertEqual("full", self.text("{batteryState}", env))
         env = dict(self.env, nextAlarm=None)
         self.assertEqual("No alarm set", self.text("{nextAlarm|default:No alarm set}", env))
+        self.assertEqual("80 percent", self.text("{battery} percent, {batteryState}"))
+        self.assertEqual("80 percent.", self.text("{battery} percent."))
+        env = dict(self.env, plugged=True)
+        self.assertEqual("not charging", self.text("{batteryState}", env))
+        self.assertEqual("80 percent, not charging", self.text("{battery} percent, {batteryState}", env))
+        env = dict(self.env, batteryPercent=15)
+        self.assertEqual("15 percent, low", self.text("{battery} percent, {batteryState}", env))
         self.assertEqual("80 percent, not charging", self.text("{battery} percent, {batteryState|default:not charging}"))
         # Optional parts in a comma list drop empty tokens without leaving a trailing or doubled comma.
+        env = dict(self.env, nextAlarm=None)
         self.assertEqual(self.text("{time}", env) + ", " + self.text("{date}", env),
                          self.text("{time}, {date}, {nextAlarm}, {batteryState}", env))
         env = dict(self.env, charging=True, nextAlarm=None)
@@ -649,6 +657,8 @@ class Formatters(unittest.TestCase):
         self.assertEqual("idle, ", self.text("{data:state}, "))
         self.assertEqual("idle..webp", self.text("{data:state}.{data:blank}.webp"))
         self.assertEqual("a..webp", self.text("a.{data:blank}.webp"))
+        self.assertEqual("idle, , rest", self.text("{data:state}, {data:blank}, rest"))
+        self.assertEqual("..webp", self.text("{data:blank}.{data:blank}.webp"))
         env = dict(self.env, nextAlarm=None, charging=True)
         self.assertEqual("charging", self.text("{nextAlarm}, {batteryState}", env))
         self.assertEqual("charging, ", self.text("{nextAlarm}, {batteryState}, ", env))
@@ -743,6 +753,140 @@ class Formatters(unittest.TestCase):
         self.assertEqual("Nov 28, 2026", self.text("{date}"))
         env = dict(self.env, locale="de_DE")
         self.assertEqual("28.11.2026", self.text("{date}", env))
+
+
+class AgentKitDocs(unittest.TestCase):
+    """RW-6 (#365): every JSON snippet in the agent kit validates, and the kit says what the spec says."""
+    FILES = ("templates/config-folder/AGENTS.md", "skills/reflow-launcher/SKILL.md")
+    FENCE = re.compile(r"```json\n(.*?)\n```", re.S)
+
+    def snippets(self, rel):
+        return [json.loads(m.group(1)) for m in self.FENCE.finditer((ROOT / rel).read_text())]
+
+    @classmethod
+    def default_grid(cls):
+        """The app's default grid, from `Grid`'s parameter defaults in LauncherConfig.kt."""
+        src = (ROOT / "app/src/main/java/dev/nasawa/configlauncher/model/LauncherConfig.kt").read_text()
+        m = re.search(r"data class Grid\(val columns: Int = (\d+), val rows: Int = (\d+)\)", src)
+        assert m, "Grid defaults not found in LauncherConfig.kt"
+        return {"columns": int(m.group(1)), "rows": int(m.group(2))}
+
+    @classmethod
+    def wrap(cls, card, grid=None):
+        grid = grid or cls.default_grid()
+        page = card.get("page", "home")
+        return json.dumps({"schemaVersion": 1, "revision": 1, "grid": grid,
+                           "pages": [{"id": page, "items": []}], "elements": [card]}).encode()
+
+    @staticmethod
+    def data_paths(card):
+        return re.findall(r"\{data:([^}|]+)", json.dumps(card))
+
+    @staticmethod
+    def has_path(data, path):
+        cur = data
+        for part in path.split("."):
+            if not isinstance(cur, dict) or part not in cur:
+                return False
+            cur = cur[part]
+        return True
+
+    def test_every_card_snippet_validates_and_its_data_file_has_every_path(self):
+        seen = 0
+        for rel in self.FILES:
+            waiting = None
+            for s in self.snippets(rel):
+                if s.get("type") == "card":
+                    seen += 1
+                    _, errs = V.validate(self.wrap(s))
+                    self.assertEqual([], errs, f"{rel} {s['id']}")
+                    self.assertEqual(6, s["requires"], f"{rel} {s['id']}")
+                    waiting = s if self.data_paths(s) else None
+                elif "updatedAt" in s:
+                    datetime_ok = re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d", s["updatedAt"])
+                    self.assertTrue(datetime_ok, rel)
+                    self.assertIsNotNone(waiting, f"{rel}: a data file with no card before it")
+                    for path in self.data_paths(waiting):
+                        self.assertTrue(self.has_path(s, path), f"{rel} {waiting['id']}: {{data:{path}}} is not in its data file")
+                    waiting = None
+            self.assertIsNone(waiting, f"{rel}: a card with data tokens and no data file after it")
+        self.assertEqual(5, seen)  # AGENTS.md: 1; SKILL.md: 2 examples + 2 recipes
+
+    def test_the_two_worked_examples_are_the_valid_fixtures(self):
+        cards = {s["id"]: s for s in self.snippets(self.FILES[1]) if s.get("type") == "card"}
+        for card_id, fixture in (("w-status", "card-status.json"), ("w-usage", "card-usage.json")):
+            fx = json.loads((FIX / "valid" / fixture).read_text())["elements"][0]
+            self.assertEqual(fx, cards[card_id], card_id)
+
+    def test_snippets_use_placeholder_hosts_only(self):
+        for rel in self.FILES:
+            for m in self.FENCE.finditer((ROOT / rel).read_text()):
+                for host in re.findall(r"https?://([^/\"\s]+)", m.group(1)):
+                    self.assertTrue(host == "example.com" or host.endswith(".example.com"), f"{rel}: {host}")
+
+    def test_skill_cards_fit_the_default_grid_together_without_overlapping(self):
+        cards = [s for s in self.snippets(self.FILES[1]) if s.get("type") == "card"]
+        self.assertGreaterEqual(len(cards), 4)
+        grid = self.default_grid()
+        self.assertEqual({"columns": 4, "rows": 5}, grid)
+        pages = {}
+        for c in cards:
+            page = c.get("page", "home")
+            pages.setdefault(page, {"id": page, "items": []})
+        doc = {"schemaVersion": 1, "revision": 1, "grid": grid, "pages": list(pages.values()), "elements": cards}
+        _, errs = V.validate(json.dumps(doc).encode())
+        self.assertEqual([], errs, errs)
+
+    def test_the_kit_carries_the_write_rule_the_files_the_ha_advice_and_the_readme_line(self):
+        agents, skill = ((ROOT / f).read_text() for f in self.FILES)
+        for text in (agents, skill):
+            self.assertIn("temp-then-rename", text)
+            self.assertIn(".configlauncher/widgets-data/<card id>.json", text)
+            self.assertIn(".configlauncher/widgets-data/<card id>/", text)
+            self.assertIn("non-admin", text)
+            self.assertIn("x-", text)
+            self.assertIn("Cards only show in debug builds for now", text)
+            self.assertIn("Cards arrive in a later version", text)
+            self.assertIn("Create `.configlauncher/widgets-data/` first", text)
+            self.assertIn("Write the data file before the card", text)
+            self.assertIn("files you add (the phone doesn't create them)", text)
+        self.assertIn('auth: [{ "secret": "ha", "as": "bearer" }]', skill)
+        self.assertIn("Settings, People, add a non-admin user", skill)
+        self.assertIn("anything inside `.configlauncher/` except `widgets-data/`", agents)
+        self.assertIn("Do commit `.configlauncher/widgets-data/`", (ROOT / "README.md").read_text())
+
+
+class StandaloneValidate(unittest.TestCase):
+    """AGENTS.md tells agents to download scripts/validate.py on its own."""
+
+    def test_downloaded_script_does_not_crash_when_jsonschema_is_installed_but_the_schema_file_is_missing(self):
+        doc = '{"schemaVersion": 1, "pages": [{"id": "home", "items": []}]}\n'
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            (d / "validate.py").write_bytes((HERE / "validate.py").read_bytes())
+            (d / "launcher.json").write_text(doc)
+            r = subprocess.run([sys.executable, str(d / "validate.py"), str(d / "launcher.json")],
+                               cwd=d, capture_output=True, text=True)
+            self.assertNotIn("FileNotFoundError", r.stdout + r.stderr)
+            self.assertNotIn("Traceback", r.stdout + r.stderr)
+            self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+            self.assertIn("valid", r.stdout)
+            try:
+                import jsonschema  # noqa: F401
+                self.assertIn("schema file not found", r.stderr)
+            except ImportError:
+                pass
+        # The same path through the imported module, with SCHEMA forced missing.
+        old = V.SCHEMA
+        try:
+            V.SCHEMA = pathlib.Path("/no/such/schema/launcher-config.v1.schema.json")
+            self.assertFalse(V.SCHEMA.is_file())
+            self.assertIsNone(V.schema_errors({"schemaVersion": 1, "pages": [{"id": "home", "items": []}]}))
+            tree, errs = V.validate(doc.encode(), use_schema=True)
+            self.assertEqual([], errs)
+            self.assertIsNotNone(tree)
+        finally:
+            V.SCHEMA = old
 
 
 if __name__ == "__main__":

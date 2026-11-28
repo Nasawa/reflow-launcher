@@ -566,6 +566,9 @@ def schema_errors(tree):
         import jsonschema
     except ImportError:
         return None
+    # A copy of this script downloaded on its own has no schema/ tree beside it (AGENTS.md step 1).
+    if not SCHEMA.is_file():
+        return None
     v = jsonschema.Draft202012Validator(json.loads(SCHEMA.read_text()))
     out = []
     for e in sorted(v.iter_errors(_plain(tree)), key=lambda e: list(map(str, e.absolute_path))):
@@ -1262,6 +1265,8 @@ class Bindings:
             return "charging"
         if b <= 15:
             return "low"
+        if env.get("plugged"):
+            return "not charging"
         return ""
 
     @staticmethod
@@ -1414,13 +1419,17 @@ class Bindings:
                     if pending is None:
                         pending = val
                 else:
+                    cut = max((i for i, c in enumerate(val) if c not in " ,.;:"), default=-1) + 1
+                    head, tail = val[:cut], val[cut:]
                     if pending is not None:
                         sb.append(pending)
                         pending = None
-                    sb.append(val)
-                    if val:
+                    sb.append(head)
+                    if head:
                         any_ = True
                     tail_after_content = True
+                    if tail and pending is None:
+                        pending = tail
             else:
                 v = Bindings._expand_tok(val, env)
                 if not v["empty"]:
@@ -2684,6 +2693,8 @@ def main(argv=None):
     if not a.no_schema:
         try:
             import jsonschema  # noqa: F401
+            if not SCHEMA.is_file():
+                print("note: schema file not found; only the phone-side rules were checked", file=sys.stderr)
         except ImportError:
             print("note: jsonschema not installed; only the phone-side rules were checked (pip install jsonschema)", file=sys.stderr)
     status = 0

@@ -40,7 +40,7 @@ object RecipeEdits {
                 {"type":"text","role":"display","text":"{time}","align":"center"},
                 {"type":"text","role":"body","text":"{date}","align":"center"}]}]}"""
         Recipe.Battery -> """
-            "title":"Battery","summary":"{battery} percent, {batteryState|default:not charging}",
+            "title":"Battery","summary":"{battery} percent, {batteryState}",
             "layouts":{
               "2x1":[{"type":"progress","label":"{battery}%","value":"{batteryFraction}","max":1}],
               "2x2":[{"type":"column","children":[
