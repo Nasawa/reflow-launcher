@@ -290,6 +290,29 @@ class CardPictureCacheTest {
         }
     }
 
+    @Test fun aFailedDecodeWithNoLastGoodIsUnshowableSoPickCanTakeDefault() {
+        val r = rig(mapOf("src.png" to ok(100, 100, "k1"), "default.png" to ok(100, 100, "k1")), failDecode = setOf("src.png"))
+        r.cache.update(folder("src.png" to "k1", "default.png" to "k1"))
+        r.cache.want("w-1", 0, "src.png", layer(), 100, 100, false)
+        assertNull(r.cache.bitmap("w-1", "src.png"))
+        assertFalse("a first-time failure is treated like a missing file", r.cache.has("w-1", "src.png"))
+        assertTrue(r.cache.listed("w-1", "src.png"))
+        assertTrue(r.cache.has("w-1", "default.png"))
+        r.cache.want("w-1", 0, "default.png", layer(), 100, 100, false)
+        assertNotNull(r.cache.bitmap("w-1", "default.png"))
+    }
+
+    @Test fun aFailedRewriteOfAShowingPictureStaysShowable() {
+        val r = rig(mapOf("src.png" to ok(100, 100, "k1")))
+        r.cache.update(folder("src.png" to "k1"))
+        r.cache.want("w-1", 0, "src.png", layer(), 100, 100, false)
+        val good = r.cache.bitmap("w-1", "src.png")!!
+        r.reads["src.png"] = Read.Bad("k2", "not a PNG, JPEG or WebP")
+        r.cache.update(folder("src.png" to "k2"))
+        assertSame(good, r.cache.bitmap("w-1", "src.png"))
+        assertTrue("last-good is still showing, so pick must not fall back to default", r.cache.has("w-1", "src.png"))
+    }
+
     @Test fun aNullDecodeKeepsTheLastGoodBitmap() {
         var fail = false
         val r = Rig(mutableMapOf("a.png" to ok(100, 100, "k1")))

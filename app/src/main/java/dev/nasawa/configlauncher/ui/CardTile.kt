@@ -188,7 +188,7 @@ fun CardTile(
 @Composable
 private fun BoxScope.PictureLayer(view: CardView, p: CardSpec.Layer.Picture, index: Int, drawn: List<CardSpec.Layer>, pictures: CardPictures, dark: Boolean, rtl: Boolean, look: CardLook) {
     val spec = view.spec
-    val name = CardLayers.pick(p, view.env) { pictures.has(spec.id, it) }
+    val name = CardLayers.pick(p, view.env, { pictures.has(spec.id, it) }, { pictures.listed(spec.id, it) })
     // The loader decodes the showing picture down to the size it is drawn at, so it needs the card's pixel size.
     var box by remember { mutableStateOf(IntSize.Zero) }
     val rtlNow = rtl

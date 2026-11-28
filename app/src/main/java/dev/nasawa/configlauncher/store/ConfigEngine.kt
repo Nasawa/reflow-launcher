@@ -836,6 +836,9 @@ class ConfigEngine(
      */
     fun readPicture(id: String, name: String): dev.nasawa.configlauncher.widgetdata.CardPictureFolders.Read = pictures.read(source, id, name)
 
+    /** True while [id]/[name] is recorded bad at its current listing key, with no last-good bitmap. */
+    internal fun pictureIsBad(id: String, name: String) = pictures.isBad(id, name)
+
     /** #363: the renderer's decode of a picture finished or failed; a failure with nothing to keep adds `warn_image_bad`. */
     suspend fun pictureDecoded(id: String, name: String, key: String, ok: Boolean, hadLastGood: Boolean) = mutex.withLock {
         pictures.decoded(id, name, key, ok, hadLastGood)

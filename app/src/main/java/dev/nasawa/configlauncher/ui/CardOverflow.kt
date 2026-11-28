@@ -41,7 +41,7 @@ internal fun CardOverflowArt(view: CardView, cellDp: Float, pictures: CardPictur
     val art = drawn.mapIndexedNotNull { i, l ->
         val p = l as? CardSpec.Layer.Picture ?: return@mapIndexedNotNull null
         if (!p.overflow) return@mapIndexedNotNull null
-        val name = CardLayers.pick(p, view.env) { pictures.has(spec.id, it) } ?: return@mapIndexedNotNull null
+        val name = CardLayers.pick(p, view.env, { pictures.has(spec.id, it) }, { pictures.listed(spec.id, it) }) ?: return@mapIndexedNotNull null
         val bmp = pictures.bitmap(spec.id, name) ?: return@mapIndexedNotNull null
         val above = drawn.indexOfFirst { it is CardSpec.Layer.Content }.let { it in 0 until i }
         Triple(p, bmp, CardLayers.opacity(p, above).toFloat())

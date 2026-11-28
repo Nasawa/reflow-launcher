@@ -79,25 +79,26 @@ class CardPictureFolders {
         checked.keys.retainAll { (id, name) -> next[id]?.files?.containsKey(name) == true }
         for (t in targets) {
             val files = next[t.id]?.files ?: continue
-            for (name in shown(t, env(t.id), files.keys)) {
-                val info = files[name] ?: continue
-                val k = t.id to name
-                if (checked[k] == info.key) continue
-                checked[k] = info.key
-                when (val r = read(src, t.id, name)) {
-                    is Read.Ok -> bad.remove(k)
-                    is Read.Bad -> markBad(t.id, name, r.key)
-                    Read.Gone -> {}
-                    Read.InFlux -> checked.remove(k) // look again next poll
+            val e = env(t.id)
+            // A template src that fails is treated like a missing file: probe the default in the same poll.
+            for (l in CardPictureFiles.layers(t.element)) {
+                for (ignored in 0..1) {
+                    val name = CardLayers.pick(l.src, l.default, e, { n -> n in files && !isBad(t.id, n) }, { n -> n in files }) ?: break
+                    val info = files[name] ?: break
+                    val k = t.id to name
+                    if (checked[k] == info.key) break
+                    checked[k] = info.key
+                    when (val r = read(src, t.id, name)) {
+                        is Read.Ok -> { bad.remove(k); break }
+                        is Read.Bad -> markBad(t.id, name, r.key) // try default on the next step
+                        Read.Gone -> break
+                        Read.InFlux -> { checked.remove(k); break }
+                    }
                 }
             }
         }
         return listed != before.first || bad != before.second || kept != before.third
     }
-
-    /** The name each picture layer of [t] would draw now (the renderer's rule, [CardLayers.pick]). */
-    private fun shown(t: Target, env: Bindings.Env, files: Set<String>): Set<String> =
-        CardPictureFiles.layers(t.element).mapNotNull { CardLayers.pick(it.src, it.default, env) { n -> n in files } }.toSet()
 
     /** Read and check one listed file. Never throws. */
     fun read(src: ConfigSource, id: String, name: String): Read {
@@ -126,7 +127,8 @@ class CardPictureFolders {
 
     /**
      * The phone's decode of [name] at [key] finished: [ok], or it failed. A failure with a last-good bitmap in hand
-     * records `warn_image_kept`; with none to keep, `warn_image_bad`. [hadLastGood] says whether the cache still has one.
+     * records `warn_image_kept`; with none to keep, a fixed `src` is `warn_image_bad` and a template `src` is
+     * `warn_image_src`. [hadLastGood] says whether the cache still has one.
      */
     fun decoded(id: String, name: String, key: String, ok: Boolean, hadLastGood: Boolean) {
         val k = id to name
@@ -149,9 +151,10 @@ class CardPictureFolders {
 
     /**
      * The load warnings that need the folder: a fixed `src` or a `default` not in it; `warn_image_src` for a template
-     * `src` that resolved to a concrete missing or invalid name; `warn_image_bad` or `warn_image_kept` for a showing
-     * picture that can't be decoded. Cards not listed yet say nothing. The set is sticky: the same sentences stay
-     * until the clear condition, and status.json is only rewritten when they change.
+     * `src` that resolved to a concrete missing or invalid name, or to a file that exists but can't be decoded;
+     * `warn_image_bad` or `warn_image_kept` for a fixed `src` (or a later bad write of the same showing file). Cards
+     * not listed yet say nothing. The set is sticky: the same sentences stay until the clear condition, and status.json
+     * is only rewritten when they change.
      */
     fun warnings(targets: List<Target>, env: (String) -> Bindings.Env): List<String> {
         val out = mutableListOf<String>()
@@ -167,20 +170,24 @@ class CardPictureFolders {
             val e = env(t.id)
             for (l in CardPictureFiles.layers(t.element)) {
                 val lp = "${t.path}.layers[${l.index}]"
+                val canShow = { n: String -> n in files && !isBad(t.id, n) }
+                val showing = CardLayers.pick(l.src, l.default, e, canShow, { n -> n in files })
                 if ('{' in l.src) {
                     val concrete = CardLayers.concreteSrc(l.src, e)
                     if (concrete != null) {
-                        val defaultOk = l.default != null && CardLayers.legalName(l.default) && l.default in files
+                        val defaultOk = l.default != null && CardLayers.legalName(l.default) && canShow(l.default)
                         when {
                             !CardLayers.legalName(concrete) -> out += Card.imageSrcInvalidWarning(lp, concrete, defaultOk)
                             concrete !in files -> out += Card.imageSrcMissingWarning(lp, concrete, defaultOk)
+                            isKept(t.id, concrete) -> out += Card.imageKeptWarning(lp, concrete)
+                            isBad(t.id, concrete) -> out += Card.imageSrcDecodeWarning(lp, concrete, usedDefault = defaultOk)
                         }
                     }
-                }
-                val name = CardLayers.pick(l.src, l.default, e) { it in files } ?: continue
-                when {
-                    isKept(t.id, name) -> out += Card.imageKeptWarning(lp, name)
-                    isBad(t.id, name) -> out += Card.imageBadWarning(lp, name)
+                } else if (showing != null) {
+                    when {
+                        isKept(t.id, showing) -> out += Card.imageKeptWarning(lp, showing)
+                        isBad(t.id, showing) -> out += Card.imageBadWarning(lp, showing)
+                    }
                 }
             }
         }

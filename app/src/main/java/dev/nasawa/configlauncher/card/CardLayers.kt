@@ -34,15 +34,20 @@ object CardLayers {
     fun legalName(s: String?): Boolean = s != null && s.length <= Card.MAX_FILE && NAME.matches(s) && ".." !in s
 
     /**
-     * Which file to draw: the resolved `src` when it is a legal name that exists, else `default` when that exists, else
-     * null (the layer is skipped silently). [has] answers "is this file in the card's pictures folder".
+     * Which file to draw: the resolved `src` when it is a legal name that [has] says can be shown, else `default` when
+     * that can be shown, else null (the layer is skipped). [has] means the file is in the folder and can be shown: a
+     * template `src` that resolved to a file with no last-good bitmap is treated like a missing file, so `default` is
+     * tried. A fixed (no-token) `src` that is in the folder is still that file even when it can't be shown, so the
+     * layer stays on `warn_image_bad` / `warn_image_kept`. [listed] answers "is this file in the folder".
      */
-    fun pick(p: CardSpec.Layer.Picture, env: Bindings.Env, has: (String) -> Boolean): String? = pick(p.src, p.default, env, has)
+    fun pick(p: CardSpec.Layer.Picture, env: Bindings.Env, has: (String) -> Boolean, listed: (String) -> Boolean = has): String? =
+        pick(p.src, p.default, env, has, listed)
 
     /** [pick] for a layer's raw `src` and `default` (the load warnings read them from the JSON). */
-    fun pick(src: String, default: String?, env: Bindings.Env, has: (String) -> Boolean): String? {
+    fun pick(src: String, default: String?, env: Bindings.Env, has: (String) -> Boolean, listed: (String) -> Boolean = has): String? {
         val resolved = if ('{' in src) Bindings.expand(src, env).text else src
         if (legalName(resolved) && has(resolved)) return resolved
+        if ('{' !in src && legalName(resolved) && listed(resolved)) return resolved
         if (default != null && legalName(default) && has(default)) return default
         return null
     }

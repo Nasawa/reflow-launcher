@@ -30,7 +30,8 @@ import kotlinx.coroutines.launch
  *   would not, and the least recently used others are evicted. A showing picture that is dropped or decoded coarser
  *   than the size it is drawn at is reported ([onBudget]) so the engine can write the phone-only warning.
  * - A file that changes is read again and swapped in when it decodes; a failure keeps the last good bitmap (the card
- *   doesn't flash empty), and with none to keep the layer is skipped and the engine adds `warn_image_bad`.
+ *   doesn't flash empty). With none to keep, a fixed `src` is skipped (`warn_image_bad`); a template `src` is treated
+ *   like a missing file (`default` or skip, and `warn_image_src`).
  * - Never writes anywhere. [read] is the engine's checked read; [report] tells the engine a decode finished.
  */
 @Stable
@@ -61,11 +62,20 @@ class CardPictureCache(
     private val busy = HashSet<Key>()
     private val used = HashMap<Key, Long>()
     private var tick = 0L
+    /** Bumped when a file becomes unshowable, so composition re-runs [has] and [CardLayers.pick] can take `default`. */
+    private var unshowable by mutableStateOf(0)
 
     /** The decoded files kept for [card] and their sizes in bytes (tests check the 8-file and 4 MiB caps). */
     internal fun cached(card: String): Map<String, Long> = synchronized(this) { loaded.filter { it.key.card == card }.mapKeys { it.key.name }.mapValues { it.value.bytes } }
 
-    override fun has(cardId: String, name: String) = folders[cardId]?.files?.containsKey(name) == true
+    override fun has(cardId: String, name: String): Boolean {
+        val info = folders[cardId]?.files?.get(name) ?: return false
+        val k = Key(cardId, name)
+        if (bitmaps[k] != null) return true // last-good is still on screen; a rewrite stays this file (`warn_image_kept`)
+        // Read [unshowable] so composition re-runs [has] after a first-time decode failure and pick can take default.
+        return synchronized(this) { failed[k] != info.key } && unshowable >= 0
+    }
+    override fun listed(cardId: String, name: String) = folders[cardId]?.files?.containsKey(name) == true
     override fun bitmap(cardId: String, name: String): ImageBitmap? = bitmaps[Key(cardId, name)]
 
     /** The engine's newest listing: drop what's gone, and load again whatever changed under a layer that is showing it. */
@@ -234,6 +244,7 @@ class CardPictureCache(
 
     private suspend fun failure(k: Key, key: String) {
         val had = synchronized(this) { failed[k] = key; k in bitmaps }
+        if (!had) unshowable++
         report(k.card, k.name, key, false, had)
     }
 
