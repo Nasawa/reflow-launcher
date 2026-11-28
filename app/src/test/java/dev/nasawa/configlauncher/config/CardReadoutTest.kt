@@ -168,6 +168,16 @@ class CardReadoutTest {
         assertTrue(warnings(doc(card(layouts = """{"1x1":[{"type":"text","text":"a","maxLines":6}]}"""))).none { "maxLines" in it })
     }
 
+
+    @Test fun unknownIconNameIsAWarning() {
+        val typo = doc(card(extra = ""","capabilities":[{"kind":"ui.reload"}]""", layouts = """{"2x2":[{"type":"button","label":"Go","icon":"refesh","tap":{"kind":"ui.reload"}}]}"""))
+        assertEquals(listOf("""elements[0].layouts.2x2[0].icon: "refesh" isn't a built-in icon, so a ring is shown. Use one of the names listed in ux.md §17.14."""), warnings(typo))
+        val icon = doc(card(layouts = """{"2x2":[{"type":"icon","name":"refesh"}]}"""))
+        assertEquals(listOf("""elements[0].layouts.2x2[0].name: "refesh" isn't a built-in icon, so a ring is shown. Use one of the names listed in ux.md §17.14."""), warnings(icon))
+        assertTrue(warnings(doc(card(layouts = """{"2x2":[{"type":"icon","name":"refresh"}]}"""))).none { "built-in icon" in it })
+        assertTrue(warnings(doc(card(extra = ""","capabilities":[{"kind":"ui.reload"}]""", layouts = """{"2x2":[{"type":"button","label":"Go","icon":"refresh","tap":{"kind":"ui.reload"}}]}"""))).none { "built-in icon" in it })
+    }
+
     @Test fun missingFileWarningsAreExact() {
         val o = Json.parseToJsonElement(card(extra = ""","layers":[{"kind":"picture","src":"sticker.webp","default":"sticker-idle.webp","scrim":"none"},{"kind":"content"}]""")).jsonObject
         assertEquals(

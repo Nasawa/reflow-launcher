@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">Reflow Launcher</string>
     <string name="launcher_label">Reflow</string>
 
@@ -344,6 +344,41 @@
     <string name="widget_sheet_source_file">Widget · from launcher.json</string>
     <string name="widget_action_permissions">Permissions</string>
     <string name="card_a11y">%1$s, widget</string>
+    <!-- #362 RW-2 card renderer (ux.md §17.13). The first group is exact Pragma copy from the spec. -->
+    <string name="card_as_of">as of %1$s</string>
+    <string name="card_stale">as of %1$s · stale</string>
+    <string name="card_stale_a11y">stale</string>
+    <string name="card_stale_as_of_a11y">stale, as of %1$s</string>
+    <string name="reload_in_progress">Reloading…</string>
+    <string name="reload_a11y_updated">Updated</string>
+    <string name="reload_a11y_same">No new data</string>
+    <string name="reload_action_a11y">Reload data</string>
+    <string name="widget_action_reload">Reload data</string>
+    <string name="tap_link_blocked">This link isn\'t allowed for this widget.</string>
+    <string name="tap_link_empty">This link has no address yet.</string>
+    <string name="open_confirm_title">Open %1$s?</string>
+    <string name="open_confirm_from">From \"%1$s\"</string>
+    <string name="open_confirm_url_a11y">Address: %1$s</string>
+    <string name="open_confirm_always">Always allow %1$s</string>
+    <string name="open_confirm_open">Open</string>
+    <string name="open_confirm_cancel">Cancel</string>
+    <!-- TalkBack phrases (Pragma #377). On-screen `card_more` stays `+%1$d more`. -->
+    <string name="card_button_a11y">%1$s, button</string>
+    <string name="card_list_a11y">%1$s, list, %2$s</string>
+    <string name="card_list_a11y_unlabelled">List, %1$s</string>
+    <plurals name="card_list_items">
+        <item quantity="one">%d item</item>
+        <item quantity="other">%d items</item>
+    </plurals>
+    <string name="card_percent_a11y" tools:ignore="PluralsCandidate">%1$s, %2$d percent</string>
+    <string name="card_percent_a11y_unlabelled" tools:ignore="PluralsCandidate">%1$d percent</string>
+    <string name="card_more" tools:ignore="PluralsCandidate">+%1$d more</string>
+    <plurals name="card_more_a11y">
+        <item quantity="one">%d more item</item>
+        <item quantity="other">%d more items</item>
+    </plurals>
+    <string name="card_hidden_a11y">%1$s, not shown</string>
+    <string name="card_list_empty">Nothing to show</string>
     <!-- #162 (§17.13, Pragma): the card changed or left the file while its prompt was open, or Allow was refused. -->
     <string name="consent_changed_snack">\"%1$s\" changed. Review it again.</string>
     <!-- #300 NW-3 hosted widgets (ux.md §16.2, §16.5). Reasons are exact copy. -->

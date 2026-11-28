@@ -59,6 +59,7 @@ import dev.nasawa.configlauncher.store.AgentDocs
 import dev.nasawa.configlauncher.BuildConfig
 import dev.nasawa.configlauncher.config.CardPlaceholder
 import dev.nasawa.configlauncher.consent.ConsentUi
+import dev.nasawa.configlauncher.card.CardSizing
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -113,6 +114,8 @@ fun HomeScreen(vm: HomeViewModel) {
     val consentVersion by (consent?.version ?: kotlinx.coroutines.flow.MutableStateFlow(0)).collectAsStateWithLifecycle()
     val consentReport = remember(ui.load.config, consentVersion) { consent?.report(ui.load.config).orEmpty() }
     fun consentTiles(pageId: String) = ConsentUi.tiles(ui.load.config, consentReport, pageId)
+    // #362 RW-2: live card renderer state (data, clock tick, link taps, reload).
+    val cards = if (BuildConfig.CARDS_LIVE) rememberCardHost(vm.store.engine, consent, ui.load.config) else null
     var consentOpen by remember { mutableStateOf<ConsentUi.Opened?>(null) }
     var updateHint by remember { mutableStateOf(false) }
     var widgetSheet by remember { mutableStateOf<WidgetSheetFor?>(null) }
@@ -659,6 +662,7 @@ fun HomeScreen(vm: HomeViewModel) {
                         tiles = if (cardsLive) consentTiles(it.id) else consentTiles(it.id).filter { t -> t.reason == ConsentUi.Reason.Update },
                         onTile = { t -> if (t.reason == ConsentUi.Reason.Update) updateHint = true else openPrompt(t.id ?: "") },
                         live = if (cardsLive) ConsentUi.live(ui.load.config, consentReport, it.id) else emptyList(),
+                        cards = cards,
                         placeholders = if (cardsLive) emptyList() else CardPlaceholder.tiles(ui.load.config, it.id),
                         onWidgetLong = { s -> widgetSheet = s }, onPermissions = { id -> detailFor = id }, windowWidthClass = widthClass,
                         hosted = hostedAll.filter { t -> t.placement.page == it.id }, runtime = widgets,
@@ -700,6 +704,7 @@ fun HomeScreen(vm: HomeViewModel) {
                             onDismiss = { vm.store.engine.dismissMergeUndo() })
                     }
                     if (agentSnack) AgentDocsSnackbar { agentSnack = false }
+                    cards?.SnackbarHost()
                     changedSnack?.let { t ->
                         // #142: Allow was refused because the card changed while the sheet was open. Polite live region (TalkBack).
                         LaunchedEffect(t) { kotlinx.coroutines.delay(SHORT_SNACK_MS); if (changedSnack == t) changedSnack = null }
@@ -968,10 +973,15 @@ fun HomeScreen(vm: HomeViewModel) {
         bindPending?.takeIf { it.step == dev.nasawa.configlauncher.hosted.BindFlow.Step.EXPLAIN }?.let { p ->
             BindExplainSheet(p.target.label ?: p.target.pkg, onContinue = { widgets.flow.explainContinue() }, onNotNow = { widgets.flow.explainNotNow() })
         }
+        cards?.linkAsk?.let { ask -> LinkConfirmSheet(ask, onOpen = { always -> cards.confirmOpen(ask, always) }, onCancel = cards::cancelOpen) }
         widgetSheet?.let { w ->
-            WidgetItemSheet(w.name, w.live != null, reason = w.tile?.takeIf { it.placement.w == 1 && it.placement.h == 1 }?.reason, onAction = { a ->
+            // #362: a live card's sheet is titled with its title (else its id) and captions `as of 08:38`; `Reload` when it declares ui.reload.
+            val liveId = w.live?.id.takeIf { cards != null }
+            WidgetItemSheet(liveId?.let { cards?.name(it) } ?: w.name, w.live != null, reason = w.tile?.takeIf { it.placement.w == 1 && it.placement.h == 1 }?.reason,
+                caption = liveId?.let { cards?.asOf(it) }, reload = liveId?.let { cards?.canReload(it) } == true, onAction = { a ->
                 widgetSheet = null
                 when (a) {
+                    ConsentUi.SheetAction.RELOAD -> w.live?.id?.let { cards?.reload(it) }
                     ConsentUi.SheetAction.EDIT_LAYOUT -> editing = true
                     ConsentUi.SheetAction.REMOVE -> (w.tile?.id ?: w.live?.id)?.let(::removeElement)
                     ConsentUi.SheetAction.PERMISSIONS -> detailFor = w.live?.id
@@ -1191,6 +1201,7 @@ internal fun IssueBanner(issue: dev.nasawa.configlauncher.store.Issue, reconnect
 internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag: DragController, editing: Boolean, onOpen: (ResolvedItem) -> Unit, onLong: (ResolvedItem) -> Unit, a11y: (ResolvedItem, TilePlace) -> List<CustomAccessibilityAction>, onEmptyLong: () -> Unit,
                      tiles: List<ConsentUi.Tile> = emptyList(), onTile: (ConsentUi.Tile) -> Unit = {},
                      live: List<ConsentUi.Live> = emptyList(), placeholders: List<CardPlaceholder.Tile> = emptyList(),
+                     cards: CardHost? = null,
                      onWidgetLong: (WidgetSheetFor) -> Unit = {}, onPermissions: (String) -> Unit = {},
                      windowWidthClass: HomeGeometry.WidthClass? = null,
                      hosted: List<dev.nasawa.configlauncher.hosted.HostedWidgets.Tile> = emptyList(), runtime: dev.nasawa.configlauncher.hosted.WidgetRuntime? = null,
@@ -1235,8 +1246,22 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
         // Long-press on the whole pager slot: margins and empty cells open the home menu (§1.5 / #75).
         // Pointer x is physical; the block is centred (symmetric), so only the column mirrors in RTL (#187).
         val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+        // Same pad and cell size the cards are laid out with, so a long-press in a clipped rounded corner
+        // can be treated as empty (the home menu), matching the tap fall-through.
+        val padDp = if (pitch.capped) 0f else 8f
+        val cellWVal = if (pitch.capped) pitch.pitchW else ((pitch.blockW - 2 * padDp) / grid.columns)
+        val cellHVal = if (pitch.capped) pitch.pitchH else ((pitch.blockH - 2 * padDp) / rows)
+        val cardShapes by rememberUpdatedState(live.map { l ->
+            val p = l.placement
+            val (hostW, hostH) = HomeGeometry.widgetHostSizeDp(p.w, p.h, cellWVal, cellHVal)
+            val (offX, offY) = HomeGeometry.widgetHostOffsetDp(p.w, p.h, cellWVal, cellHVal)
+            val left = originX + padDp + p.x * cellWVal + offX
+            val top = originY + padDp + p.y * cellHVal + offY
+            val radius = CardSizing.tokens(minOf(cellWVal, cellHVal).toDouble()).radiusCard.toFloat()
+            floatArrayOf(left, top, hostW, hostH, radius)
+        })
         Box(
-            Modifier.fillMaxSize().pointerInput(grid, pitch, originX, originY, rtl) {
+            Modifier.fillMaxSize().pointerInput(grid, pitch, originX, originY, rtl, live) {
                 detectTapGestures(onLongPress = { pos ->
                     val cell = GridHit.cellInBlock(
                         pos.x, pos.y,
@@ -1244,7 +1269,11 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                         pitch.blockW * density, pitch.blockH * density,
                         grid.columns, rows, rtl,
                     )
-                    if (cell == null || cell !in occupied) onEmpty()
+                    val d = density
+                    val onCorner = cardShapes.any { a ->
+                        GridHit.inRoundedCorner(pos.x, pos.y, a[0] * d, a[1] * d, a[2] * d, a[3] * d, a[4] * d)
+                    }
+                    if (cell == null || cell !in occupied || onCorner) onEmpty()
                 })
             },
         ) {
@@ -1253,6 +1282,26 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                 .height(pitch.blockH.dp)
                 .align(Alignment.Center)
                 .onGloballyPositioned { if (drag.currentPageId.let { it == null || it == page.id }) drag.gridRect = it.boundsInRoot() } // #328: other pages stay composed while dragging
+            // #142: consent / live tiles span cells inside the placed block (Compact keeps the 8.dp pad).
+            val cellWDp = cellWVal.dp
+            val cellHDp = cellHVal.dp
+            val baseXDp = (originX + padDp).dp
+            val baseYDp = (originY + padDp).dp
+            // #362 RW-2: a card picture's `overflow` ink, under the app grid and every card: decorative (no pointer input, no
+            // semantics), inside this page so it moves with it, and clipped to the pager's slot (the page's bounds).
+            if (cards != null && live.isNotEmpty()) Box(Modifier.fillMaxSize().clipToBounds()) {
+                live.forEach { l ->
+                    val p = l.placement
+                    val (hostW, hostH) = HomeGeometry.widgetHostSizeDp(p.w, p.h, cellWDp.value, cellHDp.value)
+                    val (offX, offY) = HomeGeometry.widgetHostOffsetDp(p.w, p.h, cellWDp.value, cellHDp.value)
+                    cards.view(l.id)?.let { v ->
+                        key("overflow-" + l.id) {
+                            CardOverflowArt(v, minOf(cellWDp.value, cellHDp.value), cards.pictures,
+                                Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp))
+                        }
+                    }
+                }
+            }
             Column(blockMod.padding(if (pitch.capped) 0.dp else 8.dp)) {
                 for (y in 0 until rows) {
                     Row(Modifier.fillMaxWidth().weight(1f)) {
@@ -1327,12 +1376,6 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                     }
                 }
             }
-            // #142: consent / live tiles span cells inside the placed block (Compact keeps the 8.dp pad).
-            val padDp = if (pitch.capped) 0f else 8f
-            val cellWDp = if (pitch.capped) pitch.pitchW.dp else ((pitch.blockW - 2 * padDp) / grid.columns).dp
-            val cellHDp = if (pitch.capped) pitch.pitchH.dp else ((pitch.blockH - 2 * padDp) / rows).dp
-            val baseXDp = (originX + padDp).dp
-            val baseYDp = (originY + padDp).dp
             // §17.8 / L13: host size capped at span × 80 × 1.5 and centred in the span.
             tiles.forEach { t ->
                 val p = t.placement
@@ -1349,7 +1392,18 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                 val p = l.placement
                 val (hostW, hostH) = HomeGeometry.widgetHostSizeDp(p.w, p.h, cellWDp.value, cellHDp.value)
                 val (offX, offY) = HomeGeometry.widgetHostOffsetDp(p.w, p.h, cellWDp.value, cellHDp.value)
-                LiveCardTarget(
+                val view = cards?.view(l.id)
+                if (cards != null && view != null) {
+                    // #362 RW-2: the card renderer; `LiveCardTarget` stays for a card the renderer can't parse.
+                    CardTile(
+                        view, minOf(cellWDp.value, cellHDp.value),
+                        modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp),
+                        pictures = cards.pictures,
+                        onLongPress = { onWidgetLong(WidgetSheetFor(null, l)) }, onPermissions = { onPermissions(l.id) },
+                        onReload = { cards.reload(l.id) }, onTap = { t, path -> cards.tap(l.id, t, path) }, appIcon = cards::appIcon,
+                        actions = elementActions(l.id, ElementKind.LIVE_CARD),
+                    )
+                } else LiveCardTarget(
                     l, onLongPress = { onWidgetLong(WidgetSheetFor(null, l)) }, onPermissions = { onPermissions(l.id) },
                     modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp),
                     actions = elementActions(l.id, ElementKind.LIVE_CARD),

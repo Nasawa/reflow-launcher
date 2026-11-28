@@ -1,7 +1,9 @@
 package dev.nasawa.configlauncher.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** #75 item 2 + §1.5 / #187: gutters map to a cell; side margins of a centred block do not. */
@@ -63,5 +65,19 @@ class GridHitTest {
             assertEquals(0, GridHit.dockIndex(40f, 10f, 0f, 0f, 80f, 400f, 3, vertical = true, rtl = rtl))
             assertEquals(3, GridHit.dockIndex(40f, 399f, 0f, 0f, 80f, 400f, 3, vertical = true, rtl = rtl))
         }
+    }
+
+    @Test fun roundedCornerIsOutsideTheShapeButInTheBox() {
+        // 100×100 box, 20 px corners: (1,1) is in the corner; the centre and the edge midpoints are in the shape.
+        assertTrue(GridHit.inRoundedCorner(1f, 1f, 0f, 0f, 100f, 100f, 20f))
+        assertTrue(GridHit.inRoundedCorner(99f, 1f, 0f, 0f, 100f, 100f, 20f))
+        assertFalse(GridHit.inRoundRect(1f, 1f, 0f, 0f, 100f, 100f, 20f))
+        assertTrue(GridHit.inRoundRect(50f, 50f, 0f, 0f, 100f, 100f, 20f))
+        assertTrue(GridHit.inRoundRect(50f, 1f, 0f, 0f, 100f, 100f, 20f))
+        assertTrue(GridHit.inRoundRect(1f, 50f, 0f, 0f, 100f, 100f, 20f))
+        assertFalse("outside the box is not a corner of it", GridHit.inRoundedCorner(-1f, 1f, 0f, 0f, 100f, 100f, 20f))
+        // On the arc: 20 from the corner centre (20,20) along 45° is inside or on the edge.
+        val onArc = 20f - 20f * 0.70710677f
+        assertTrue(GridHit.inRoundRect(onArc + 0.5f, onArc + 0.5f, 0f, 0f, 100f, 100f, 20f))
     }
 }

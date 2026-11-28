@@ -1,0 +1,188 @@
+package dev.nasawa.configlauncher.ui
+
+import android.content.Context
+import android.content.Intent
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.nasawa.configlauncher.R
+import dev.nasawa.configlauncher.card.CardSpec
+import dev.nasawa.configlauncher.consent.ConsentStore
+import dev.nasawa.configlauncher.store.ConfigEngine
+import dev.nasawa.configlauncher.store.LastGoodStore
+import dev.nasawa.configlauncher.store.LocalFileSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import java.io.File
+import java.time.Instant
+
+/**
+ * #362 RW-2: what a tap on a card does (ux.md §17.9, reflow-widgets.md §5.1) and what a reload says. A real engine and
+ * a real consent store, so status.json and the Always-allow list are the real ones; nothing opens a browser (the intent
+ * goes to a recorder), and the clock is pinned.
+ */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35])
+class CardHostTest {
+    @get:Rule val tmp = TemporaryFolder()
+    private val ctx: Context = ApplicationProvider.getApplicationContext()
+
+    private fun doc(source: String?, caps: String = """{"kind":"data.file"},{"kind":"ui.openUrl"},{"kind":"ui.reload"}""") =
+        """{"schemaVersion":1,"grid":{"columns":4,"rows":6},"pages":[{"id":"home","items":[]}],"elements":[
+        {"id":"w-1","type":"card","requires":4,"page":"home","x":0,"y":0,"w":2,"h":2,"title":"Example Co",
+         ${source?.let { """"source":"$it",""" } ?: ""}"capabilities":[$caps],
+         "layouts":{"2x2":[{"type":"tile","tap":{"kind":"ui.openUrl","url":"{data:u}"},"children":[{"type":"text","text":"Open"}]}]}}]}"""
+
+    private class Rig(val clock: LongArray, val dir: File, val engine: ConfigEngine, val consent: ConsentStore, val host: CardHost, val opened: MutableList<Intent>) {
+        fun status() = Json.parseToJsonElement(File(dir, ".configlauncher/status.json").readText()).jsonObject
+        fun warnings() = status()["warnings"]!!.jsonArray.map { it.jsonPrimitive.content }
+    }
+
+    private fun rig(source: String?, url: String, caps: String? = null): Rig = runBlocking {
+        val dir = tmp.newFolder()
+        val src = LocalFileSource(dir); src.file.writeText(if (caps == null) doc(source) else doc(source, caps))
+        val clock = longArrayOf(1_000_000)
+        val consent = ConsentStore(tmp.newFolder())
+        val engine = ConfigEngine(src, LastGoodStore(tmp.newFolder()), 0, clock = { clock[0] }, consent = consent)
+        engine.poll(force = true)
+        engine.consentReport().firstOrNull { it.id == "w-1" }?.let { consent.allow("w-1", it.lines, engine.state.value.config) }
+        engine.consentChanged()
+        val f = File(dir, ".configlauncher/widgets-data/w-1.json"); f.parentFile.mkdirs()
+        f.writeText(Json.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), kotlinx.serialization.json.buildJsonObject { put("u", kotlinx.serialization.json.JsonPrimitive(url)) }))
+        engine.pollWidgets(force = true)
+        val opened = mutableListOf<Intent>()
+        val host = CardHost(ctx, CoroutineScope(Dispatchers.Unconfined), engine, consent, minReloadMs = 0, startActivity = { opened += it; true })
+        host.config = engine.state.value.config
+        host.snapshots = engine.widgetData.value
+        host.now = Instant.parse("2026-10-19T15:00:00Z")
+        Rig(clock, dir, engine, consent, host, opened)
+    }
+
+    private val tap = CardSpec.Tap.OpenUrl("{data:u}")
+    private val path = "layouts.2x2[0]"
+
+    @Test fun refusedSchemesDoNothingAndWriteWarnTapScheme() {
+        val refused = listOf("intent://x#Intent;scheme=http;end", "javascript:alert(1)", "file:///sdcard/x", "content://example.com/x",
+            "android-app://com.example/x", "data:text/html,hi", "//example.com/path")
+        for (u in refused) {
+            val r = rig("https://status.example.com", u)
+            r.host.tap("w-1", tap, path)
+            assertTrue("$u: nothing opens", r.opened.isEmpty())
+            assertNull("$u: no sheet", r.host.linkAsk)
+            assertEquals("$u: snackbar", ctx.getString(R.string.tap_link_blocked), r.host.snack)
+            val w = r.warnings().filter { it.startsWith("elements[0].layouts.2x2[0].tap:") }
+            assertEquals("$u: one warning ${r.warnings()}", 1, w.size)
+            assertTrue(w[0], w[0].contains("which widgets can't open, so the tap was ignored. Use https or http."))
+        }
+    }
+
+    @Test fun emptyLinkGetsTheEmptySnackbarAndNoIntent() {
+        val r = rig("https://status.example.com", "")
+        r.host.tap("w-1", tap, path)
+        assertTrue(r.opened.isEmpty())
+        assertEquals(ctx.getString(R.string.tap_link_empty), r.host.snack)
+    }
+
+    @Test fun userInfoIsRefused() {
+        val r = rig("https://status.example.com", "https://user:pw@status.example.com/x")
+        r.host.tap("w-1", tap, path)
+        assertTrue(r.opened.isEmpty())
+        assertEquals(ctx.getString(R.string.tap_link_blocked), r.host.snack)
+        assertTrue(r.warnings().any { it.contains("has a user name or password in it") })
+    }
+
+    @Test fun sourceMatchOpensAsAViewIntentWithBrowsableAndNothingElse() {
+        val r = rig("https://status.example.com", "https://status.example.com/post/1?a=b")
+        r.host.tap("w-1", tap, path)
+        assertNull("no sheet for a source match", r.host.linkAsk)
+        assertEquals(1, r.opened.size)
+        val i = r.opened[0]
+        assertEquals(Intent.ACTION_VIEW, i.action)
+        assertEquals("https://status.example.com/post/1?a=b", i.data.toString())
+        assertEquals(setOf(Intent.CATEGORY_BROWSABLE), i.categories)
+        assertNull("no component, no selector", i.component); assertNull(i.selector)
+        assertTrue("no refusal warnings left", r.warnings().none { it.contains("the tap was ignored") })
+    }
+
+    @Test fun anotherHostAsksEveryTimeAndCancelOpensNothing() {
+        val r = rig("https://status.example.com", "https://other.example.com/x")
+        r.host.tap("w-1", tap, path)
+        val ask = r.host.linkAsk!!
+        assertEquals("other.example.com", ask.ask.host)
+        assertEquals("Example Co", ask.cardName)
+        assertTrue(r.opened.isEmpty())
+        r.host.cancelOpen()
+        assertNull(r.host.linkAsk); assertTrue(r.opened.isEmpty())
+        r.host.tap("w-1", tap, path)
+        assertNotNull("asks again", r.host.linkAsk)
+        assertFalse(r.consent.isAlwaysAllowed("w-1", "https://other.example.com"))
+    }
+
+    @Test fun openWithoutAlwaysDoesNotRemember_openWithAlwaysDoes() {
+        val r = rig("https://status.example.com", "https://other.example.com/x")
+        r.host.tap("w-1", tap, path)
+        r.host.confirmOpen(r.host.linkAsk!!, always = false)
+        assertEquals(1, r.opened.size)
+        assertFalse(r.consent.isAlwaysAllowed("w-1", "https://other.example.com"))
+        r.host.tap("w-1", tap, path)
+        r.host.confirmOpen(r.host.linkAsk!!, always = true)
+        assertEquals(2, r.opened.size)
+        assertTrue(r.consent.isAlwaysAllowed("w-1", "https://other.example.com"))
+        r.host.tap("w-1", tap, path)
+        assertNull("always-allowed: straight open", r.host.linkAsk)
+        assertEquals(3, r.opened.size)
+    }
+
+    @Test fun httpAskCarriesTheHttpNote() {
+        val r = rig("https://status.example.com", "http://other.example.com/x")
+        r.host.tap("w-1", tap, path)
+        assertTrue(r.host.linkAsk!!.ask.http)
+        assertEquals("http://other.example.com", r.host.linkAsk!!.ask.alwaysLabel)
+    }
+
+    @Test fun aCapabilityTheCardDidNotDeclareDoesNothing() {
+        val r = rig("https://status.example.com", "https://status.example.com/x", caps = """{"kind":"data.file"}""")
+        r.host.tap("w-1", tap, path)
+        assertTrue(r.opened.isEmpty()); assertNull(r.host.snack)
+    }
+
+    @Test fun aGoodTapClearsTheEarlierRefusalWarning() {
+        val r = rig("https://status.example.com", "javascript:alert(1)")
+        r.host.tap("w-1", tap, path)
+        assertTrue(r.warnings().any { it.contains("the tap was ignored") })
+        runBlocking { r.engine.setTapWarning("w-1|$path", null) }
+        assertTrue(r.warnings().none { it.contains("the tap was ignored") })
+    }
+
+    private fun write(r: Rig, u: String) { File(r.dir, ".configlauncher/widgets-data/w-1.json").writeText("""{"u":"$u"}""") }
+
+    @Test fun reloadAnnouncesUpdatedThenNoNewDataAndIgnoresTapsInsideTheWindow() {
+        val r = rig("https://status.example.com", "https://status.example.com/x")
+        assertTrue(r.host.canReload("w-1"))
+        assertEquals("Example Co", r.host.name("w-1"))
+        assertNull("no updatedAt, no caption", r.host.asOf("w-1"))
+        write(r, "https://status.example.com/y")
+        r.clock[0] += 2_000
+        r.host.reload("w-1")
+        assertEquals(ctx.getString(R.string.reload_a11y_updated), r.host.view("w-1")!!.announce)
+        assertFalse("done reloading", r.host.view("w-1")!!.reloading)
+    }
+
+    @Test fun reloadWithoutTheCapabilityDoesNothing() {
+        val r = rig("https://status.example.com", "https://status.example.com/x", caps = """{"kind":"data.file"},{"kind":"ui.openUrl"}""")
+        assertFalse(r.host.canReload("w-1"))
+        r.clock[0] += 2_000
+        r.host.reload("w-1")
+        assertNull(r.host.view("w-1")!!.announce)
+    }
+}

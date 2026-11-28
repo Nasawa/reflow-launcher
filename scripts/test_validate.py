@@ -432,6 +432,29 @@ class CardReadout(unittest.TestCase):
             self.assertTrue(all("maxLines" not in w for w in V.warnings(tree)), V.warnings(tree))
 
 
+    def test_unknown_icon_warning_sentences(self):
+        card = {"id": "w-1", "type": "card", "requires": 6, "page": "home", "x": 0, "y": 1, "w": 2, "h": 2,
+                "capabilities": [{"kind": "ui.reload"}],
+                "layouts": {"2x2": [{"type": "button", "label": "Go", "icon": "refesh", "tap": {"kind": "ui.reload"}}]}}
+        tree, errs = V.validate(self._raw(card), use_schema=False)
+        self.assertEqual([], errs)
+        self.assertEqual(
+            ['elements[0].layouts.2x2[0].icon: "refesh" isn\'t a built-in icon, so a ring is shown. Use one of the names listed in ux.md §17.14.'],
+            V.warnings(tree),
+        )
+        card["capabilities"] = []
+        card["layouts"] = {"2x2": [{"type": "icon", "name": "refesh"}]}
+        tree, errs = V.validate(self._raw(card), use_schema=False)
+        self.assertEqual([], errs)
+        self.assertEqual(
+            ['elements[0].layouts.2x2[0].name: "refesh" isn\'t a built-in icon, so a ring is shown. Use one of the names listed in ux.md §17.14.'],
+            V.warnings(tree),
+        )
+        card["layouts"] = {"2x2": [{"type": "icon", "name": "refresh"}]}
+        tree, errs = V.validate(self._raw(card), use_schema=False)
+        self.assertEqual([], errs)
+        self.assertTrue(all("built-in icon" not in w for w in V.warnings(tree)), V.warnings(tree))
+
     def test_default_scrim_uses_real_index(self):
         card = {"id": "w-1", "type": "card", "requires": 6, "page": "home", "x": 0, "y": 1, "w": 2, "h": 2,
                 "layers": [{"kind": "picture", "src": "photo.webp"}, {"kind": "content"}],

@@ -257,6 +257,8 @@ add(V,'card-status.json',m(lambda c:(_grid12(c), els(_status)(c))),'valid: reflo
 add(V,'card-usage.json',m(lambda c:(_grid12(c), els(_usage)(c))),'valid: reflow-widgets.md §8.2 M1 Agent usage card at FL_CARDS_READOUT','both','reflow-widgets.md §8.2','#360')
 add(V,'card-header-false-openurl.json',m(els(_card(requires=6, header=False, capabilities=[{'kind':'ui.openUrl'}]))),'valid with a warning: header false is ignored because the card opens links','both','reflow-widgets.md §4.5','#360')
 add(V,'card-header-false-surface-none.json',m(els(_card(requires=6, header=False, surface='none'))),'valid with a warning: surface none cannot pair with header false, default surface is kept','both','reflow-widgets.md §4.5','#360')
+add(V,'card-surface-none-short.json',m(els(_card(requires=6, h=1, surface='none'))),'valid with a warning: surface none needs the header row, a 1-row card has no room, default surface is used','both','ux.md §17.9','#362')
+add(V,'card-below-minspan.json',m(els(_card(requires=4, w=2, h=1, minSpan={'w':3,'h':2}))),'valid with a warning: span below minSpan still renders at its own span','both','ux.md §17.10','#362')
 add(V,'card-auto-scrim.json',m(els(_card(requires=6, layers=[{'kind':'picture','src':'photo.webp'},{'kind':'content'}]))),'valid with a warning: default scrim on a picture directly under content','both','reflow-widgets.md §4.4','#360')
 add(I,'card-readout-requires-4.json',m(els(_card(requires=4, header=False))),'invalid, B2: readout keys need requires 6','kotlin','reflow-widgets.md §12','#360')
 add(I,'card-second-content.json',m(els(_card(requires=6, layers=[{'kind':'content'},{'kind':'content'}]))),'invalid, B2: only one content layer','both','reflow-widgets.md §4.4','#360')

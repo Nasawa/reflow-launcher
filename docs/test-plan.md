@@ -510,6 +510,16 @@ Copy to check (also in ux.md §17.13):
 
 **Release APK:** each shown card is the plain, non-interactive placeholder (TalkBack and tile line as above). A skipped card (`requires` too high, or an unknown kind) still uses `tile_update` (`Update Reflow Launcher to show this`). No Allow sheet, no B9, no Widget permissions in the ⋮ or long-press menu. Debug builds keep the consent tile and live target.
 
+## 22. Live card renderer (#362 RW-2)
+
+Automated (JVM and Robolectric, pinned clock, fake pictures, nothing on the emulator):
+- Pure checks in `card/*Test` (`CardSizingTest`, `CardResolveTest`, `CardChromeTest`, `CardLayersTest`, `CardLinksTest`, `CardContrastTest`): `k`, size classes, role sizes and floors, header and surface rules, layers (default scrim, opacity cap, picture fallback), links (every refused scheme including scheme-relative `//example.com/path`, userinfo, source match, Always-allow, http), contrast, `as of` and stale phrasing. `PureLayerTest` also keeps `card` free of `android` imports.
+- `CardTileTest`: both ux.md §8 examples at 76, 102 and 150 dp cells and font scale 1.0, 1.3 and 2.0 (text stays inside the card); every span from 1×1 to 6×3 at font scale 2.0; stale / fresh / `Reloading…` / below-`minSpan` TalkBack text; the rounded-corner hit test; button tap path; picture loading shows the surface; default fallback; overflow drawn only when the layer asks, clipped to the page, under a neighbour, and with no semantics or taps.
+- `CardHostTest`: refused links (`intent:`, `javascript:`, `file:`, `content:`, `android-app:`, `data:`, `//example.com/path`, userinfo, empty) open nothing and write `status.json`; a source match opens `Intent(ACTION_VIEW, uri)` with only `CATEGORY_BROWSABLE`; another host asks every time; Always-allow is remembered only when ticked; reload announcement.
+- `CardSheetsTest`: long-press sheet title, `as of` caption and `Reload data`; confirm sheet copy, Cancel focus, unticked Always-allow, http note.
+
+Manual (device pass, Grace): the two §8 cards on the second test phone at 320 dp and 411 dp, font scale 2.0, light and dark; a long-press on a picture's overflow ink hits whatever is under it; swipe a page with overflow and watch it move with the page and never cross the title bar, dock or page indicator; TalkBack walks title, summary, tappable nodes and the stale phrase in that order. The emulator screen matrix has no card-specific checks yet (the `cards-large.json` fixture only has L13 size checks).
+
 ## Open questions (v3)
 
 All v3 questions are resolved in A§18.6 (Q-v3-1, -2, -3, -4, -6, -9); the rulings are folded into SK-8, DR-6, LB-2, OU-2, CM-6/CM-22–26 and §13. Remaining unknown: the Secure Folder detection heuristic (SF-A51, pending manual run).

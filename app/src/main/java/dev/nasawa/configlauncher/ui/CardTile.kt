@@ -1,0 +1,314 @@
+package dev.nasawa.configlauncher.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import dev.nasawa.configlauncher.R
+import dev.nasawa.configlauncher.card.CardChrome
+import dev.nasawa.configlauncher.card.CardLayers
+import dev.nasawa.configlauncher.card.CardResolve
+import dev.nasawa.configlauncher.card.CardSizing
+import dev.nasawa.configlauncher.card.CardSpec
+import dev.nasawa.configlauncher.config.Bindings
+import kotlin.math.roundToInt
+
+/** Everything one card draws from, already read from the data file and the clock (the clock is injected, never read here). */
+class CardView(
+    val spec: CardSpec.Spec,
+    val env: Bindings.Env,
+    /** The data file is missing or unreadable: last values stay, ▲ is added (ux.md §17.9 "Data states"). */
+    val problem: Boolean,
+    /** A reload is re-reading the file: the header says `Reloading…`. */
+    val reloading: Boolean = false,
+    /** A polite TalkBack message (`Updated`, `No new data`), or null. */
+    val announce: String? = null,
+)
+
+/** The span under the declared `minSpan` (ux.md §16.5, §17.10): amber outline and ▲, TalkBack `, size may be wrong`. */
+internal fun CardSpec.Spec.belowMinSpan(): Boolean = minSpan?.let { (mw, mh) -> w < mw || h < mh } == true
+
+private fun words(res: android.content.res.Resources) = object : CardResolve.Words {
+    override fun button(label: String) = res.getString(R.string.card_button_a11y, label)
+    override fun list(label: String?, count: Int): String {
+        val items = res.getQuantityString(R.plurals.card_list_items, count, count)
+        return if (label == null) res.getString(R.string.card_list_a11y_unlabelled, items) else res.getString(R.string.card_list_a11y, label, items)
+    }
+    override fun percent(label: String?, percent: Int) =
+        if (label == null) res.getString(R.string.card_percent_a11y_unlabelled, percent) else res.getString(R.string.card_percent_a11y, label, percent)
+    override fun more(n: Int) = res.getQuantityString(R.plurals.card_more_a11y, n, n)
+    override fun hidden(label: String) = res.getString(R.string.card_hidden_a11y, label)
+    override fun nothing() = res.getString(R.string.card_list_empty)
+}
+
+/**
+ * #362 RW-2: one live card (ux.md §17.8, §17.9, reflow-widgets.md §4). Back to front: the card surface (always drawn
+ * first, so it shows while a picture loads or fails), the `layers` in file order with `content` where it is listed, and
+ * above everything the launcher chrome: the title row and the stale ▲, which no layer can cover. The whole tile is
+ * clipped to the card's rounded shape, which is also its hit area.
+ *
+ * [cellDp] is the smaller of the rendered cell width and height in dp (it sets `k`).
+ */
+@Composable
+fun CardTile(
+    view: CardView, cellDp: Float, modifier: Modifier = Modifier,
+    pictures: CardPictures = NoPictures,
+    onLongPress: () -> Unit = {}, onPermissions: () -> Unit = {}, onReload: () -> Unit = {},
+    onTap: (CardSpec.Tap, String) -> Unit = { _, _ -> },
+    appIcon: (String, Int) -> ImageBitmap? = { _, _ -> null },
+    actions: List<CustomAccessibilityAction> = emptyList(),
+) {
+    val spec = view.spec
+    val dark = currentHomeDark()
+    val scheme = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    val res = LocalResources.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val k = CardSizing.k(cellDp.toDouble())
+    val metrics = remember(k, spec.w, spec.h, density.fontScale) { CardMetrics(k, CardSizing.width(spec.w), CardSizing.tall(spec.h), density.fontScale, spec.w, spec.h) }
+    val t = metrics.tokens
+    val header = CardChrome.headerShown(spec)
+    val surface = CardChrome.surface(spec)
+    val look = remember(surface, dark, scheme) { CardLook.of(surface, dark, scheme) }
+    val shape = RoundedCornerShape(t.radiusCard.dp)
+    val name = CardChrome.name(spec, view.env)
+    val fresh = CardChrome.freshness(spec, view.env, view.problem)
+    val staleOnly = stringResource(R.string.card_stale_a11y)
+    val staleSpoken = CardChrome.staleSpoken(fresh, view.env, staleOnly) { res.getString(R.string.card_stale_as_of_a11y, it) }
+    val cue = spec.belowMinSpan()
+    val said = stringResource(R.string.card_a11y, name) + (if (cue) stringResource(R.string.hosted_size_cue_a11y) else "")
+    val layout = CardResolve.chooseLayout(spec.layouts, spec.w, spec.h)
+    val resolved = remember(spec, view.env, layout) { layout?.let { CardResolve.nodes(spec, it.nodes, view.env, words(res)) }.orEmpty() }
+    val summary = spec.summary?.let { Bindings.expand(it, view.env) }?.takeIf { !it.empty && it.text.isNotBlank() }?.text
+    val dropped = remember { mutableStateMapOf<String, Boolean>() }
+    val drawn = remember(spec.layers) { CardSpec.drawnLayers(spec.layers) }
+    val permissions = stringResource(R.string.widget_action_permissions)
+    val reloadLabel = stringResource(R.string.reload_action_a11y)
+
+    val focus = remember { MutableInteractionSource() }
+    val focused by focus.collectIsFocusedAsState()
+    val long by rememberUpdatedState(onLongPress)
+    val keys = remember { CenterKey(onTap = { }, onLong = { long() }) }
+    val nodeEnv = remember(onTap, onLongPress, appIcon) { CardNodeEnv(onTap, { long() }, appIcon) }
+
+    val backdrop = remember(drawn, dark, look) { chromeBackdrop(drawn, dark, look) }
+    CompositionLocalProvider(LocalCardMetrics provides metrics, LocalCardLook provides look, LocalCardNodeEnv provides nodeEnv, LocalDropped provides dropped, LocalCardWords provides words(res)) {
+        Box(
+            modifier.fillMaxSize().clip(shape)
+                .pointerInput(Unit) { detectTapGestures(onLongPress = { long() }) }
+                .then(if (focused) Modifier.focusRing() else Modifier)
+                .onKeyEvent(keys::onKey).focusable(interactionSource = focus)
+                .semantics {
+                    contentDescription = said
+                    onLongClick { long(); true }
+                    customActions = listOf(CustomAccessibilityAction(permissions) { onPermissions(); true }) +
+                        (if (spec.hasReload) listOf(CustomAccessibilityAction(reloadLabel) { onReload(); true }) else emptyList()) + actions
+                },
+        ) {
+            // 1. The card surface, always first.
+            if (look.surfaceColor.alpha > 0f) Box(Modifier.matchParentSize().background(look.surfaceColor))
+            // 2. Layers, in order; `content` where it is listed.
+            drawn.forEachIndexed { i, layer ->
+                when (layer) {
+                    is CardSpec.Layer.Picture -> PictureLayer(view, layer, i, drawn, pictures, dark, rtl, look)
+                    CardSpec.Layer.Content -> ContentLayer(spec, resolved, summary, dropped, header, name, t, metrics, staleCorner = fresh.stale && !(header && spec.h > 1), cue = cue)
+                }
+            }
+            // 3. Chrome, above every layer.
+            if (header && spec.h > 1) HeaderRow(name, fresh, view, staleSpoken, cue, t, backdrop)
+            else if (fresh.stale) StaleCorner(staleSpoken, cue, backdrop)
+            // 4. Size cue.
+            if (cue) SizeCue()
+            view.announce?.let { msg -> Box(Modifier.size(1.dp).semantics { liveRegion = LiveRegionMode.Polite; contentDescription = msg }) }
+        }
+    }
+}
+
+// ---- layers
+
+@Composable
+private fun BoxScope.PictureLayer(view: CardView, p: CardSpec.Layer.Picture, index: Int, drawn: List<CardSpec.Layer>, pictures: CardPictures, dark: Boolean, rtl: Boolean, look: CardLook) {
+    val spec = view.spec
+    val name = CardLayers.pick(p, view.env) { pictures.has(spec.id, it) } ?: return
+    // Loading or failed: nothing is drawn, so the surface shows.
+    val bmp = pictures.bitmap(spec.id, name) ?: return
+    val above = drawn.indexOfFirst { it is CardSpec.Layer.Content }.let { it in 0 until index }
+    val alpha = CardLayers.opacity(p, above).toFloat()
+    val scrim = CardLayers.scrim(drawn, index)
+    Canvas(Modifier.matchParentSize()) {
+        drawPictureArt(bmp, p, alpha, scrim, dark, rtl, look, inCard = true)
+    }
+}
+
+/** Draws [p]'s picture and its scrim. The scrim is a full-card fill (never a gradient), drawn right over the picture. */
+internal fun DrawScope.drawPictureArt(bmp: ImageBitmap, p: CardSpec.Layer.Picture, alpha: Float, scrim: CardLayers.Scrim, dark: Boolean, rtl: Boolean, look: CardLook?, inCard: Boolean) {
+    val place = CardLayers.place(p, size.width.toDouble(), size.height.toDouble(), bmp.width.toDouble(), bmp.height.toDouble(), rtl)
+    val d = place.draw
+    drawImage(bmp, srcOffset = IntOffset.Zero, srcSize = IntSize(bmp.width, bmp.height),
+        dstOffset = IntOffset(d.left.roundToInt(), d.top.roundToInt()), dstSize = IntSize(d.width.roundToInt(), d.height.roundToInt()), alpha = alpha)
+    if (inCard && look != null) {
+        val c: Color? = when (scrim) {
+            CardLayers.Scrim.None -> null
+            CardLayers.Scrim.Default -> if (dark) Color.Black.copy(alpha = CardLayers.SCRIM_DARK.toFloat()) else look.surfaceBase.copy(alpha = CardLayers.SCRIM_LIGHT.toFloat())
+            is CardLayers.Scrim.Custom -> (CardLook.resolve(scrim.color.pick(dark), look.scheme) ?: Color.Black).copy(alpha = scrim.opacity.toFloat())
+        }
+        if (c != null) drawRect(c, Offset.Zero, size)
+    }
+}
+
+@Composable
+private fun BoxScope.ContentLayer(spec: CardSpec.Spec, resolved: List<CardResolve.R>, summary: String?, dropped: Map<String, Boolean>, header: Boolean,
+                                 name: String, t: CardSizing.Tokens, m: CardMetrics, staleCorner: Boolean, cue: Boolean) {
+    val look = LocalCardLook.current
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val titleStyle = cardStyle(CardSizing.Role.Title, look.text)
+    val headerPx = remember(titleStyle, density) { measurer.measure("Ag", titleStyle).size.height }
+    val headerDp = with(density) { headerPx.toDp() }
+    val short = spec.h == 1
+    val top = if (header && !short) t.padCard.dp + headerDp + t.gapS.dp else t.padCard.dp
+    // Headerless / 1-row stale ▲ is 12 dp + 4 dp inset: keep content out of that 16 dp (and the size-cue gutter).
+    val endPad = maxOf(t.padCard.dp, if (staleCorner) 16.dp + (if (cue) 16.dp else 0.dp) else 0.dp)
+    val topPad = maxOf(top, if (staleCorner) 16.dp else 0.dp)
+    // Title stays on the root (`card_a11y`); this region is the summary (or the nodes) plus dropped taps. They are not joined.
+    val res = LocalResources.current
+    val droppedTaps = CardResolve.tappable(resolved).filter { n -> dropped.any { (p, d) -> d && (n.path == p || n.path.startsWith("$p.")) } }
+    val hidden = droppedTaps.mapNotNull { n -> CardResolve.labelOf(n).takeIf { it.isNotBlank() }?.let { res.getString(R.string.card_hidden_a11y, it) } }
+    val region = summary?.let { listOf(it) }.orEmpty().ifEmpty { regionSpoken(resolved) } + hidden
+    val said = region.joinToString(". ")
+    Box(Modifier.matchParentSize().padding(start = t.padCard.dp, end = endPad, bottom = t.padCard.dp, top = topPad)
+        .semantics { contentDescription = said }) {
+        if (short && header) {
+            Row(Modifier.fillMaxSize()) {
+                Text(name, Modifier.weight(0.4f, fill = false).padding(end = t.gap.dp).clearAndSetSemantics { },
+                    style = cardStyle(CardSizing.Role.Caption, look.textSecondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Box(Modifier.weight(1f)) { CardNodes(resolved) }
+            }
+        } else CardNodes(resolved, modifier = Modifier.fillMaxSize())
+    }
+}
+
+// ---- chrome
+
+@Composable
+private fun BoxScope.HeaderRow(name: String, fresh: CardChrome.Freshness, view: CardView, staleSpoken: String?, cue: Boolean, t: CardSizing.Tokens, backdrop: Color) {
+    val look = LocalCardLook.current
+    val m = LocalCardMetrics.current
+    val asOf = fresh.asOf?.let { CardChrome.clock(it, view.env) }
+    Row(
+        Modifier.align(Alignment.TopStart).fillMaxWidth().padding(start = t.padCard.dp, end = t.padCard.dp + (if (cue) 16.dp else 0.dp), top = t.padCard.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(name, Modifier.weight(1f).clearAndSetSemantics { }, style = cardStyle(CardSizing.Role.Title, look.text), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val cap = cardStyle(CardSizing.Role.Caption, look.textSecondary)
+        val right = when {
+            view.reloading -> stringResource(R.string.reload_in_progress)
+            asOf != null && fresh.stale -> stringResource(R.string.card_stale, asOf)
+            asOf != null -> stringResource(R.string.card_as_of, asOf)
+            else -> null
+        }
+        Row(Modifier.padding(start = t.gap.dp).then(if (staleSpoken != null && !view.reloading) Modifier.clearAndSetSemantics { contentDescription = staleSpoken } else Modifier),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (right != null) Text(right, style = cap, maxLines = 1)
+            // No `updatedAt`: a 12 dp dashboard glyph marks it as a widget.
+            else IconGlyph("dashboard", null, look.textSecondary, 12.dp, Modifier.clearAndSetSemantics { })
+            if (fresh.stale) { StaleMark(Modifier.padding(start = t.gapS.dp), against = backdrop) }
+        }
+    }
+}
+
+/** The 12 dp ▲ (reflow-widgets.md §4.5): no text, drawn in the warn colour. */
+@Composable
+internal fun StaleMark(modifier: Modifier = Modifier, against: Color? = null) {
+    val look = LocalCardLook.current
+    val c = look.tone("warn", against)
+    Canvas(modifier.size(12.dp)) {
+        val p = Path().apply { moveTo(size.width / 2, 0f); lineTo(size.width, size.height); lineTo(0f, size.height); close() }
+        drawPath(p, c)
+    }
+}
+
+/** A headerless (or 1-row) card's stale marker: top-end, mirrored in RTL, on the card surface. */
+@Composable
+private fun BoxScope.StaleCorner(spoken: String?, cue: Boolean, backdrop: Color) {
+    val m = LocalCardMetrics.current
+    StaleMark(Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp + (if (cue) 16.dp else 0.dp))
+        .semantics { if (spoken != null) contentDescription = spoken }, against = backdrop)
+}
+
+/** The colour under the chrome: last drawn scrim composited over the card surface, else the surface itself. */
+private fun chromeBackdrop(drawn: List<CardSpec.Layer>, dark: Boolean, look: CardLook): Color {
+    var top: Color? = null
+    drawn.forEachIndexed { i, layer ->
+        if (layer !is CardSpec.Layer.Picture) return@forEachIndexed
+        val c: Color? = when (val scrim = CardLayers.scrim(drawn, i)) {
+            CardLayers.Scrim.None -> null
+            CardLayers.Scrim.Default -> if (dark) Color.Black.copy(alpha = CardLayers.SCRIM_DARK.toFloat()) else look.surfaceBase.copy(alpha = CardLayers.SCRIM_LIGHT.toFloat())
+            is CardLayers.Scrim.Custom -> (CardLook.resolve(scrim.color.pick(dark), look.scheme) ?: Color.Black).copy(alpha = scrim.opacity.toFloat())
+        }
+        if (c != null) top = c
+    }
+    val base = if (look.surfaceColor.alpha > 0f) look.surfaceColor else look.surfaceBase
+    return top?.compositeOver(base) ?: base
+}
+
+@Composable
+private fun BoxScope.SizeCue() {
+    Box(Modifier.matchParentSize().border(2.dp, SizeCueAmber, RoundedCornerShape(12.dp)))
+    Text("▲", color = SizeCueAmber, fontSize = androidx.compose.ui.unit.TextUnit(12f, androidx.compose.ui.unit.TextUnitType.Sp),
+        modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).clearAndSetSemantics { })
+}

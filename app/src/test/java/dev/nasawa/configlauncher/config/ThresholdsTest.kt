@@ -39,4 +39,18 @@ class ThresholdsTest {
         assertEquals("warn", Thresholds.segmentTone(74, 100, entries))
         assertEquals("warn", Thresholds.segmentTone(75, 100, entries))
     }
+
+    @Test fun barUnitToneByPositionTickBoundary() {
+        assertEquals("accent", Thresholds.barUnitTone(true, ticks = true, 74, 100, entries, "error"))
+        assertEquals("warn", Thresholds.barUnitTone(true, ticks = true, 75, 100, entries, "error"))
+        assertEquals("warn", Thresholds.barUnitTone(true, ticks = true, 76, 100, entries, "error"))
+        assertEquals("error", Thresholds.barUnitTone(false, ticks = true, 75, 100, entries, "error"))
+    }
+
+    @Test fun barUnitToneByPositionSegmentBoundary() {
+        assertEquals("accent", Thresholds.barUnitTone(true, ticks = false, 73, 100, entries, "error"))
+        assertEquals("warn", Thresholds.barUnitTone(true, ticks = false, 74, 100, entries, "error"))
+        assertEquals("warn", Thresholds.barUnitTone(true, ticks = false, 75, 100, entries, "error"))
+        assertEquals("error", Thresholds.barUnitTone(false, ticks = false, 74, 100, entries, "error"))
+    }
 }

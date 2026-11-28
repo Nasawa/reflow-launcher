@@ -38,4 +38,10 @@ object Thresholds {
 
     fun segmentTone(index: Int, segments: Int, entries: List<Entry>, default: String = DEFAULT): String =
         tone(segmentPercent(index, segments), entries, default)
+
+    /** The tone of tick or segment [index] when `by` is `"position"`, else the value's tone. */
+    fun barUnitTone(positionTones: Boolean, ticks: Boolean, index: Int, units: Int, entries: List<Entry>, valueTone: String): String =
+        if (!positionTones) valueTone
+        else if (ticks) tickTone(index, units, entries)
+        else segmentTone(index, units, entries)
 }
