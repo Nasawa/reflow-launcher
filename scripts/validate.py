@@ -1301,7 +1301,6 @@ class Bindings:
             return Bindings.MISSING
 
     @staticmethod
-    @staticmethod
     def _medium_date_pattern(loc):
         """CLDR-style FormatStyle.MEDIUM date pattern, matching java.time for common locales."""
         tag = (loc or "en_US").replace("-", "_")
@@ -1323,6 +1322,7 @@ class Bindings:
         }
         return exact.get(tag, by_lang.get(lang, "MMM d, yyyy"))
 
+    @staticmethod
     def _java_pattern(zdt, pattern, loc):
         """A small DateTimeFormatter subset: y M d E a H h k K m and quoted literals."""
         import calendar
