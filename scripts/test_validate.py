@@ -152,6 +152,34 @@ class ThemeInfo(unittest.TestCase):
                       'see "checked on this phone" in .configlauncher/status.json.', out)
 
 
+class CardOpenDrawer(unittest.TestCase):
+    """#364 RW-5: ui.openDrawer, the silent in-launcher tap (mirrors CardOpenDrawerTest.kt)."""
+    def errs(self, caps, tap):
+        card = {"id": "w-1", "type": "card", "requires": 6, "page": "home", "x": 0, "y": 0, "w": 2, "h": 1,
+                "layouts": {"2x1": [{"type": "button", "label": "Apps", "tap": tap}]}}
+        if caps is not None:
+            card["capabilities"] = caps
+        raw = json.dumps({"schemaVersion": 1, "pages": [{"id": "home", "items": []}], "elements": [card]}).encode()
+        return V.validate(raw, use_schema=False)[1]
+
+    def test_optional_boolean_keyboard(self):
+        decl = [{"kind": "ui.openDrawer"}]
+        self.assertEqual([], self.errs(decl, {"kind": "ui.openDrawer"}))
+        self.assertEqual([], self.errs(decl, {"kind": "ui.openDrawer", "keyboard": False}))
+        self.assertEqual(["elements[0].layouts.2x1[0].tap.keyboard: must be true or false"], self.errs(decl, {"kind": "ui.openDrawer", "keyboard": "yes"}))
+        self.assertTrue(any('unknown key "page"' in e for e in self.errs(decl, {"kind": "ui.openDrawer", "page": 2})))
+
+    def test_needs_the_capability(self):
+        self.assertEqual(["elements[0].layouts.2x1[0].tap: ui.openDrawer isn't in this card's capabilities"], self.errs(None, {"kind": "ui.openDrawer"}))
+
+    def test_kinds_message_names_it(self):
+        self.assertEqual(["elements[0].layouts.2x1[0].tap.kind: must be ui.openUrl, ui.openApp, ui.openDrawer or ui.reload"],
+                         self.errs([{"kind": "ui.openDrawer"}], {"kind": "ui.openSettings"}))
+
+    def test_capability_takes_no_fields(self):
+        self.assertTrue(any('unknown key "keyboard"' in e for e in self.errs([{"kind": "ui.openDrawer", "keyboard": True}], {"kind": "ui.openDrawer"})))
+
+
 class CardKinds(unittest.TestCase):
     """#137: the phone skips a card with an unknown capability kind (warning); the script (CI) calls it an error."""
     doc = {"schemaVersion": 1, "pages": [{"id": "home", "items": []}], "elements": [
@@ -166,7 +194,7 @@ class CardKinds(unittest.TestCase):
         self.assertEqual(['elements[0]: capability kind "net.fetch" isn\'t supported by this Reflow Launcher, so the widget was skipped. '
                           'It stays in the file. Update the app, or check the kind for a typo.'], V.warnings(tree))
         _, errs = V.validate(raw, use_schema=False, ci=True)
-        self.assertEqual(['elements[0].capabilities[1].kind: unknown capability "net.fetch". Use data.file, ui.reload, ui.openApp, ui.openUrl.'], errs)
+        self.assertEqual(['elements[0].capabilities[1].kind: unknown capability "net.fetch". Use data.file, ui.reload, ui.openApp, ui.openUrl, ui.openDrawer.'], errs)
 
     def test_cli_rejects_unknown_kind(self):
         with tempfile.TemporaryDirectory() as d:

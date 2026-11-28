@@ -2,9 +2,7 @@ package dev.nasawa.configlauncher.ui
 
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import androidx.core.net.toUri
-import android.os.BatteryManager
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Text
@@ -73,6 +71,9 @@ class CardHost internal constructor(
     var now by mutableStateOf(Instant.EPOCH)
     var ambient by mutableStateOf(CardAmbient(true, null, false, false, null))
 
+    /** `ui.openDrawer`: set by the home screen, which owns the drawer. The argument is the tap's `keyboard` (true unless the file says false). */
+    var openDrawer: (Boolean) -> Unit = {}
+
     var linkAsk by mutableStateOf<LinkAsk?>(null)
         private set
     var snack by mutableStateOf<String?>(null)
@@ -117,6 +118,8 @@ class CardHost internal constructor(
             CardSpec.Tap.Reload -> reload(id)
             is CardSpec.Tap.OpenApp -> context.packageManager.getLaunchIntentForPackage(tap.pkg)?.let { startActivity(it) }
             is CardSpec.Tap.OpenUrl -> link(id, spec, tap.url, path)
+            // #364: the launcher's own drawer; silent, nothing leaves the phone.
+            is CardSpec.Tap.OpenDrawer -> openDrawer(tap.keyboard)
         }
     }
 
@@ -173,23 +176,10 @@ class CardHost internal constructor(
     }
 }
 
-/** Ambient values read off the phone: the 24-hour setting, the sticky battery state and the next alarm. Read on a slow tick, never on the clock. */
-internal fun readAmbient(c: Context): CardAmbient {
-    val b = c.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-    val level = b?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-    val scale = b?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
-    val status = b?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-    val alarm = c.getSystemService(android.app.AlarmManager::class.java)?.nextAlarmClock?.triggerTime?.let { Instant.ofEpochMilli(it) }
-    return CardAmbient(
-        is24Hour = android.text.format.DateFormat.is24HourFormat(c),
-        batteryPercent = if (level >= 0 && scale > 0) level * 100 / scale else null,
-        charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL,
-        full = status == BatteryManager.BATTERY_STATUS_FULL,
-        nextAlarm = alarm,
-    )
-}
+/** The phone's 24-hour setting, read on the slow tick. Battery and next alarm come from [AmbientSources] (#364), not from here. */
+internal fun readIs24Hour(c: Context): Boolean = android.text.format.DateFormat.is24HourFormat(c)
 
-/** How often the home screen refreshes `now` and the ambient values while it is showing: `as of` and stale are minute-precise. */
+/** How often the home screen refreshes `now` and the 24-hour setting while it is showing: `as of` and stale are minute-precise. */
 internal const val CARD_TICK_MS = 30_000L
 
 /**
@@ -223,7 +213,12 @@ fun rememberCardHost(
     // Reading `tick` makes every tick a new `now`.
     @Suppress("UNUSED_EXPRESSION") tick
     host.now = remember(tick, data, config) { clock() }
-    host.ambient = remember(tick) { readAmbient(ctx) }
+    // #364: battery and next alarm are pushed by receivers registered while home is started; a value that didn't change makes no new CardAmbient.
+    val sources = remember(ctx) { AmbientSources(AndroidAmbientPlatform(ctx.applicationContext)) }
+    val values by rememberAmbientValues(sources)
+    host.ambient = remember(tick, values) {
+        CardAmbient(readIs24Hour(ctx), values.batteryPercent, values.charging, values.full, values.nextAlarm)
+    }
     return host
 }
 

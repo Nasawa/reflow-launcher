@@ -1087,6 +1087,35 @@
     "note": "#298"
   },
   {
+    "file": "valid/card-recipes.json",
+    "expect": "valid: the six Reflow Launcher recipes (clock, battery, next alarm, note, At a glance, search bar); ambient tokens and ui.openDrawer need no consent",
+    "layer": "both",
+    "ref": "reflow-widgets.md §9",
+    "note": "#364"
+  },
+  {
+    "file": "valid/card-opendrawer-keyboard-false.json",
+    "expect": "valid: ui.openDrawer with keyboard false (true when left out)",
+    "layer": "both",
+    "ref": "reflow-widgets.md §9, C10",
+    "note": "#364"
+  },
+  {
+    "file": "invalid/card-opendrawer-undeclared.json",
+    "expect": "invalid, B2: a ui.openDrawer tap needs the ui.openDrawer capability",
+    "layer": "kotlin-only",
+    "ref": "reflow-widgets.md §9, C10",
+    "note": "#364",
+    "kotlinOnly": "card-capability-ref"
+  },
+  {
+    "file": "invalid/card-opendrawer-keyboard-text.json",
+    "expect": "invalid, B2: keyboard must be true or false",
+    "layer": "both",
+    "ref": "reflow-widgets.md §9, C10",
+    "note": "#364"
+  },
+  {
     "file": "invalid/appwidget-no-requires.json",
     "expect": "invalid, B2: an appWidget must set requires 5",
     "layer": "both",

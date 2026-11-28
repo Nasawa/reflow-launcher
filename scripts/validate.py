@@ -1543,8 +1543,10 @@ class Card:
     """Card.kt (#137 S3-A + #360 RW-1): dashboard card schema, M1 readout keys at FL_CARDS_READOUT."""
     LEVEL, SINGLE = 4, False
     KEYS = ("id", "type", "requires", "page", "x", "y", "w", "h", "minSpan", "title", "author", "source", "surface", "header", "summary", "layers", "capabilities", "data", "layouts")
-    KINDS = {"data.file": (), "ui.reload": (), "ui.openApp": ("packages",), "ui.openUrl": ()}
-    TAP_KINDS = {"ui.openUrl": ("url",), "ui.openApp": ("package",), "ui.reload": ()}
+    KINDS = {"data.file": (), "ui.reload": (), "ui.openApp": ("packages",), "ui.openUrl": (), "ui.openDrawer": ()}
+    TAP_KINDS = {"ui.openUrl": ("url",), "ui.openApp": ("package",), "ui.reload": (), "ui.openDrawer": ("keyboard",)}
+    # Tap fields that may be left out (#364: `keyboard` on ui.openDrawer, true when absent).
+    TAP_OPTIONAL = {"ui.openDrawer": ("keyboard",)}
     NODES = {"column": ("children",), "row": ("children",), "tile": ("children",),
              "text": ("text", "role", "maxLines", "align", "font", "status"),
              "metric": ("label", "value", "unit", "status", "thresholds"),
@@ -2021,13 +2023,15 @@ class Card:
                 r.err(tp, 'missing required "kind"')
             return
         if kind not in Card.TAP_KINDS:
-            r.err(f"{tp}.kind", "must be ui.openUrl, ui.openApp or ui.reload")
+            r.err(f"{tp}.kind", "must be ui.openUrl, ui.openApp, ui.openDrawer or ui.reload")
             return
         fields = Card.TAP_KINDS[kind]
-        r.keys(o, tp, {"kind", *fields}, list(fields), x_keys=False)
+        r.keys(o, tp, {"kind", *fields}, [f for f in fields if f not in Card.TAP_OPTIONAL.get(kind, ())], x_keys=False)
         if kind not in kinds:
             r.err(tp, f"{kind} isn't in this card's capabilities")
             return
+        if kind == "ui.openDrawer":
+            r.bool(o, "keyboard", tp)
         pk = r.str(o, "package", tp, rx=PKG)
         if pk is not None and pk not in packages:
             r.err(f"{tp}.package", f'"{pk}" isn\'t in the ui.openApp packages')

@@ -108,6 +108,7 @@ Normative kinds (Archimedes; supersede §17.11 sample names):
 |---|---|---|---|
 | `data.file` | *(none — file is always `widgets-data/<elementId>.json`)* | Show | yes |
 | `ui.reload` | *(none)* — tap re-reads this widget's data file | Show | yes |
+| `ui.openDrawer` | *(none)* — tap opens the launcher's own app drawer (#364; silent, no line in the prompt) | Show | yes |
 | `ui.openApp` | package name(s) | Open | yes |
 | `ui.openUrl` | *(none — destination via card `source` + device-local Always allow)* | Open (consent for the kind; off-source taps confirm — Q-D5) | yes |
 | `net.fetch` | exact HTTPS origin(s) | Internet | later stage |
@@ -124,6 +125,7 @@ Prefer **kind-specific keys**, not a generic `targets` array (easier for schema 
 |---|---|
 | `data.file` | *(no fields)* — path derived from element `id` |
 | `ui.reload` | *(no fields)* |
+| `ui.openDrawer` | *(no fields)* — a tap may carry `keyboard` (boolean, default `true`) |
 | `ui.openApp` | `packages` (string array) |
 | `ui.openUrl` | *(no fields)* — `{ "kind": "ui.openUrl" }` only; **no `hosts`** (Q-D5) |
 | `net.fetch` | `origins` (exact `https://host[:port]` or `http://host[:port]`) |
@@ -164,7 +166,7 @@ Decided by Christopher (via Pragma, 2026-10-19). Replaces the #117 `ui.openUrl.h
 
 `net.fetch` `origins` are always full origins (`https://host[:port]` or `http://host[:port]`) and follow the same approve-by-name / no-downgrade / http-disclosure rules (plus TOFU for self-signed — §3).
 
-**Tap actions** on a node: `{ "kind": "ui.openUrl", "url": "…" }` or `{ "kind": "ui.openApp", "package": "…" }`. The element must declare the matching capability (`ui.openUrl` / `ui.openApp` with that package). For `ui.openUrl` the destination rule is the Q-D5 source / confirm model above, not a capability host list.
+**Tap actions** on a node: `{ "kind": "ui.openUrl", "url": "…" }`, `{ "kind": "ui.openApp", "package": "…" }`, `{ "kind": "ui.openDrawer" }` (optional `"keyboard": false`) or `{ "kind": "ui.reload" }`. The element must declare the matching capability (`ui.openUrl` / `ui.openApp` with that package). For `ui.openUrl` the destination rule is the Q-D5 source / confirm model above, not a capability host list.
 
 **Open-tier split (Pragma #116):** `ui.openApp` stays **silent** (installing an app is already a user act). `ui.openUrl` (bare kind) still participates in consent and the approval ceiling **as a kind**: a card that declares it goes through consent on first enable like any new ceiling line. Once allowed, taps to the card's `source` are silent; off-source taps get the **per-tap confirm** + **Always allow this site** (phishing defence lives at tap time, not in a host list). **Q-D5 settled** (Christopher via Pragma, 2026-10-19). Show-tier `data.file` and `ui.reload` stay silent.
 **Never offered** (absent from schema entirely): SMS, calls, contacts, messages, mic, camera, location, VPN/tunnels, run code.

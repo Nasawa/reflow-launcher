@@ -185,4 +185,25 @@ class CardHostTest {
         r.host.reload("w-1")
         assertNull(r.host.view("w-1")!!.announce)
     }
+
+    // ---- #364 RW-5: ui.openDrawer
+
+    @Test fun openDrawerTapAsksTheHomeScreenForTheDrawerWithItsKeyboardFlagAndNothingElse() {
+        val r = rig(null, "", caps = """{"kind":"ui.openUrl"},{"kind":"ui.openDrawer"}""")
+        val asked = mutableListOf<Boolean>()
+        assertNotNull("the card loaded", r.host.spec("w-1"))
+        r.host.openDrawer = { asked += it }
+        r.host.tap("w-1", CardSpec.Tap.OpenDrawer(keyboard = true), "layouts.2x2[0]")
+        r.host.tap("w-1", CardSpec.Tap.OpenDrawer(keyboard = false), "layouts.2x2[0]")
+        assertEquals("the flag goes through as written", listOf(true, false), asked)
+        assertTrue("silent: no intent, no sheet, no snackbar", r.opened.isEmpty() && r.host.linkAsk == null && r.host.snack == null)
+    }
+
+    @Test fun openDrawerWithoutTheCapabilityIsIgnored() {
+        val r = rig(null, "", caps = """{"kind":"ui.openUrl"},{"kind":"data.file"}""")
+        var asked = 0
+        r.host.openDrawer = { asked++ }
+        r.host.tap("w-1", CardSpec.Tap.OpenDrawer(true), "layouts.2x2[0]")
+        assertEquals(0, asked)
+    }
 }

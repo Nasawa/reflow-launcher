@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,12 +32,19 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.drawable.toBitmap
 import dev.nasawa.configlauncher.R
 import dev.nasawa.configlauncher.hosted.WidgetRuntime
+import dev.nasawa.configlauncher.model.RecipeEdits
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** #302 ux.md §16.1: the picker's grouping and search, pure for tests. */
 object WidgetPickerModel {
     data class Group(val pkg: String, val app: String, val rows: List<WidgetRuntime.Pick>)
+
+    /** #364: the `Reflow Launcher` group's recipes that match [query] (its label, the group name, or the recipe's label); all of them when it is empty. */
+    fun recipes(all: List<RecipeEdits.Recipe>, group: String, label: (RecipeEdits.Recipe) -> String, query: String): List<RecipeEdits.Recipe> {
+        val q = query.trim().lowercase()
+        return all.filter { q.isEmpty() || q in group.lowercase() || q in label(it).lowercase() }
+    }
 
     /** Grouped by app (app label order), rows by label; [query] matches the widget or the app label. */
     fun groups(picks: List<WidgetRuntime.Pick>, query: String): List<Group> {
@@ -55,9 +63,16 @@ object WidgetPickerModel {
  */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun WidgetPicker(picks: List<WidgetRuntime.Pick>, onPick: (WidgetRuntime.Pick) -> Unit, onAppInfo: (String) -> Unit, onDismiss: () -> Unit) {
+fun WidgetPicker(
+    picks: List<WidgetRuntime.Pick>, onPick: (WidgetRuntime.Pick) -> Unit, onAppInfo: (String) -> Unit, onDismiss: () -> Unit,
+    /** #364: the ready-made cards, first in the list under `Reflow Launcher`; empty when cards are off. */
+    recipes: List<RecipeEdits.Recipe> = emptyList(), onPickRecipe: (RecipeEdits.Recipe) -> Unit = {},
+) {
     var query by rememberSaveable { mutableStateOf("") }
     val groups = remember(picks, query) { WidgetPickerModel.groups(picks, query) }
+    val group = stringResource(R.string.recipe_group)
+    val labels = recipes.associateWith { stringResource(recipeLabel(it)) }
+    val shownRecipes = remember(recipes, query, group, labels) { WidgetPickerModel.recipes(recipes, group, { labels.getValue(it) }, query) }
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -67,8 +82,12 @@ fun WidgetPicker(picks: List<WidgetRuntime.Pick>, onPick: (WidgetRuntime.Pick) -
                 }
                 OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                     placeholder = { Text(stringResource(R.string.widget_search_hint)) }, singleLine = true)
-                if (groups.isEmpty()) Text(stringResource(R.string.widget_picker_empty), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (groups.isEmpty() && shownRecipes.isEmpty()) Text(stringResource(R.string.widget_picker_empty), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 LazyColumn(Modifier.fillMaxSize()) {
+                    if (shownRecipes.isNotEmpty()) {
+                        stickyHeader(key = "h:recipes") { RecipeHeader(group) }
+                        items(shownRecipes, key = { "recipe:${it.key}" }) { r -> RecipeRow(labels.getValue(r), r, { onPickRecipe(r) }) }
+                    }
                     for (g in groups) {
                         stickyHeader(key = "h:${g.pkg}") { GroupHeader(g) }
                         items(g.rows, key = { "r:${it.pkg}/${it.cls}" }) { p -> PickRow(p, { onPick(p) }, { onAppInfo(p.pkg) }) }
@@ -76,6 +95,34 @@ fun WidgetPicker(picks: List<WidgetRuntime.Pick>, onPick: (WidgetRuntime.Pick) -
                 }
             }
         }
+    }
+}
+
+private fun recipeLabel(r: RecipeEdits.Recipe) = when (r) {
+    RecipeEdits.Recipe.ClockDate -> R.string.recipe_clock
+    RecipeEdits.Recipe.Battery -> R.string.recipe_battery
+    RecipeEdits.Recipe.NextAlarm -> R.string.recipe_alarm
+    RecipeEdits.Recipe.AtAGlance -> R.string.recipe_glance
+    RecipeEdits.Recipe.Note -> R.string.recipe_note
+    RecipeEdits.Recipe.SearchBar -> R.string.recipe_search
+}
+
+@Composable
+private fun RecipeHeader(name: String) {
+    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 16.dp, vertical = 8.dp).semantics { heading() },
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** A recipe row: its label and `w × h`, no preview (the card is drawn live once it is on home). Tap adds it. */
+@Composable
+private fun RecipeRow(label: String, r: RecipeEdits.Recipe, onPick: () -> Unit) {
+    val size = stringResource(R.string.widget_size_chip, r.w, r.h)
+    Row(Modifier.fillMaxWidth().clickable(onClick = onPick).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.width(8.dp))
+        AssistChip(onClick = onPick, label = { Text(size) })
     }
 }
 

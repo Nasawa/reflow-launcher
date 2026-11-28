@@ -1338,11 +1338,26 @@
             "kind"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "Opens the app drawer from the card (silent, no consent). keyboard defaults to true.",
+          "properties": {
+            "kind": {
+              "const": "ui.openDrawer"
+            },
+            "keyboard": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
         }
       ]
     },
     "card": {
-      "description": "Dashboard card (#137 S3-A, feature level 4; M1 readout keys at FL_CARDS_READOUT / 6, #360). Grid-placed, requires 4 or higher; readout keys (surface none/object, layers, header, summary, and the new text/progress/metric/button/color fields) need requires 6 or higher. Capabilities use the stage-3 kinds only: data.file, ui.reload, ui.openApp + packages, and a bare ui.openUrl (taps to source open silently; any other host asks on every tap).",
+      "description": "Dashboard card (#137 S3-A, feature level 4; M1 readout keys at FL_CARDS_READOUT / 6, #360). Grid-placed, requires 4 or higher; readout keys (surface none/object, layers, header, summary, and the new text/progress/metric/button/color fields) need requires 6 or higher. Capabilities use the stage-3 kinds only: data.file, ui.reload, ui.openDrawer, ui.openApp + packages, and a bare ui.openUrl (taps to source open silently; any other host asks on every tap).",
       "type": "object",
       "required": [
         "id",
@@ -1482,6 +1497,14 @@
                 "properties": {
                   "kind": {
                     "const": "ui.openUrl"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "const": "ui.openDrawer"
                   }
                 },
                 "additionalProperties": false

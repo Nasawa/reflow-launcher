@@ -97,6 +97,7 @@ object CardResolve {
         is CardSpec.Tap.OpenUrl -> spec.hasOpenUrl
         is CardSpec.Tap.OpenApp -> "ui.openApp" in spec.kinds && tap.pkg in spec.packages
         CardSpec.Tap.Reload -> spec.hasReload
+        is CardSpec.Tap.OpenDrawer -> "ui.openDrawer" in spec.kinds
     }
 
     /** `status` is `ok`/`warn`/`error`/`none` (a bad value draws no dot). */
