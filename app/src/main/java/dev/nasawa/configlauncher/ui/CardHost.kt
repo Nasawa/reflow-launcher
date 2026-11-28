@@ -202,7 +202,7 @@ internal fun reloadHoldMs(reducedMotion: Boolean, minReloadMs: Long = 400L): Lon
 @Composable
 fun rememberCardHost(
     engine: ConfigEngine, consent: ConsentStore?, config: LauncherConfig,
-    pictures: CardPictures = NoPictures, clock: () -> Instant = Instant::now,
+    pictures: CardPictures? = null, clock: () -> Instant = Instant::now,
 ): CardHost {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
@@ -212,7 +212,12 @@ fun rememberCardHost(
         val job = scope.launch { while (true) { tick++; delay(CARD_TICK_MS) } }
         onPauseOrDispose { job.cancel() }
     }
-    val host = remember(engine, consent, pictures) { CardHost(ctx, scope, engine, consent, pictures = pictures, reducedMotion = { ReducedMotion.on(ctx) }) }
+    // #363: the real pictures unless a caller (a test) brings its own.
+    val cache = remember(engine, scope) { CardPictureCache(scope, engine::readPicture, engine::pictureDecoded) }
+    val folders by engine.pictureFolders.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(cache, folders) { cache.update(folders) }
+    val shown = pictures ?: cache
+    val host = remember(engine, consent, shown) { CardHost(ctx, scope, engine, consent, pictures = shown, reducedMotion = { ReducedMotion.on(ctx) }) }
     host.config = config
     host.snapshots = data
     // Reading `tick` makes every tick a new `now`.

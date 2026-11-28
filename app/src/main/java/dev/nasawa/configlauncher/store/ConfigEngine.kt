@@ -117,6 +117,10 @@ class ConfigEngine(
      * still settled and never cleared. 1.1 removes this when #140 and #141 land.
      */
     private val cardsLive: Boolean = dev.nasawa.configlauncher.BuildConfig.CARDS_LIVE,
+    /** #363: app-private `filesDir/cards/`, where each card's last good data file is kept (never the synced folder). Null in tests that don't need it. */
+    cardsDir: java.io.File? = null,
+    /** #363: how the §4.6 "as of" time is written (the phone's 12/24-hour setting and zone). */
+    private val asOfText: ((Long) -> String)? = null,
 ) {
     private val pending = mutableListOf<Edit>()
 
@@ -803,7 +807,40 @@ class ConfigEngine(
     /** #138: re-emit status.json after the UI changed an approval (Allow, Turn off, Undo, Forget approval). */
     suspend fun consentChanged() = mutex.withLock { pollWidgetsLocked(force = true); emitStatus() }
 
-    private val widgetReader = dev.nasawa.configlauncher.widgetdata.WidgetDataReader(clock)
+    private val widgetReader = dev.nasawa.configlauncher.widgetdata.WidgetDataReader(clock, cardsDir?.let { dev.nasawa.configlauncher.widgetdata.CardSnapshotStore(it) })
+    private val pictures = dev.nasawa.configlauncher.widgetdata.CardPictureFolders()
+    private val _pictureFolders = MutableStateFlow<Map<String, dev.nasawa.configlauncher.widgetdata.CardPictureFolders.Folder>>(emptyMap())
+    /** #363: what each live card's pictures folder lists now, by element id (legal names only), for the renderer. */
+    val pictureFolders: StateFlow<Map<String, dev.nasawa.configlauncher.widgetdata.CardPictureFolders.Folder>> = _pictureFolders
+
+    /** #363: cards allowed on this phone that have picture layers: their folders are listed and the shown files checked. */
+    private fun pictureTargets(): List<dev.nasawa.configlauncher.widgetdata.CardPictureFolders.Target> {
+        val c = statusConfig ?: return emptyList()
+        val allowed = consentReport().filter { it.state == dev.nasawa.configlauncher.consent.Consent.State.Allowed }.associateBy { it.id }
+        return dev.nasawa.configlauncher.consent.Consent.cards(c).mapNotNull { (path, e) ->
+            val id = (e["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return@mapNotNull null
+            if (id !in allowed || dev.nasawa.configlauncher.widgetdata.CardPictureFiles.layers(e).isEmpty()) null
+            else dev.nasawa.configlauncher.widgetdata.CardPictureFolders.Target(id, path, e)
+        }
+    }
+
+    /** The bindings a template `src` resolves against: the card's data (the ambient values only matter to the renderer). */
+    private fun pictureEnv(id: String) = dev.nasawa.configlauncher.config.Bindings.Env(
+        now = java.time.Instant.ofEpochMilli(clock()), zone = java.time.ZoneOffset.UTC, locale = java.util.Locale.ROOT, is24Hour = true,
+        data = widgetReader.snapshots()[id]?.data?.root,
+    )
+
+    /**
+     * #363: read one listed picture of card [id] for the renderer (call off the main thread). Checked for size, format
+     * and pixel size; never writes. Not under the engine's lock: it only reads the source.
+     */
+    fun readPicture(id: String, name: String): dev.nasawa.configlauncher.widgetdata.CardPictureFolders.Read = pictures.read(source, id, name)
+
+    /** #363: the renderer's decode of a picture finished or failed; a failure with nothing to keep adds `warn_image_bad`. */
+    suspend fun pictureDecoded(id: String, name: String, key: String, ok: Boolean, hadLastGood: Boolean) = mutex.withLock {
+        pictures.decoded(id, name, key, ok, hadLastGood)
+        emitStatus()
+    }
     private val _widgetData = MutableStateFlow<Map<String, dev.nasawa.configlauncher.widgetdata.WidgetDataReader.Snapshot>>(emptyMap())
     /** #139: each readable card's last data, by element id. Only cards allowed on this phone that declare `data.file`. */
     val widgetData: StateFlow<Map<String, dev.nasawa.configlauncher.widgetdata.WidgetDataReader.Snapshot>> = _widgetData
@@ -818,9 +855,11 @@ class ConfigEngine(
 
     private fun pollWidgetsLocked(force: Boolean): Boolean {
         if (!cardsLive) return false
-        val changed = widgetReader.poll(source, dataTargets(), force)
-        if (changed) _widgetData.value = widgetReader.snapshots()
-        return changed
+        val dataChanged = widgetReader.poll(source, dataTargets(), force)
+        if (dataChanged) _widgetData.value = widgetReader.snapshots()
+        val picturesChanged = pictures.poll(source, pictureTargets(), ::pictureEnv)
+        if (picturesChanged) _pictureFolders.value = pictures.folders()
+        return dataChanged || picturesChanged
     }
 
     /** #139 `ui.reload`: re-read one card's data file now, if it's allowed and declares `ui.reload` and `data.file`. */
@@ -860,7 +899,7 @@ class ConfigEngine(
             !cardsLive -> statusConfig?.let { dev.nasawa.configlauncher.config.CardPlaceholder.warnings(it) }.orEmpty()
             else -> report.mapNotNull { it.warning }
         }
-        val widgetWarnings = if (result == "ok" && cardsLive) widgetReader.warnings(dataTargets()) else emptyList()
+        val widgetWarnings = if (result == "ok" && cardsLive) widgetReader.warnings(dataTargets(), asOfText ?: dev.nasawa.configlauncher.widgetdata.WidgetDataReader.DEFAULT_AS_OF) + pictures.warnings(pictureTargets(), ::pictureEnv) else emptyList()
         val aw = appWidgets.takeIf { result == "ok" }
         val awConfig = statusConfig
         val appWidgetMap = if (aw != null && awConfig != null) runCatching { aw.states(awConfig) }.getOrNull() else null

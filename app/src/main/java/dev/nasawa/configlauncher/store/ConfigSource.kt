@@ -5,6 +5,9 @@ import java.io.IOException
 /** Cheap change detector: (document id, mtime, size). Equal stamps mean "no need to read". */
 data class Stamp(val docId: String, val lastModified: Long, val size: Long)
 
+/** #363: one regular file in a sidecar folder, as a listing shows it. */
+data class SidecarFile(val name: String, val stamp: Stamp)
+
 /** Where launcher.json lives. Implementations: [LocalFileSource] (app storage), SafSource (picked folder). */
 interface ConfigSource {
     val displayName: String
@@ -46,6 +49,12 @@ interface ConfigSource {
 
     /** #139: cheap change check for a sidecar; null when absent or unknown (the caller then reads). */
     fun sidecarStamp(subdir: String, name: String): Stamp? = null
+
+    /**
+     * #363: the regular files (never folders or links) in `.configlauncher/<subdir>`; [subdir] may be a path such as
+     * `widgets-data/w-usage` that the caller built from a validated element id. Empty when the folder is absent.
+     */
+    fun listSidecar(subdir: String): List<SidecarFile> = emptyList()
 
     /** `.configlauncher/<subdir>/<name>` ([subdir] may be empty); null when absent. */
     fun readSidecar(subdir: String, name: String, maxBytes: Int): ByteArray? = throw UnsupportedOperationException("no folder")

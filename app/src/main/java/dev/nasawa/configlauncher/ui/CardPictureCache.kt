@@ -1,0 +1,197 @@
+package dev.nasawa.configlauncher.ui
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import dev.nasawa.configlauncher.card.CardLayers
+import dev.nasawa.configlauncher.card.CardSpec
+import dev.nasawa.configlauncher.widgetdata.CardPictureFiles
+import dev.nasawa.configlauncher.widgetdata.CardPictureFolders
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/**
+ * #363 RW-3 (reflow-widgets.md §4.4, §4.6): the phone's pictures for live cards.
+ *
+ * - Decodes only a picture that a layer is showing ([want]), down to the size it will be drawn at (a power-of-two
+ *   sample of a file at most 2048 px and 1 MiB), off the main thread ([io]).
+ * - Keeps at most [CardPictureFiles.MAX_FILES] decoded files per card and at most [CardPictureFiles.BUDGET_BYTES] of
+ *   decoded pixels for all of them; the pictures showing are sized to fit, the least recently used others are dropped.
+ * - A file that changes is read again and swapped in when it decodes; a failure keeps the last good bitmap (the card
+ *   doesn't flash empty), and with none to keep the layer is skipped and the engine adds `warn_image_bad`.
+ * - Never writes anywhere. [read] is the engine's checked read; [report] tells the engine a decode finished.
+ */
+@Stable
+class CardPictureCache(
+    private val scope: CoroutineScope,
+    private val read: (cardId: String, name: String) -> CardPictureFolders.Read,
+    private val report: suspend (cardId: String, name: String, key: String, ok: Boolean, hadLastGood: Boolean) -> Unit,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val retryMs: Long = 700L,
+    /** Decodes [bytes] at 1/[sample] size, or null when they can't be decoded. */
+    private val decode: (ByteArray, Int) -> ImageBitmap? = ::decodeSampled,
+) : CardPictures {
+    private data class Key(val card: String, val name: String)
+    private data class Want(val name: String, val layer: CardSpec.Layer.Picture, val w: Int, val h: Int, val rtl: Boolean)
+    private class Loaded(val key: String, val sample: Int, val srcW: Int, val srcH: Int, val bytes: Long)
+
+    /** The listing the engine last published; read in composition so a changed folder redraws. */
+    private var folders by mutableStateOf<Map<String, CardPictureFolders.Folder>>(emptyMap())
+    private val bitmaps = mutableStateMapOf<Key, ImageBitmap>()
+
+    // Guarded by `this`.
+    private val wants = HashMap<Pair<String, Int>, Want>()
+    private val loaded = HashMap<Key, Loaded>()
+    private val dims = HashMap<Key, Pair<Int, Int>>()
+    private val failed = HashMap<Key, String>()
+    private val busy = HashSet<Key>()
+    private val used = HashMap<Key, Long>()
+    private var tick = 0L
+
+    /** The decoded files kept for [card] and their sizes in bytes (tests check the 8-file and 4 MiB caps). */
+    internal fun cached(card: String): Map<String, Long> = synchronized(this) { loaded.filter { it.key.card == card }.mapKeys { it.key.name }.mapValues { it.value.bytes } }
+
+    override fun has(cardId: String, name: String) = folders[cardId]?.files?.containsKey(name) == true
+    override fun bitmap(cardId: String, name: String): ImageBitmap? = bitmaps[Key(cardId, name)]
+
+    /** The engine's newest listing: drop what's gone, and load again whatever changed under a layer that is showing it. */
+    fun update(next: Map<String, CardPictureFolders.Folder>) {
+        folders = next
+        val todo: List<Key>
+        synchronized(this) {
+            for (k in bitmaps.keys.toList()) if (next[k.card]?.files?.containsKey(k.name) != true) drop(k)
+            failed.keys.retainAll { next[it.card]?.files?.containsKey(it.name) == true }
+            todo = wants.entries.map { Key(it.key.first, it.value.name) }.distinct()
+        }
+        todo.forEach(::maybeLoad)
+    }
+
+    override fun want(cardId: String, slot: Int, name: String, layer: CardSpec.Layer.Picture, cardWidthPx: Int, cardHeightPx: Int, rtl: Boolean) {
+        if (cardWidthPx <= 0 || cardHeightPx <= 0) return
+        synchronized(this) { wants[cardId to slot] = Want(name, layer, cardWidthPx, cardHeightPx, rtl) }
+        maybeLoad(Key(cardId, name))
+    }
+
+    override fun release(cardId: String, slot: Int) {
+        synchronized(this) { wants.remove(cardId to slot) }
+    }
+
+    private fun drop(k: Key) { bitmaps.remove(k); loaded.remove(k); used.remove(k); dims.remove(k) }
+
+    /**
+     * The sample each of [card]'s showing pictures is decoded at: first the size its layer draws it at, then, while all
+     * of them together would pass the card's 4 MiB, the largest is halved again. A picture not read yet (its size is
+     * unknown) holds a reserve. It depends only on what the layers ask and the sizes of the files, so a reload to a
+     * new plan always settles.
+     */
+    private fun plan(card: String): Map<Key, Int> {
+        val mine = wants.filter { it.key.first == card }.values.groupBy { it.name }.mapKeys { Key(card, it.key) }.mapValues { it.value.first() }
+        val known = mine.filter { dims.containsKey(it.key) }
+        val unknown = mine.size - known.size
+        val s = HashMap<Key, Int>()
+        val dim = HashMap<Key, Pair<Int, Int>>()
+        for ((k, w) in known) {
+            val (sw, sh) = dims.getValue(k)
+            val place = CardLayers.place(w.layer, w.w.toDouble(), w.h.toDouble(), sw.toDouble(), sh.toDouble(), w.rtl).draw
+            var n = 1
+            while (n < 64 && sw / (n * 2) >= place.width && sh / (n * 2) >= place.height) n *= 2
+            s[k] = n; dim[k] = sw to sh
+        }
+        val room = (CardPictureFiles.BUDGET_BYTES - unknown * RESERVE).coerceAtLeast(MIN_ROOM)
+        while (s.keys.sumOf { bytes(dim.getValue(it).first, dim.getValue(it).second, s.getValue(it)) } > room) {
+            val big = s.keys.filter { s.getValue(it) < 1024 }.maxByOrNull { bytes(dim.getValue(it).first, dim.getValue(it).second, s.getValue(it)) } ?: break
+            s[big] = s.getValue(big) * 2
+        }
+        return s
+    }
+
+    private fun sampleFor(k: Key): Int = plan(k.card)[k] ?: 1
+
+    private fun bytes(w: Int, h: Int, s: Int) = ((w + s - 1) / s).toLong() * ((h + s - 1) / s) * 4
+
+    private fun maybeLoad(k: Key) {
+        val info = folders[k.card]?.files?.get(k.name) ?: return
+        synchronized(this) {
+            if (k in busy || failed[k] == info.key) return
+            val have = loaded[k]
+            // Up to date, unless the plan for the card now wants this one at another sample than the one decoded.
+            if (have != null && have.key == info.key && sampleFor(k) == have.sample) { used[k] = ++tick; return }
+            busy += k
+        }
+        scope.launch(io) { load(k) }
+    }
+
+    private suspend fun load(k: Key) {
+        var done = false
+        try {
+            var attempt = 0
+            while (true) {
+                when (val r = read(k.card, k.name)) {
+                    is CardPictureFolders.Read.Ok -> {
+                        val sample = synchronized(this) { dims[k] = r.probe.width to r.probe.height; sampleFor(k) }
+                        val bmp = decode(r.bytes, sample)
+                        if (bmp == null) { failure(k, r.key); return }
+                        synchronized(this) {
+                            bitmaps[k] = bmp
+                            loaded[k] = Loaded(r.key, sample, r.probe.width, r.probe.height, bmp.width.toLong() * bmp.height * 4)
+                            failed.remove(k); used[k] = ++tick
+                            trim(k.card, k)
+                        }
+                        report(k.card, k.name, r.key, true, true)
+                        done = true
+                        return
+                    }
+                    is CardPictureFolders.Read.Bad -> { failure(k, r.key); return }
+                    CardPictureFolders.Read.Gone -> return
+                    // Changed under the read (or the folder blinked): look again shortly, a few times.
+                    CardPictureFolders.Read.InFlux -> { if (++attempt > RETRIES) return; delay(retryMs) }
+                }
+            }
+        } finally {
+            synchronized(this) { busy -= k }
+            // A newer file or another size may have been asked for while this ran, and this picture's size may have
+            // made the card's other pictures need a coarser sample to stay inside the budget.
+            if (done) {
+                maybeLoad(k)
+                val others = synchronized(this) { wants.entries.filter { it.key.first == k.card && it.value.name != k.name }.map { Key(k.card, it.value.name) }.distinct() }
+                others.forEach(::maybeLoad)
+            }
+        }
+    }
+
+    private suspend fun failure(k: Key, key: String) {
+        val had = synchronized(this) { failed[k] = key; k in bitmaps }
+        report(k.card, k.name, key, false, had)
+    }
+
+    /** At most 8 files and the budget's bytes for [card]: drop the least recently used ones no layer is showing. */
+    private fun trim(card: String, keep: Key) {
+        val active = wants.filter { it.key.first == card }.values.map { it.name }.toSet()
+        fun mine() = loaded.filter { it.key.card == card }
+        while (mine().size > CardPictureFiles.MAX_FILES || mine().values.sumOf { it.bytes } > CardPictureFiles.BUDGET_BYTES) {
+            val victim = mine().keys.filter { it != keep && it.name !in active }.minByOrNull { used[it] ?: 0L } ?: return
+            drop(victim)
+        }
+    }
+
+    private companion object {
+        const val RESERVE = 512L * 1024
+        const val MIN_ROOM = 16L * 1024
+        const val RETRIES = 3
+    }
+}
+
+/** `BitmapFactory` at 1/[sample] size, ARGB_8888 (a sticker keeps its alpha). Null when the bytes won't decode. */
+internal fun decodeSampled(bytes: ByteArray, sample: Int): ImageBitmap? = try {
+    val o = BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1); inPreferredConfig = Bitmap.Config.ARGB_8888 }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)?.asImageBitmap()
+} catch (_: Throwable) { null }

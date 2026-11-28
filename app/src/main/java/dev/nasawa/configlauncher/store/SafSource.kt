@@ -112,18 +112,34 @@ class SafSource(private val resolver: ContentResolver, val treeUri: Uri, private
 
     override fun siblingNames(): List<String> = children(rootDocId).keys.toList()
 
-    override fun sidecarStamp(subdir: String, name: String): Stamp? {
+    /** #363: the docId of `.configlauncher/<subdir>`; [subdir] is a `/` path of folder names found by name, one level at a time. */
+    private fun sidecarDir(subdir: String): String? {
         var dir = children(rootDocId)[".configlauncher"]?.docId ?: return null
-        if (subdir.isNotEmpty()) dir = children(dir)[subdir]?.docId ?: return null
-        return children(dir)[name]?.let { Stamp(it.docId, it.modified, it.size) }
+        for (part in subdir.split('/').filter { it.isNotEmpty() }) {
+            if (part == "." || part == "..") return null
+            val c = children(dir)[part] ?: return null
+            if (c.mime != Document.MIME_TYPE_DIR) return null
+            dir = c.docId
+        }
+        return dir
+    }
+
+    override fun sidecarStamp(subdir: String, name: String): Stamp? {
+        val dir = sidecarDir(subdir) ?: return null
+        return children(dir)[name]?.takeIf { it.mime != Document.MIME_TYPE_DIR }?.let { Stamp(it.docId, it.modified, it.size) }
     }
 
     override fun readSidecar(subdir: String, name: String, maxBytes: Int): ByteArray? {
-        var dir = children(rootDocId)[".configlauncher"]?.docId ?: return null
-        if (subdir.isNotEmpty()) dir = children(dir)[subdir]?.docId ?: return null
-        val child = children(dir)[name] ?: return null
+        val dir = sidecarDir(subdir) ?: return null
+        val child = children(dir)[name]?.takeIf { it.mime != Document.MIME_TYPE_DIR } ?: return null
         if (child.size > maxBytes) throw IOException("$name is larger than ${maxBytes / 1024} KiB")
         return resolver.openInputStream(docUri(child.docId))?.use { it.readCapped(maxBytes) }
+    }
+
+    override fun listSidecar(subdir: String): List<SidecarFile> {
+        val dir = sidecarDir(subdir) ?: return emptyList()
+        return children(dir).filterValues { it.mime != Document.MIME_TYPE_DIR }.toSortedMap()
+            .map { (n, c) -> SidecarFile(n, Stamp(c.docId, c.modified, c.size)) }
     }
 
     override fun writeSidecar(subdir: String, name: String, bytes: ByteArray) {

@@ -94,4 +94,12 @@ object WidgetData {
 
     /** The status.json sentence (Pragma §17.13 `warn_data_missing`, English in code). */
     fun missingWarning(path: String, id: String) = "$path: widgets-data/$id.json is missing or unreadable, so the last values are shown."
+
+    /** reflow-widgets.md §4.6: the file is there but empty, mid-sync or not valid; the last good values stay. */
+    fun unreadableWarning(path: String, id: String, asOf: String) =
+        """$path: the data file for widget "$id" couldn't be read, so the last good values are shown (as of $asOf)."""
+
+    /** §4.6: the same, before there is any good read to keep. */
+    fun unreadableNoValuesWarning(path: String, id: String) =
+        """$path: the data file for widget "$id" couldn't be read, and there are no last good values yet."""
 }

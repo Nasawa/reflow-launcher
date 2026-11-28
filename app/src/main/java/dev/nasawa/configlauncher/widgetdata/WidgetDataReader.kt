@@ -14,9 +14,13 @@ import dev.nasawa.configlauncher.store.Stamp
  *   On the first ever read there are no values, so bindings show `—`.
  * Not thread-safe: the engine calls it under its mutex.
  */
-class WidgetDataReader(private val clock: () -> Long = System::currentTimeMillis) {
-    /** What a card shows: the last good data (null before the first good read) and whether the last read failed. */
-    data class Snapshot(val data: WidgetData.Data?, val problem: Boolean, val readAt: Long)
+class WidgetDataReader(private val clock: () -> Long = System::currentTimeMillis, private val store: CardSnapshotStore? = null) {
+    /**
+     * What a card shows: the last good data (null before the first good read) and whether the last read failed.
+     * [unreadable] is a file that is there but empty, mid-sync, too big or not valid (§4.6), as against missing;
+     * [goodAt] is when the last good values were read (the as-of time when they carry no `updatedAt`).
+     */
+    data class Snapshot(val data: WidgetData.Data?, val problem: Boolean, val readAt: Long, val unreadable: Boolean = false, val goodAt: Long? = null)
 
     /** A card to read: its id and its path in launcher.json (for the warning). */
     data class Target(val id: String, val path: String)
@@ -34,6 +38,7 @@ class WidgetDataReader(private val clock: () -> Long = System::currentTimeMillis
         val before = snapshots()
         val ids = targets.map { it.id }.toSet()
         snapshots.keys.retainAll(ids); stamps.keys.retainAll(ids)
+        store?.retain(ids)
         val anyway = force || (++polls % 5 == 0)
         for (t in targets) read(src, t.id, anyway)
         return snapshots != before
@@ -55,17 +60,46 @@ class WidgetDataReader(private val clock: () -> Long = System::currentTimeMillis
         val prev = snapshots[id]
         val stamp = try { src.sidecarStamp(WidgetData.DIR, name) } catch (_: Exception) { null }
         if (!anyway && prev != null && stamp != null && stamp == stamps[id]) return
-        val parsed = try {
-            src.readSidecar(WidgetData.DIR, name, WidgetData.MAX_BYTES)?.let(WidgetData::parse)
-        } catch (_: Exception) { null }
+        var failed = false
+        val bytes = try { src.readSidecar(WidgetData.DIR, name, WidgetData.MAX_BYTES) } catch (_: Exception) { failed = true; null }
+        val parsed = bytes?.let(WidgetData::parse)
         stamps[id] = stamp
+        val now = clock()
         snapshots[id] = when (parsed) {
-            is WidgetData.Parsed.Ok -> Snapshot(parsed.data, false, clock())
-            else -> Snapshot(prev?.data, true, clock())
+            is WidgetData.Parsed.Ok -> {
+                store?.save(id, bytes, parsed.data.hash)
+                Snapshot(parsed.data, false, now, goodAt = now)
+            }
+            else -> {
+                // §4.6: keep the last good values and their time; after a restart they come from the private copy.
+                val kept = prev?.data?.let { it to prev.goodAt } ?: restored(id)
+                Snapshot(kept?.first, true, now, unreadable = failed || bytes != null, goodAt = kept?.second)
+            }
         }
     }
 
-    /** `warn_data_missing` for every card whose last read failed. */
-    fun warnings(targets: List<Target>): List<String> =
-        targets.filter { snapshots[it.id]?.problem == true }.map { WidgetData.missingWarning(it.path, it.id) }
+    private fun restored(id: String): Pair<WidgetData.Data, Long>? {
+        val (bytes, at) = store?.load(id) ?: return null
+        return (WidgetData.parse(bytes) as? WidgetData.Parsed.Ok)?.let { it.data to at }
+    }
+
+    /**
+     * Cards whose last read failed. A missing file is `warn_data_missing`; a file that is there but can't be read is
+     * the §4.6 sentence, with the last good values' as-of time ([asOfText] formats it) or "no last good values yet".
+     * One line per card while the file stays bad, so once per file until it parses again.
+     */
+    fun warnings(targets: List<Target>, asOfText: (Long) -> String = DEFAULT_AS_OF): List<String> =
+        targets.mapNotNull { t ->
+            val s = snapshots[t.id]?.takeIf { it.problem } ?: return@mapNotNull null
+            when {
+                !s.unreadable -> WidgetData.missingWarning(t.path, t.id)
+                s.data == null -> WidgetData.unreadableNoValuesWarning(t.path, t.id)
+                else -> WidgetData.unreadableWarning(t.path, t.id, asOfText(s.data.updatedAt ?: s.goodAt ?: s.readAt))
+            }
+        }
+
+    companion object {
+        /** `21:06` in the system zone; the app passes the phone's 12/24-hour form. */
+        val DEFAULT_AS_OF: (Long) -> String = { ms -> java.time.format.DateTimeFormatter.ofPattern("HH:mm").format(java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault())) }
+    }
 }

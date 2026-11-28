@@ -25,6 +25,12 @@ class ConfigStore(private val context: Context, private val scope: CoroutineScop
     private val tempJournal = FileTempJournal(File(context.filesDir, "config/saf-temps.txt"))
     val engine = ConfigEngine(currentSource(), LastGoodStore(File(context.filesDir, "config")), scope = scope,
         consent = dev.nasawa.configlauncher.consent.ConsentStore(File(context.filesDir, "consent")),
+        cardsDir = File(context.filesDir, "cards"),
+        asOfText = { ms ->
+            dev.nasawa.configlauncher.card.CardChrome.clock(java.time.Instant.ofEpochMilli(ms), dev.nasawa.configlauncher.config.Bindings.Env(
+                now = java.time.Instant.ofEpochMilli(ms), zone = java.time.ZoneId.systemDefault(), locale = java.util.Locale.getDefault(),
+                is24Hour = android.text.format.DateFormat.is24HourFormat(context)))
+        },
         bindings = widgetHost?.let { dev.nasawa.configlauncher.hosted.WidgetBindings(File(context.filesDir, "widgets"), it) })
         .also { it.askBeforeMerge = prefs.askBeforeMerging }
     val state get() = engine.state

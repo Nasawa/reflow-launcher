@@ -270,6 +270,64 @@ class CardTileTest {
         assertEquals("segments by value", 0 to 4, bar(""""segments":4,""", "value"))
     }
 
+    private class Want(val id: String, val slot: Int, val name: String, val w: Int, val h: Int)
+
+    private class RecordingPictures(val files: Map<String, ImageBitmap?>) : CardPictures {
+        val wants = mutableListOf<Want>()
+        val released = mutableListOf<Pair<String, Int>>()
+        override fun has(cardId: String, name: String) = name in files
+        override fun bitmap(cardId: String, name: String) = files[name]
+        override fun want(cardId: String, slot: Int, name: String, layer: CardSpec.Layer.Picture, cardWidthPx: Int, cardHeightPx: Int, rtl: Boolean) {
+            wants += Want(cardId, slot, name, cardWidthPx, cardHeightPx)
+        }
+        override fun release(cardId: String, slot: Int) { released += cardId to slot }
+    }
+
+    @Test fun theTileTellsTheLoaderWhichPictureShowsAtWhatSizeAndReleasesIt() {
+        // #363: only the showing picture (the template's name) is asked for, with the card's pixel size, and let go with the tile.
+        val rec = RecordingPictures(mapOf("sticker-idle.webp" to null, "sticker-busy.webp" to null))
+        val v = view(usage, CardFixtures.USAGE_DATA)
+        show(v, 200f, 100f, 80f, px1 = true, pictures = rec)
+        rule.waitForIdle()
+        val w = rec.wants.last()
+        assertEquals("w-usage", w.id); assertEquals("sticker-idle.webp", w.name)
+        assertEquals(200 to 100, w.w to w.h)
+        assertTrue("only the showing name", rec.wants.all { it.name == "sticker-idle.webp" })
+        // The value changes idle → busy: the new name is asked for.
+        show(view(usage, CardFixtures.USAGE_DATA.replace("\"idle\"", "\"busy\"")), 200f, 100f, 80f, px1 = true, pictures = rec)
+        rule.waitForIdle()
+        assertEquals("sticker-busy.webp", rec.wants.last().name)
+        // The tile leaves: the layer is released.
+        host { Box {} }
+        assertTrue(rec.released.toString(), rec.released.any { it.first == "w-usage" })
+    }
+
+    @Test fun aLoadedPictureDrawsThroughTheRealCacheAndAFailedOneLeavesTheSurface() {
+        val folder = mapOf("w-usage" to dev.nasawa.configlauncher.widgetdata.CardPictureFolders.Folder(mapOf("sticker-idle.webp" to dev.nasawa.configlauncher.widgetdata.CardPictureFolders.Info(10, "k1"))))
+        val cache = CardPictureCache(
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined),
+            read = { _, _ -> dev.nasawa.configlauncher.widgetdata.CardPictureFolders.Read.Ok(ByteArray(1), "k1",
+                dev.nasawa.configlauncher.widgetdata.CardPictureFiles.Probe.Ok(dev.nasawa.configlauncher.widgetdata.CardPictureFiles.Format.Png, 10, 10)) },
+            report = { _, _, _, _, _ -> }, io = kotlinx.coroutines.Dispatchers.Unconfined,
+            decode = { _, _ -> solid(Color.Red) },
+        )
+        cache.update(folder)
+        val cover = JsonObject(withSpan(usage, 2, 2) + mapOf("layers" to kotlinx.serialization.json.Json.parseToJsonElement(
+            """[{"kind":"picture","src":"sticker-{data:state}.webp","default":"sticker-idle.webp","fit":"cover","scrim":"none"},{"kind":"content"}]""")))
+        show(view(cover, CardFixtures.USAGE_DATA), 200f, 200f, 80f, px1 = true, pictures = cache)
+        rule.waitForIdle()
+        assertTrue("decoded picture drawn", px(4, 100).red > 0.9f && px(4, 100).green < 0.3f)
+        // A card whose only picture can't be shown: the surface, not a blank.
+        val failing = CardPictureCache(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined),
+            read = { _, _ -> dev.nasawa.configlauncher.widgetdata.CardPictureFolders.Read.Bad("k1", "x") }, report = { _, _, _, _, _ -> },
+            io = kotlinx.coroutines.Dispatchers.Unconfined, decode = { _, _ -> null })
+        failing.update(folder)
+        show(view(cover, CardFixtures.USAGE_DATA), 200f, 200f, 80f, px1 = true, pictures = failing)
+        rule.waitForIdle()
+        val c = px(4, 100)
+        assertEquals(teal.red, c.red, 0.02f); assertEquals(teal.green, c.green, 0.02f); assertEquals(teal.blue, c.blue, 0.02f)
+    }
+
     private val teal = Color(0xFF0F6E6E)
 
     @Test fun pictureLoadingOrFailedShowsTheSurface() {
