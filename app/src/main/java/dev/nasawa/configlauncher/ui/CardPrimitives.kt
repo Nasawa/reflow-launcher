@@ -7,6 +7,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.layout.Layout
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -225,7 +226,7 @@ private fun ListView(r: CardResolve.ListR) {
     val density = LocalDensity.current
     val rowPx = remember(bodyStyle, density) { measurer.measure("Ag", bodyStyle).size.height + with(density) { m.tokens.gapS.dp.roundToPx() } }
     val labelPx = remember(capStyle, density) { measurer.measure("Ag", capStyle).size.height }
-    BoxWithConstraints(Modifier.node(r)) {
+    IntrinsicGuard(Modifier.node(r)) { BoxWithConstraints {
         val avail = if (constraints.hasBoundedHeight) constraints.maxHeight else Int.MAX_VALUE
         val roomForRows = if (avail == Int.MAX_VALUE) Int.MAX_VALUE else ((avail - (if (r.label != null) labelPx else 0)) / rowPx).coerceAtLeast(0)
         val cap = r.maxItems ?: Int.MAX_VALUE
@@ -250,7 +251,25 @@ private fun ListView(r: CardResolve.ListR) {
                 if (show < total) Text(stringResource(R.string.card_more, total - show), style = capStyle, maxLines = 1)
             }
         }
-    }
+    } }
+}
+
+/**
+ * A subcomposing child (the list reads its room in dp) can't answer intrinsic questions, and [CardFlow] and the row ask
+ * them. So this wrapper answers for it: no minimum, and as wide as it is let be (a list fills the row or column).
+ */
+@Composable
+private fun IntrinsicGuard(modifier: Modifier, content: @Composable () -> Unit) {
+    Layout(content, modifier, object : androidx.compose.ui.layout.MeasurePolicy {
+        override fun androidx.compose.ui.layout.MeasureScope.measure(measurables: List<androidx.compose.ui.layout.Measurable>, constraints: androidx.compose.ui.unit.Constraints): androidx.compose.ui.layout.MeasureResult {
+            val p = measurables.single().measure(constraints)
+            return layout(p.width, p.height) { p.place(0, 0) }
+        }
+        override fun androidx.compose.ui.layout.IntrinsicMeasureScope.minIntrinsicWidth(measurables: List<androidx.compose.ui.layout.IntrinsicMeasurable>, height: Int) = 0
+        override fun androidx.compose.ui.layout.IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<androidx.compose.ui.layout.IntrinsicMeasurable>, width: Int) = 0
+        override fun androidx.compose.ui.layout.IntrinsicMeasureScope.maxIntrinsicWidth(measurables: List<androidx.compose.ui.layout.IntrinsicMeasurable>, height: Int) = 100_000
+        override fun androidx.compose.ui.layout.IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<androidx.compose.ui.layout.IntrinsicMeasurable>, width: Int) = 0
+    })
 }
 
 // ---- icon

@@ -59,8 +59,14 @@ internal fun CardFlow(vertical: Boolean, gapPx: Int, modifier: Modifier = Modifi
                 val used = visible.sumOf { heightOf(it) } + gapPx * (visible.size - 1).coerceAtLeast(0)
                 if (used <= maxH || !dropOne()) break
             }
-            val gaps = gapPx * (visible.size - 1).coerceAtLeast(0)
-            val fixed = visible.filter { !info[it].flex }.sumOf { heightOf(it) } + gaps
+            var gaps = gapPx * (visible.size - 1).coerceAtLeast(0)
+            var fixed = visible.filter { !info[it].flex }.sumOf { heightOf(it) } + gaps
+            // A flex child (the list) has no minimum, so it is dropped when nothing is left for it.
+            while (maxH != Constraints.Infinity && visible.size > 1 && visible.any { info[it].flex } && maxH - fixed <= 0) {
+                visible.remove(visible.first { info[it].flex })
+                gaps = gapPx * (visible.size - 1).coerceAtLeast(0)
+                fixed = visible.sumOf { heightOf(it) } + gaps
+            }
             val flexes = visible.filter { info[it].flex }
             val spare = if (maxH == Constraints.Infinity) 0 else (maxH - fixed).coerceAtLeast(0)
             val placeables = visible.map { i ->
