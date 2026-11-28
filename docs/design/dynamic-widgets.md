@@ -318,7 +318,7 @@ See answers on [#116](https://github.com/Nasawa/reflow-launcher/pull/116#issueco
 {
   "id": "w-status",
   "type": "card",
-  "requires": 4,
+  "requires": 6,
   "page": "home", "x": 0, "y": 4, "w": 4, "h": 3,
   "minSpan": { "w": 3, "h": 2 },
   "title": "Example Co",

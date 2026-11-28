@@ -144,12 +144,12 @@ Shape in brief:
   git diffs small (encouraged, not required). A reload never triggers a write.
 - **Unknown keys.** Keys starting with `x-` are allowed at the root, on pages and on items, and are kept verbatim (use
   `x-note` for notes). Any other unknown key makes the file invalid, so typos fail loudly instead of being silently dropped.
-- **Elements and the title bar.** Root `elements[]` holds non-app elements. This launcher (feature level 5) knows
+- **Elements and the title bar.** Root `elements[]` holds non-app elements. This launcher (feature level 6) knows
   `titleBar`: one per file, `anchor: "top"`, slots `start` / `center` / `end` with templates such as `{page}`,
   `{time:HH:mm}` or `{date:EEE d MMM}`, and an optional `style`. `pages[].overrides["<id>"]` can change `enabled`,
-  `content` or `style` on one page. Unknown element types and elements whose `requires` is above 5 are skipped with a
+  `content` or `style` on one page. Unknown element types and elements whose `requires` is above 6 are skipped with a
   warning and kept in the file. See [docs/design/title-bar.md](docs/design/title-bar.md).
-- **Dashboard cards.** `type: "card"` (`requires: 4`, grid-placed) is parsed and validated, and its cells stay reserved.
+- **Dashboard cards.** `type: "card"` (grid-placed; `requires: 4`, or `requires: 6` when it uses readout keys) is parsed and validated, and its cells stay reserved.
   Release builds show a plain "Cards arrive in a later version" tile and a `status.json` warning naming the element id
   (no approval prompt). Debug builds keep the consent tile and live target so card rendering work can continue. Drawing
   the card itself is 1.1: see [docs/design/dynamic-widgets.md](docs/design/dynamic-widgets.md). A card whose capability
