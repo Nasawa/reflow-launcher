@@ -845,14 +845,15 @@ class AgentKitDocs(unittest.TestCase):
             self.assertIn(".configlauncher/widgets-data/<card id>/", text)
             self.assertIn("non-admin", text)
             self.assertIn("x-", text)
-            self.assertIn("Cards only show in debug builds for now", text)
-            self.assertIn("Cards arrive in a later version", text)
             self.assertIn("Create `.configlauncher/widgets-data/` first", text)
             self.assertIn("Write the data file before the card", text)
             self.assertIn("files you add (the phone doesn't create them)", text)
+            self.assertNotIn("Cards only show in debug builds", text)  # #378: cards show in every build
+            self.assertNotIn("Cards arrive in a later version", text)
         self.assertIn('auth: [{ "secret": "ha", "as": "bearer" }]', skill)
         self.assertIn("Settings, People, add a non-admin user", skill)
         self.assertIn("anything inside `.configlauncher/` except `widgets-data/`", agents)
+        self.assertIn("create the array if the file doesn't have one", agents)
         self.assertIn("Do commit `.configlauncher/widgets-data/`", (ROOT / "README.md").read_text())
 
 
