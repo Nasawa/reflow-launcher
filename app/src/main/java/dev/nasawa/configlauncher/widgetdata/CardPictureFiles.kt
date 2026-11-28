@@ -174,6 +174,6 @@ object CardPictureFiles {
 
     fun budgetWarning(path: String, layerIndex: Int, dropped: Boolean): String {
         val dest = if (dropped) "this picture isn't shown" else "this picture is shown at lower resolution"
-        return """$path.layers[$layerIndex].picture: pictures go over the 4 MiB decoded-pixel limit, so $dest. Use fewer or smaller pictures."""
+        return """$path.layers[$layerIndex].picture: pictures go over the 4 MiB limit for decoded pictures, so $dest. Use fewer or smaller pictures."""
     }
 }

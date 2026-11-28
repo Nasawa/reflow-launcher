@@ -63,7 +63,7 @@ class CardPicturesTest {
     }
 
     @Test fun nameRules() {
-        for (ok in listOf("sticker.webp", "sticker-idle.webp", "sticker-brain_full.webp", "a.PNG", "a.b.jpeg", "x-1.jpg")) assertTrue(ok, CardPictureFiles.legal(ok))
+        for (ok in listOf("status-ok.webp", "status-idle.webp", "sticker.webp", "sticker-idle.webp", "sticker-brain_full.webp", "a.PNG", "a.b.jpeg", "x-1.jpg")) assertTrue(ok, CardPictureFiles.legal(ok))
         val bad = listOf(".sticker.webp", ".hidden.png", "sticker.webp.tmp", "sticker.png.part", "../x.png", "a/b.png", "a\\b.png", "..png", "x..y.png",
             "sticker-—.webp", "sticker-.svg", "sticker.gif", "sticker", "", " sticker.png", "a".repeat(77) + ".png")
         for (b in bad) assertFalse("'$b'", CardPictureFiles.legal(b))
@@ -154,15 +154,15 @@ class CardPicturesTest {
         assertEquals(CardPictureFolders.Read.Gone, v2.e.readPicture("w-linked", "theirs.png"))
     }
 
-    private val missingSrc = """"layers":[{"kind":"picture","src":"sticker.webp","default":"sticker-idle.webp","scrim":"none"},{"kind":"content"}],"""
+    private val missingSrc = """"layers":[{"kind":"picture","src":"status-ok.webp","default":"status-idle.webp","scrim":"none"},{"kind":"content"}],"""
 
     @Test fun staticLoadWarningsFromTheFolderListing() = runBlocking {
         val v = env(doc(card(layers = missingSrc)))
         v.poll()
         val w = v.warnings()
-        assertTrue(w.toString(), """elements[0].layers[0].src: "sticker.webp" isn't in this card's pictures folder, so the layer was skipped.""" in w)
-        assertTrue(w.toString(), """elements[0].layers[0].default: "sticker-idle.webp" isn't in this card's pictures folder, so the default picture was skipped.""" in w)
-        v.pic("w-usage", "sticker.webp", TestImages.webp(32, 32)); v.pic("w-usage", "sticker-idle.webp", TestImages.webp(32, 32))
+        assertTrue(w.toString(), """elements[0].layers[0].src: "status-ok.webp" isn't in this card's pictures folder, so the layer was skipped.""" in w)
+        assertTrue(w.toString(), """elements[0].layers[0].default: "status-idle.webp" isn't in this card's pictures folder, so the default picture was skipped.""" in w)
+        v.pic("w-usage", "status-ok.webp", TestImages.webp(32, 32)); v.pic("w-usage", "status-idle.webp", TestImages.webp(32, 32))
         v.poll()
         assertTrue(v.warnings().toString(), v.warnings().none { "pictures folder" in it })
     }
@@ -176,49 +176,64 @@ class CardPicturesTest {
     }
 
     @Test fun aTemplateThatResolvesToAMissingOrInvalidNameWarnsOnceAndStaysSticky() = runBlocking {
-        val noDefault = """"layers":[{"kind":"picture","src":"sticker-{data:state}.webp","scrim":"none"},{"kind":"content"}],"""
+        val noDefault = """"layers":[{"kind":"picture","src":"status-{data:state}.webp","scrim":"none"},{"kind":"content"}],"""
         val v = env(doc(card(layers = noDefault)))
-        v.data("w-usage", busy) // sticker-busy.webp isn't there
+        v.data("w-usage", """{"updatedAt":"2026-11-27T21:06:00-07:00","state":"ok"}""") // status-ok.webp isn't there
         v.poll()
-        val missing = """elements[0].layers[0].src: "sticker-busy.webp" isn't in this card's pictures folder, so the layer was skipped."""
-        assertEquals(missing, dev.nasawa.configlauncher.config.Card.imageSrcMissingWarning("elements[0].layers[0]", "sticker-busy.webp", usedDefault = false))
+        val missing = """elements[0].layers[0].src: "status-ok.webp" isn't in this card's pictures folder, so the layer was skipped. Add the file there or fix the name."""
+        assertEquals(missing, dev.nasawa.configlauncher.config.Card.imageSrcMissingWarning("elements[0].layers[0]", "status-ok.webp", usedDefault = false))
         assertTrue(v.warnings().toString(), missing in v.warnings())
-        assertEquals(1, v.warnings().count { "sticker-busy.webp" in it })
+        assertEquals(1, v.warnings().count { "status-ok.webp" in it })
         v.poll() // sticky: the same one line, not a new event on each poll
         assertEquals(listOf(missing), v.warnings().filter { "layers[0].src" in it })
-        v.pic("w-usage", "sticker-busy.webp", TestImages.webp(64, 64)); v.poll()
+        v.pic("w-usage", "status-ok.webp", TestImages.webp(64, 64)); v.poll()
         assertTrue(v.warnings().toString(), v.warnings().none { "layers[0].src" in it })
     }
 
     @Test fun aTemplateThatResolvesToAMissingNameUsesDefaultAndWarns() = runBlocking {
-        val v = env(doc(card()))
-        v.data("w-usage", busy)
-        v.pic("w-usage", "sticker-idle.webp", TestImages.webp(64, 64))
+        val layers = """"layers":[{"kind":"picture","src":"status-{data:state}.webp","default":"status-idle.webp","fit":"fixed","width":0.5,"scrim":"none"},{"kind":"content"}],"""
+        val v = env(doc(card(layers = layers)))
+        v.data("w-usage", """{"updatedAt":"2026-11-27T21:06:00-07:00","state":"ok"}""")
+        v.pic("w-usage", "status-idle.webp", TestImages.webp(64, 64))
         v.poll()
-        val line = """elements[0].layers[0].src: "sticker-busy.webp" isn't in this card's pictures folder, so the default picture was used."""
-        assertEquals(line, dev.nasawa.configlauncher.config.Card.imageSrcMissingWarning("elements[0].layers[0]", "sticker-busy.webp", usedDefault = true))
+        val line = """elements[0].layers[0].src: "status-ok.webp" isn't in this card's pictures folder, so the default picture was used. Add the file there or fix the name."""
+        assertEquals(line, dev.nasawa.configlauncher.config.Card.imageSrcMissingWarning("elements[0].layers[0]", "status-ok.webp", usedDefault = true))
         assertTrue(v.warnings().toString(), line in v.warnings())
         v.poll()
         assertEquals(listOf(line), v.warnings().filter { "layers[0].src" in it })
-        v.pic("w-usage", "sticker-busy.webp", TestImages.webp(64, 64)); v.poll()
+        v.pic("w-usage", "status-ok.webp", TestImages.webp(64, 64)); v.poll()
         assertTrue(v.warnings().toString(), v.warnings().none { "layers[0].src" in it })
     }
 
     @Test fun aTemplateThatResolvesToAnInvalidNameWarns() = runBlocking {
-        val v = env(doc(card()))
-        v.data("w-usage", """{"updatedAt":"2026-11-27T21:06:00-07:00","state":"a b"}""")
-        v.pic("w-usage", "sticker-idle.webp", TestImages.webp(64, 64))
+        // status{data:state}.webp with state " ok" resolves to the invalid name "status ok.webp" (a space).
+        val layers = """"layers":[{"kind":"picture","src":"status{data:state}.webp","default":"status-idle.webp","fit":"fixed","width":0.5,"scrim":"none"},{"kind":"content"}],"""
+        val v = env(doc(card(layers = layers)))
+        v.data("w-usage", """{"updatedAt":"2026-11-27T21:06:00-07:00","state":" ok"}""")
+        v.pic("w-usage", "status-idle.webp", TestImages.webp(64, 64))
         v.poll()
-        val line = """elements[0].layers[0].src: "sticker-a b.webp" isn't a valid picture file name, so the default picture was used."""
-        assertEquals(line, dev.nasawa.configlauncher.config.Card.imageSrcInvalidWarning("elements[0].layers[0]", "sticker-a b.webp", usedDefault = true))
+        val line = """elements[0].layers[0].src: "status ok.webp" isn't a valid picture file name, so the default picture was used. Rename it using only ASCII letters, numbers, dashes, underscores and dots, starting with a letter or number."""
+        assertEquals(line, dev.nasawa.configlauncher.config.Card.imageSrcInvalidWarning("elements[0].layers[0]", "status ok.webp", usedDefault = true))
         assertTrue(v.warnings().toString(), line in v.warnings())
         v.poll()
         assertEquals(listOf(line), v.warnings().filter { "valid picture file name" in it })
+        // Skip variant: same invalid name, no default.
+        val noDef = """"layers":[{"kind":"picture","src":"status{data:state}.webp","scrim":"none"},{"kind":"content"}],"""
+        val v2 = env(doc(card(layers = noDef)))
+        v2.data("w-usage", """{"updatedAt":"2026-11-27T21:06:00-07:00","state":" ok"}""")
+        v2.poll()
+        val skipped = """elements[0].layers[0].src: "status ok.webp" isn't a valid picture file name, so the layer was skipped. Rename it using only ASCII letters, numbers, dashes, underscores and dots, starting with a letter or number."""
+        assertEquals(skipped, dev.nasawa.configlauncher.config.Card.imageSrcInvalidWarning("elements[0].layers[0]", "status ok.webp", usedDefault = false))
+        assertTrue(v2.warnings().toString(), skipped in v2.warnings())
         // A typo'd name that is legal but missing uses the folder sentence, not the invalid-name one.
-        v.data("w-usage", """{"updatedAt":"2026-11-27T21:06:00-07:00","state":"brain_ful"}"""); v.poll()
-        val typo = """elements[0].layers[0].src: "sticker-brain_ful.webp" isn't in this card's pictures folder, so the default picture was used."""
-        assertTrue(v.warnings().toString(), typo in v.warnings())
-        assertTrue(v.warnings().none { "valid picture file name" in it })
+        val typoLayers = """"layers":[{"kind":"picture","src":"status-{data:state}.webp","default":"status-idle.webp","fit":"fixed","width":0.5,"scrim":"none"},{"kind":"content"}],"""
+        val v3 = env(doc(card(layers = typoLayers)))
+        v3.data("w-usage", """{"updatedAt":"2026-11-27T21:06:00-07:00","state":"ok"}""")
+        v3.pic("w-usage", "status-idle.webp", TestImages.webp(64, 64))
+        v3.poll()
+        val typo = """elements[0].layers[0].src: "status-ok.webp" isn't in this card's pictures folder, so the default picture was used. Add the file there or fix the name."""
+        assertTrue(v3.warnings().toString(), typo in v3.warnings())
+        assertTrue(v3.warnings().none { "valid picture file name" in it })
     }
 
     @Test fun aMissingTokenOrUnreadDataFileDoesNotWarnOnTheTemplate() = runBlocking {
@@ -235,14 +250,14 @@ class CardPicturesTest {
     }
 
     @Test fun warnImageBadForBigWrongFormatAndOversizedFiles() = runBlocking {
-        val v = env(doc(card(layers = """"layers":[{"kind":"picture","src":"sticker.webp","scrim":"none"},{"kind":"content"}],""")))
-        val bad = """elements[0].layers[0]: "sticker.webp" can't be shown (too big, or not a PNG, JPEG or WebP), so the layer was skipped."""
+        val v = env(doc(card(layers = """"layers":[{"kind":"picture","src":"status-ok.webp","scrim":"none"},{"kind":"content"}],""")))
+        val bad = """elements[0].layers[0]: "status-ok.webp" can't be shown (too big, or not a PNG, JPEG or WebP), so the layer was skipped."""
         for ((what, bytes) in listOf("5 MiB" to TestImages.webp(10, 10, pad = 5 shl 20), "4000 px" to TestImages.webp(4000, 100),
             "an SVG named .webp" to TestImages.SVG, "a GIF" to TestImages.GIF, "an empty file" to ByteArray(0))) {
-            v.pic("w-usage", "sticker.webp", bytes); v.poll()
+            v.pic("w-usage", "status-ok.webp", bytes); v.poll()
             assertTrue("$what: ${v.warnings()}", bad in v.warnings())
         }
-        v.pic("w-usage", "sticker.webp", TestImages.webp(2048, 2048)); v.poll()
+        v.pic("w-usage", "status-ok.webp", TestImages.webp(2048, 2048)); v.poll()
         assertFalse(v.warnings().toString(), bad in v.warnings())
         for ((n, b) in listOf("a.png" to TestImages.png(100, 100), "a.jpg" to TestImages.jpeg(100, 100), "a.webp" to TestImages.webp(100, 100)))
             v.pic("w-usage", n, b)
@@ -283,43 +298,46 @@ class CardPicturesTest {
     }
 
     @Test fun aBadWriteOverAGoodPictureWarnsThatLastGoodIsKeptAndStaysSticky() = runBlocking {
-        val v = env(doc(card()))
-        v.data("w-usage", idle)
-        v.pic("w-usage", "sticker-idle.webp", TestImages.webp(64, 64)); v.poll()
-        v.e.pictureDecoded("w-usage", "sticker-idle.webp", v.e.pictureFolders.value["w-usage"]!!.files["sticker-idle.webp"]!!.key, ok = true, hadLastGood = true)
-        v.pic("w-usage", "sticker-idle.webp", ByteArray(200)) // mid-sync garbage under the real name
+        val layers = """"layers":[{"kind":"picture","src":"status-{data:state}.webp","scrim":"none"},{"kind":"content"}],"""
+        val v = env(doc(card(layers = layers)))
+        v.data("w-usage", """{"updatedAt":"2026-11-27T21:06:00-07:00","state":"ok"}""")
+        v.pic("w-usage", "status-ok.webp", TestImages.webp(64, 64)); v.poll()
+        v.e.pictureDecoded("w-usage", "status-ok.webp", v.e.pictureFolders.value["w-usage"]!!.files["status-ok.webp"]!!.key, ok = true, hadLastGood = true)
+        v.pic("w-usage", "status-ok.webp", ByteArray(200)) // mid-sync garbage under the real name
         v.poll()
-        val kept = """elements[0].layers[0]: "sticker-idle.webp" can't be shown (too big, or not a PNG, JPEG or WebP), so the last good picture is kept."""
-        assertEquals(kept, dev.nasawa.configlauncher.config.Card.imageKeptWarning("elements[0].layers[0]", "sticker-idle.webp"))
+        val kept = """elements[0].layers[0]: "status-ok.webp" can't be shown (too big, or not a PNG, JPEG or WebP), so the last good picture is kept. Use a smaller PNG, JPEG or WebP file."""
+        assertEquals(kept, dev.nasawa.configlauncher.config.Card.imageKeptWarning("elements[0].layers[0]", "status-ok.webp"))
         assertTrue(v.warnings().toString(), kept in v.warnings())
         assertTrue(v.warnings().none { "so the layer was skipped" in it })
         v.poll() // sticky
-        assertEquals(listOf(kept), v.warnings().filter { "sticker-idle.webp" in it && "can't be shown" in it })
-        // A later good write clears it.
-        v.pic("w-usage", "sticker-idle.webp", TestImages.webp(64, 64)); v.poll()
-        val goodKey = v.e.pictureFolders.value["w-usage"]!!.files["sticker-idle.webp"]!!.key
-        v.e.pictureDecoded("w-usage", "sticker-idle.webp", goodKey, ok = true, hadLastGood = true)
+        assertEquals(listOf(kept), v.warnings().filter { "status-ok.webp" in it && "can't be shown" in it })
+        // A later good write (different size, so the listing key changes) clears it.
+        v.now[0] += 2_000
+        v.pic("w-usage", "status-ok.webp", TestImages.webp(32, 32)); v.poll()
+        val goodKey = v.e.pictureFolders.value["w-usage"]!!.files["status-ok.webp"]!!.key
+        v.e.pictureDecoded("w-usage", "status-ok.webp", goodKey, ok = true, hadLastGood = true)
         assertTrue(v.warnings().toString(), v.warnings().none { "last good picture is kept" in it })
-        // A decode that fails with nothing to keep is warn_image_bad, not kept.
-        v.pic("w-usage", "sticker-busy.webp", TestImages.SVG); v.data("w-usage", busy); v.poll()
-        val info = v.e.pictureFolders.value["w-usage"]!!.files["sticker-busy.webp"]!!
-        v.e.pictureDecoded("w-usage", "sticker-busy.webp", info.key, ok = false, hadLastGood = false)
-        val skipped = """elements[0].layers[0]: "sticker-busy.webp" can't be shown (too big, or not a PNG, JPEG or WebP), so the layer was skipped."""
+        // A different file that never decoded is warn_image_bad, not kept.
+        v.data("w-usage", """{"updatedAt":"2026-11-27T21:06:00-07:00","state":"off"}""")
+        v.pic("w-usage", "status-off.webp", TestImages.SVG); v.poll()
+        val info = v.e.pictureFolders.value["w-usage"]!!.files["status-off.webp"]!!
+        v.e.pictureDecoded("w-usage", "status-off.webp", info.key, ok = false, hadLastGood = false)
+        val skipped = """elements[0].layers[0]: "status-off.webp" can't be shown (too big, or not a PNG, JPEG or WebP), so the layer was skipped."""
         assertTrue(v.warnings().toString(), skipped in v.warnings())
-        assertTrue(v.warnings().none { "sticker-busy.webp" in it && "last good picture is kept" in it })
+        assertTrue(v.warnings().none { "status-off.webp" in it && "last good picture is kept" in it })
     }
 
     @Test fun hadLastGoodOnDecodeSelectsKeptRatherThanSkipped() = runBlocking {
-        val v = env(doc(card(layers = """"layers":[{"kind":"picture","src":"sticker.webp","scrim":"none"},{"kind":"content"}],""")))
-        v.pic("w-usage", "sticker.webp", TestImages.SVG); v.poll()
-        val key = v.e.pictureFolders.value["w-usage"]!!.files["sticker.webp"]!!.key
+        val v = env(doc(card(layers = """"layers":[{"kind":"picture","src":"status-ok.webp","scrim":"none"},{"kind":"content"}],""")))
+        v.pic("w-usage", "status-ok.webp", TestImages.SVG); v.poll()
+        val key = v.e.pictureFolders.value["w-usage"]!!.files["status-ok.webp"]!!.key
         // The header already marked it bad (skipped). Reporting a failure *with* last-good switches to kept.
-        v.e.pictureDecoded("w-usage", "sticker.webp", key, ok = false, hadLastGood = true)
-        val kept = """elements[0].layers[0]: "sticker.webp" can't be shown (too big, or not a PNG, JPEG or WebP), so the last good picture is kept."""
+        v.e.pictureDecoded("w-usage", "status-ok.webp", key, ok = false, hadLastGood = true)
+        val kept = """elements[0].layers[0]: "status-ok.webp" can't be shown (too big, or not a PNG, JPEG or WebP), so the last good picture is kept. Use a smaller PNG, JPEG or WebP file."""
         assertTrue(v.warnings().toString(), kept in v.warnings())
-        assertTrue(v.warnings().none { "sticker.webp" in it && "layer was skipped" in it })
-        v.e.pictureDecoded("w-usage", "sticker.webp", key, ok = false, hadLastGood = false)
-        val skipped = """elements[0].layers[0]: "sticker.webp" can't be shown (too big, or not a PNG, JPEG or WebP), so the layer was skipped."""
+        assertTrue(v.warnings().none { "status-ok.webp" in it && "layer was skipped" in it })
+        v.e.pictureDecoded("w-usage", "status-ok.webp", key, ok = false, hadLastGood = false)
+        val skipped = """elements[0].layers[0]: "status-ok.webp" can't be shown (too big, or not a PNG, JPEG or WebP), so the layer was skipped."""
         assertTrue(v.warnings().toString(), skipped in v.warnings())
         assertTrue(v.warnings().none { "last good picture is kept" in it })
     }
@@ -381,7 +399,7 @@ class CardPicturesTest {
         v.data("w-usage", """{"state":""")
         v.poll()
         assertNull(v.e.widgetData.value["w-usage"]!!.data)
-        assertTrue(v.warnings().toString(), """elements[0]: the data file for widget "w-usage" couldn't be read, and there are no last good values yet, so the card is empty. Check that the file exists and is valid JSON.""" in v.warnings())
+        assertTrue(v.warnings().toString(), """elements[0]: the data file for widget "w-usage" couldn't be read, and there are no last good values yet, so each value shows — until the file can be read. Check that the file exists and is valid JSON.""" in v.warnings())
     }
 
     @Test fun lastGoodSurvivesARestartAndIsNeverRepairedIntoTheFolder() = runBlocking {
@@ -406,8 +424,8 @@ class CardPicturesTest {
         v.pic("w-usage", "sticker-idle.webp", TestImages.webp(64, 64))
         v.poll()
         assertTrue(v.warnings().toString(), v.warnings().none { "4 MiB" in it })
-        val dropped = """elements[0].layers[0].picture: pictures go over the 4 MiB decoded-pixel limit, so this picture isn't shown. Use fewer or smaller pictures."""
-        val coarse = """elements[0].layers[0].picture: pictures go over the 4 MiB decoded-pixel limit, so this picture is shown at lower resolution. Use fewer or smaller pictures."""
+        val dropped = """elements[0].layers[0].picture: pictures go over the 4 MiB limit for decoded pictures, so this picture isn't shown. Use fewer or smaller pictures."""
+        val coarse = """elements[0].layers[0].picture: pictures go over the 4 MiB limit for decoded pictures, so this picture is shown at lower resolution. Use fewer or smaller pictures."""
         assertEquals(dropped, CardPictureFiles.budgetWarning("elements[0]", 0, dropped = true))
         assertEquals(coarse, CardPictureFiles.budgetWarning("elements[0]", 0, dropped = false))
         v.e.setPictureBudgetNotes(listOf(CardPictureFiles.BudgetNote("w-usage", 0, dropped = true)))
@@ -454,13 +472,13 @@ class CardPicturesTest {
     }
 
     @Test fun aPngChunkOverflowIsRememberedAsBadUntilTheFileChanges() = runBlocking {
-        val v = env(doc(card(layers = """"layers":[{"kind":"picture","src":"sticker.webp","scrim":"none"},{"kind":"content"}],""")))
-        v.pic("w-usage", "sticker.webp", TestImages.pngChunkOverflow()); v.poll()
-        val bad = """elements[0].layers[0]: "sticker.webp" can't be shown (too big, or not a PNG, JPEG or WebP), so the layer was skipped."""
+        val v = env(doc(card(layers = """"layers":[{"kind":"picture","src":"status-ok.webp","scrim":"none"},{"kind":"content"}],""")))
+        v.pic("w-usage", "status-ok.webp", TestImages.pngChunkOverflow()); v.poll()
+        val bad = """elements[0].layers[0]: "status-ok.webp" can't be shown (too big, or not a PNG, JPEG or WebP), so the layer was skipped."""
         assertTrue(v.warnings().toString(), bad in v.warnings())
         v.poll(); v.poll()
-        assertEquals(listOf(bad), v.warnings().filter { "sticker.webp" in it })
-        v.pic("w-usage", "sticker.webp", TestImages.webp(32, 32)); v.poll()
+        assertEquals(listOf(bad), v.warnings().filter { "status-ok.webp" in it })
+        v.pic("w-usage", "status-ok.webp", TestImages.webp(32, 32)); v.poll()
         assertTrue(v.warnings().toString(), v.warnings().none { "can't be shown" in it })
     }
 

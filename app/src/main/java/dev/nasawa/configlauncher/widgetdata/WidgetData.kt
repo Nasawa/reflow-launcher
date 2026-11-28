@@ -101,8 +101,8 @@ object WidgetData {
 
     /**
      * §4.6 / Pragma #379: the same, before there is any good read to keep. The card still draws, with `—` for
-     * missing values (not a placeholder tile), so the sentence says the card is empty.
+     * each missing value (not a placeholder tile).
      */
     fun unreadableNoValuesWarning(path: String, id: String) =
-        """$path: the data file for widget "$id" couldn't be read, and there are no last good values yet, so the card is empty. Check that the file exists and is valid JSON."""
+        """$path: the data file for widget "$id" couldn't be read, and there are no last good values yet, so each value shows — until the file can be read. Check that the file exists and is valid JSON."""
 }
