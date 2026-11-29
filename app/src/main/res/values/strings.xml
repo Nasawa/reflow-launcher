@@ -435,4 +435,25 @@
     <string name="secret_forget_confirm">Forget</string>
     <string name="secret_forget_cancel">Cancel</string>
     <string name="secret_forget_a11y">Forget secret %1$s for %2$s</string>
+    <!-- #367 RW-7b secrets.import.json sheet (reflow-widgets.md §6.6, ux.md §17.13; Pragma's exact copy). -->
+    <string name="import_title">Import secrets?</string>
+    <string name="import_body">A file in your config folder wants to add these secrets to this phone. The values stay on the phone, and the file will be deleted.</string>
+    <!-- %1$s = secret name, %2$s = origin -->
+    <string name="import_row">%1$s · %2$s</string>
+    <string name="import_row_replace">Already on this phone. Importing will replace it.</string>
+    <!-- %1$s = existing origin, %2$s = new origin -->
+    <string name="import_row_other_origin">A secret with this name is on this phone for %1$s. That one stays, and importing adds this one for %2$s.</string>
+    <!-- TalkBack only. -->
+    <string name="import_row_a11y">%1$s, %2$s</string>
+    <string name="import_row_replace_a11y">%1$s, %2$s, already on this phone, will be replaced</string>
+    <string name="import_row_other_origin_a11y">%1$s, %2$s, will be added. The one for %3$s stays.</string>
+    <string name="import_footnote">If this folder is synced, a copy of the file may still exist elsewhere.</string>
+    <string name="import_ok">Import and delete file</string>
+    <string name="import_delete">Delete file without importing</string>
+    <string name="import_not_now">Not now</string>
+    <!-- The unreadable-file sheet and the store-failure toast (Pragma). -->
+    <string name="import_unreadable_title">Can\'t read secrets file</string>
+    <string name="import_unreadable_body">The secrets file in your config folder can\'t be read, so nothing was imported. It may still hold secret values, so it\'s safest to delete it.</string>
+    <string name="import_delete_unreadable">Delete file</string>
+    <string name="import_failed_toast">Couldn\'t store the secrets on this phone. Nothing was imported, and the file was kept.</string>
 </resources>

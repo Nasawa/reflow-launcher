@@ -977,6 +977,24 @@ fun HomeScreen(vm: HomeViewModel) {
         bindPending?.takeIf { it.step == dev.nasawa.configlauncher.hosted.BindFlow.Step.EXPLAIN }?.let { p ->
             BindExplainSheet(p.target.label ?: p.target.pkg, onContinue = { widgets.flow.explainContinue() }, onNotNow = { widgets.flow.explainNotNow() })
         }
+        val importState by vm.secretImport.state.collectAsStateWithLifecycle()
+        // A store failure closes the sheet; say so once (the file was kept, so the prompt comes back on the next load).
+        val importFailedToast = stringResource(R.string.import_failed_toast)
+        val toastContext = androidx.compose.ui.platform.LocalContext.current
+        androidx.compose.runtime.LaunchedEffect(Unit) { vm.secretImport.storeFailed.collect { android.widget.Toast.makeText(toastContext, importFailedToast, android.widget.Toast.LENGTH_LONG).show() } }
+        if (importState.rows.isNotEmpty()) {
+            val io = kotlinx.coroutines.Dispatchers.IO
+            SecretImportSheet(importState.rows,
+                onImport = { vm.store.launch { kotlinx.coroutines.withContext(io) { vm.secretImport.importAndDelete() } } },
+                onDelete = { vm.store.launch { kotlinx.coroutines.withContext(io) { vm.secretImport.deleteOnly() } } },
+                onNotNow = { vm.secretImport.notNow() })
+        }
+        else if (importState.unreadablePrompt) {
+            val io = kotlinx.coroutines.Dispatchers.IO
+            SecretImportUnreadableSheet(
+                onDelete = { vm.store.launch { kotlinx.coroutines.withContext(io) { vm.secretImport.deleteUnreadable() } } },
+                onNotNow = { vm.secretImport.notNow() })
+        }
         cards.linkAsk?.let { ask -> LinkConfirmSheet(ask, onOpen = { always -> cards.confirmOpen(ask, always) }, onCancel = cards::cancelOpen) }
         widgetSheet?.let { w ->
             // #362: a live card's sheet is titled with its title (else its id) and captions `as of 08:38`; `Reload` when it declares ui.reload.

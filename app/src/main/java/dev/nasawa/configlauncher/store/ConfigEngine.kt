@@ -896,6 +896,15 @@ class ConfigEngine(
      */
     val keptTemps: StateFlow<List<String>> = _keptTemps.asStateFlow()
 
+    /**
+     * #367: warning lines that come from outside the engine (`warn_secret_import_left` and its kin). Appended to
+     * [warnings] and `status.json` like [ConfigSource.tempWarnings]; [refreshStatus] re-publishes after they change.
+     */
+    @Volatile var extraWarnings: () -> List<String> = { emptyList() }
+
+    /** #367: the extra warnings changed; recompose the Warnings list and status.json (a no-op when nothing differs). */
+    suspend fun refreshStatus() = mutex.withLock { emitStatus() }
+
     private fun refreshKeptTemps() {
         val now = runCatching { source.tempWarnings() }.getOrDefault(emptyList())
         if (now != _keptTemps.value) _keptTemps.value = now
@@ -915,7 +924,7 @@ class ConfigEngine(
         val appWidgetMap = if (aw != null && awConfig != null) runCatching { aw.states(awConfig) }.getOrNull() else null
         val appWidgetWarnings = if (aw != null && awConfig != null) runCatching { aw.warnings(awConfig) }.getOrDefault(emptyList()) else emptyList()
         val warnings = (if (result == "ok") statusWarnings + phoneWarnings() + cardWarnings + widgetWarnings + pictureBudget + tapWarnings.values + appWidgetWarnings else statusWarnings) +
-            source.suppressedNames().map(::suppressedWarning) + source.tempWarnings()
+            source.suppressedNames().map(::suppressedWarning) + source.tempWarnings() + extraWarnings()
         _warnings.value = warnings // the phone's ▲ line; B5 already says the save failed there
         // #334 / #321: agents see the pending phone change that didn't save (hash/result still describe the file).
         val listed = warnings + listOfNotNull(unsaved?.let(::unsavedWarning), conflictWarning().takeIf { _state.value.conflict }, overlap)

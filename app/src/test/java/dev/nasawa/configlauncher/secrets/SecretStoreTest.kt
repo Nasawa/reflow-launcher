@@ -227,6 +227,80 @@ class SecretStoreTest {
         assertFalse(store.isRejected("ha", ha))
     }
 
+    @Test fun markRejectedOnADeadRecordDoesNothing() {
+        store.put("ha", ha, marker)
+        val before = files().single().readBytes()
+        val v = store.version.value
+        cipher.failOpen = true
+        assertFalse(store.markRejected("ha", ha))                    // as has() and isRejected(): a record that can't open is missing
+        assertFalse(store.markRejected("zz", ha))
+        assertArrayEquals(before, files().single().readBytes())      // not rewritten
+        assertEquals(v, store.version.value)                          // no change announced
+        cipher.failOpen = false
+        assertFalse(store.isRejected("ha", ha))                       // the flag was never set
+        assertTrue(store.markRejected("ha", ha)); assertTrue(store.isRejected("ha", ha))
+    }
+
+    // ---- #397 §6.3: a definitively lost key sweeps what it can't open; any other failure keeps the record ----
+
+    @Test fun whenTheKeyIsDefinitivelyGoneTheRecordsItCantOpenAreDeletedAndReadAsMissing() {
+        store.put("ha", ha, marker); store.put("tok", "https://other.example", "t")
+        val v = store.version.value
+        cipher.keyGone = true
+        assertFalse(store.has("ha", ha))                              // reads as missing ...
+        assertEquals(0, files().size)                                 // ... and both dead records were deleted
+        assertNull(store.get("tok", "https://other.example")); assertTrue(store.refs().isEmpty())
+        assertTrue(store.version.value > v)                           // announced, so a card asks again (warn_secret_missing)
+        cipher.keyGone = false
+        assertEquals(SecretStore.PutResult.Saved, store.put("ha", ha, "again"))   // entering it again works
+        assertEquals("again", store.get("ha", ha)?.reveal())
+    }
+
+    @Test fun theSweepHappensOnAnyLookupAndOnRefs() {
+        for (probe in listOf<() -> Unit>({ store.get("ha", ha) }, { store.getForUrl("ha", "$ha/x") }, { store.isRejected("ha", ha) }, { store.markRejected("ha", ha) }, { store.refs() })) {
+            store.put("ha", ha, marker); assertEquals(1, files().size)
+            cipher.keyGone = true; probe()
+            assertEquals(0, files().size)
+            cipher.keyGone = false
+        }
+    }
+
+    @Test fun aNewKeyMadeOnFirstWriteNeverLeavesTheOldRecordsAsLookalikes() {
+        // The alias is gone and the next write would quietly make a new key: the old records are swept first, so nothing stays that the new key can't open.
+        store.put("ha", ha, marker); store.put("tok", ha, "t")
+        cipher.keyGone = true
+        assertEquals(SecretStore.PutResult.Saved, store.put("new", ha, "n"))
+        assertEquals(listOf("new"), store.refs().map { it.name })
+        assertEquals(1, files().size)
+        // And the same through putAll.
+        cipher.keyGone = true
+        assertEquals(SecretStore.BatchResult.Saved, store.putAll(listOf(SecretStore.Item("a", ha, "x"), SecretStore.Item("b", ha, "y"))))
+        assertEquals(listOf("a", "b"), store.refs().map { it.name }); assertEquals(2, files().size)
+    }
+
+    @Test fun anyOtherOpenFailureKeepsTheRecordAndIsMissingOnlyForThatAttempt() {
+        store.put("ha", ha, marker)
+        val before = files().single().readBytes()
+        cipher.failOpen = true                                        // a transient or locked Keystore, not a lost key
+        assertFalse(store.has("ha", ha)); assertNull(store.get("ha", ha)); assertTrue(store.refs().isEmpty()); assertFalse(store.markRejected("ha", ha))
+        assertArrayEquals(before, files().single().readBytes())      // still there, untouched
+        cipher.failOpen = false
+        assertEquals(marker, store.get("ha", ha)?.reveal())           // the next attempt opens it
+    }
+
+    @Test fun aTamperedRecordIsKeptNotSweptBecauseTheKeyIsNotLost() {
+        store.put("ha", ha, marker)
+        val f = files().single(); val b = f.readBytes(); b[b.size - 1] = (b[b.size - 1].toInt() xor 1).toByte(); f.writeBytes(b)
+        assertNull(store.get("ha", ha)); assertFalse(store.has("ha", ha))
+        assertEquals(1, files().size)
+    }
+
+    @Test fun aKeyThatIsNotGoneNeverSweepsAnything() {
+        store.put("ha", ha, marker)
+        store.put("tok", ha, "t"); store.get("ha", ha); store.refs(); store.has("tok", ha)
+        assertEquals(2, files().size)
+    }
+
     @Test fun aRecordUnderTheWrongKeyIsNotListedEither() {
         store.put("ha", ha, marker)
         val f = files().single()

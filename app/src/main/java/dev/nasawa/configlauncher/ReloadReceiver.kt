@@ -24,6 +24,7 @@ class ReloadReceiver : BroadcastReceiver() {
                 val r = withTimeoutOrNull(8_000) { app.store.engine.reloadForAgent() } ?: dev.nasawa.configlauncher.store.ReloadOutcome.TIMEOUT
                 pending.resultCode = r.code
                 pending.resultData = r.word
+                runCatching { app.secretImport.check() } // #367: RELOAD looks for secrets.import.json too
             } finally { pending.finish() }
         }
     }

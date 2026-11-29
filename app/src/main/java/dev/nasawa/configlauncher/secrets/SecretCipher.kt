@@ -1,6 +1,7 @@
 package dev.nasawa.configlauncher.secrets
 
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -17,9 +18,20 @@ interface SecretCipher {
     /** Seals [plain]. Throws [SecretStoreException] (never carrying [plain]) when it can't. */
     fun seal(plain: ByteArray, aad: ByteArray): ByteArray
 
-    /** The plain bytes, or null on any failure: a bad tag, another [aad], a lost key. Fails closed, never throws. */
+    /**
+     * The plain bytes, or null on any other failure: a bad tag, another [aad], a transient or locked Keystore. Fails
+     * closed. Throws [KeyLostException] only when the key is **definitively gone**, so the store can delete what it
+     * will never open again (§6.3); anything less leaves the record where it is.
+     */
+    @Throws(KeyLostException::class)
     fun open(sealed: ByteArray, aad: ByteArray): ByteArray?
+
+    /** True when no key exists any more (the alias is missing), so every record sealed before is unopenable. A fault reads as false. */
+    fun keyIsGone(): Boolean
 }
+
+/** The wrapping key is definitively gone: its alias is missing, or it was permanently invalidated. Carries no detail. */
+class KeyLostException : Exception("the Keystore key is gone")
 
 /** A store or cipher failure. The message never holds a secret value, a name or an origin. */
 class SecretStoreException(message: String) : Exception(message)
@@ -27,13 +39,22 @@ class SecretStoreException(message: String) : Exception(message)
 /**
  * AES-256-GCM with a key in the `AndroidKeyStore`, not extractable and used only through this class. The key is made
  * on first use, so building one touches nothing (JVM tests and app start stay free of the Keystore). No user-auth
- * gate: the launcher must fetch in the background. Keystore errors (a key the device lost, a provider fault) surface
- * as a failed [seal] or a null [open], and the secret then reads as missing, so the user is asked again.
+ * gate: the launcher must fetch in the background. A key that is definitively gone (the alias is missing, or
+ * `KeyPermanentlyInvalidatedException`) makes [open] throw [KeyLostException]; any other Keystore error is a failed
+ * [seal] or a null [open], and the secret reads as missing for that attempt only.
  */
 class KeystoreCipher(private val alias: String = ALIAS) : SecretCipher {
-    private fun key(): SecretKey {
+    /** The key if it exists; never makes one. Null when the alias is missing (definitive loss). */
+    private fun existingKey(): SecretKey? {
         val ks = KeyStore.getInstance(PROVIDER).apply { load(null) }
-        (ks.getKey(alias, null) as? SecretKey)?.let { return it }
+        if (!ks.containsAlias(alias)) return null
+        return ks.getKey(alias, null) as? SecretKey
+    }
+
+    /** For sealing: the key, made on first use (the store has swept what the old one sealed, see [SecretStore]). */
+    private fun key(): SecretKey {
+        existingKey()?.let { return it }
+        val ks = KeyStore.getInstance(PROVIDER).apply { load(null) }
         val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
@@ -58,13 +79,20 @@ class KeystoreCipher(private val alias: String = ALIAS) : SecretCipher {
         if (sealed.isEmpty()) null else {
             val n = sealed[0].toInt() and 0xff
             if (n != IV_BYTES || sealed.size <= 1 + n) null else {
+                val k = existingKey() ?: throw KeyLostException()          // the alias is missing: definitive
                 val c = Cipher.getInstance(TRANSFORM)
-                c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, sealed, 1, n))
+                c.init(Cipher.DECRYPT_MODE, k, GCMParameterSpec(TAG_BITS, sealed, 1, n))
                 c.updateAAD(aad)
                 c.doFinal(sealed, 1 + n, sealed.size - 1 - n)
             }
         }
-    } catch (_: Exception) { null }
+    } catch (e: KeyLostException) { throw e
+    } catch (_: KeyPermanentlyInvalidatedException) { throw KeyLostException()   // definitive too
+    } catch (_: Exception) { null }                                              // anything else: keep the record, missing for now
+
+    override fun keyIsGone(): Boolean = try {
+        !KeyStore.getInstance(PROVIDER).apply { load(null) }.containsAlias(alias)
+    } catch (_: Exception) { false }
 
     companion object {
         const val PROVIDER = "AndroidKeyStore"

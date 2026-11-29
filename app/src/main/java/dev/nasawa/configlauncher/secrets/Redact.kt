@@ -41,8 +41,8 @@ object Redact {
         return "$scheme://$host$port${u.rawPath.orEmpty()}"
     }
 
-    /** A host with an optional numeric port, or a bracketed IPv6 literal with one. Nothing else may stand where the host goes. */
-    private val HOST_PORT = Regex("^(?:[A-Za-z0-9._~%-]+|\\[[0-9A-Fa-f:.]+])(?::[0-9]{1,5})?$")
+    /** A host with an optional numeric port, or a bracketed IPv6 literal with one. Nothing else may stand where the host goes (no `%`: a percent-escape here could hide a secret, and a real host has none). */
+    private val HOST_PORT = Regex("^(?:[A-Za-z0-9._~-]+|\\[[0-9A-Fa-f:.]+])(?::[0-9]{1,5})?$")
 
     /**
      * After the last `@` is dropped, what is left up to the first `/` must be a host with an optional numeric port.

@@ -18,6 +18,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private val graph = app as ConfigLauncherApp
     val apps = graph.apps
     val store = graph.store
+    /** #367: the `secrets.import.json` prompt. */
+    val secretImport = graph.secretImport
     /** #300: hosted widgets (providers, tiles, status). */
     val widgets = graph.widgets
     private val installed = MutableStateFlow<List<InstalledApp>>(emptyList())

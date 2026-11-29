@@ -24,8 +24,13 @@ FAKE_ADB = r'''#!/usr/bin/env bash
 #   BOOT_POLLS=n      `getprop sys.boot_completed` says 0 for the first n polls
 #   PM_MISSING=n|always  `pm path` finds nothing for the first n calls ("always": never)
 #   PM_DROPPED=1      `pm path` finds nothing until a second `install` (the package was dropped; a reinstall brings it back)
+#   HANG_ON="<text>" a call whose args contain it hangs (until timeout kills it) after HANG_SKIP (default 0) earlier matches have passed, HANG_TIMES (default 1) times
 echo "adb $*" >> "$FAKE_DIR/calls.txt"
 args="$*"
+if [ -n "${HANG_ON:-}" ] && [[ "$args" == *"$HANG_ON"* ]]; then
+  hn=$(cat "$FAKE_DIR/hangs.txt" 2>/dev/null || echo 0); echo $((hn + 1)) > "$FAKE_DIR/hangs.txt"
+  if [ "$hn" -ge "${HANG_SKIP:-0}" ] && [ "$hn" -lt $(( ${HANG_SKIP:-0} + ${HANG_TIMES:-1} )) ]; then exec python3 -c "import time; time.sleep(120)"; fi
+fi
 bump() { n=$(cat "$FAKE_DIR/$1" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_DIR/$1"; echo "$n"; }
 if [ -n "${FAIL_ON:-}" ] && [[ "$args" == *"$FAIL_ON"* ]] && [[ "$args" != *"-t 400"* ]]; then
   n=$(cat "$FAKE_DIR/fails.txt" 2>/dev/null || echo 0)
@@ -211,6 +216,32 @@ class EmulatorSmoke(unittest.TestCase):
         self.assertEqual(4, sum(c.startswith("adb push") for c in calls))   # the seed went on twice
         self.assertLess(max(i for i, c in enumerate(calls) if c.startswith("adb install")),
                         min(i for i, c in enumerate(calls) if "am start" in c))
+
+    def test_every_adb_call_of_the_seed_is_bounded(self):
+        src = (SCRIPTS / "emulator-smoke.sh").read_text()
+        body = src.split("seed() {", 1)[1].split("\n}\n", 1)[0]
+        lines = [l for l in body.splitlines() if "adb push" in l or "adb shell" in l]
+        self.assertEqual(2, len(lines))
+        for line in lines:
+            self.assertIn('timeout "$SMOKE_SEED_TIMEOUT" adb ', line)
+
+    def test_an_adb_push_that_hangs_during_the_reseed_is_bounded(self):
+        # The reinstall works, then the reseed's push goes quiet (the first two pushes are the initial seed).
+        r = self.run_smoke(PM_DROPPED="1", SMOKE_READY_TRIES="4", HANG_ON="push smoke", HANG_SKIP="2", SMOKE_SEED_TIMEOUT="2")
+        self.assertEqual(0, r.returncode, r.stdout + r.stderr)          # it didn't hang the (60 s) harness, and the run goes on
+        self.assertIn("INFRA: reseeding after the reinstall failed (exit 124)", r.stderr)
+        self.assertNotIn("TEST FAILURE", r.stderr)
+
+    def test_an_adb_shell_that_hangs_during_the_reseed_is_bounded(self):
+        r = self.run_smoke(PM_DROPPED="1", SMOKE_READY_TRIES="4", HANG_ON="mkdir -p", HANG_SKIP="1", SMOKE_SEED_TIMEOUT="2")
+        self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+        self.assertIn("INFRA: reseeding after the reinstall failed (exit 124)", r.stderr)
+
+    def test_an_adb_that_hangs_on_the_first_seed_is_infra_exit_124(self):
+        r = self.run_smoke(HANG_ON="push smoke", SMOKE_SEED_TIMEOUT="2")
+        self.assertEqual(124, r.returncode, r.stdout + r.stderr)
+        self.assertIn("INFRA: seeding", r.stderr)
+        self.assertNotIn("TEST FAILURE", r.stderr)
 
     def test_a_package_that_never_comes_back_is_infra_not_a_test_failure(self):
         r = self.run_smoke(PM_MISSING="always", SMOKE_READY_TRIES="2")
