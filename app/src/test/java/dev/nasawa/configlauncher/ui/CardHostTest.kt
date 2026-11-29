@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.nasawa.configlauncher.R
 import dev.nasawa.configlauncher.card.CardSpec
+import dev.nasawa.configlauncher.config.Bindings
 import dev.nasawa.configlauncher.consent.ConsentStore
 import dev.nasawa.configlauncher.store.ConfigEngine
 import dev.nasawa.configlauncher.store.LastGoodStore
@@ -205,5 +206,22 @@ class CardHostTest {
         r.host.openDrawer = { asked++ }
         r.host.tap("w-1", CardSpec.Tap.OpenDrawer(true), "layouts.2x2[0]")
         assertEquals(0, asked)
+    }
+
+    @Test fun theRealPluggedValueReachesTheCardEnv() {
+        val r = rig(null, "")
+        fun battery(percent: Int, charging: Boolean, full: Boolean, plugged: Boolean) {
+            r.host.ambient = CardAmbient(true, percent, charging, full, plugged, null)
+        }
+        battery(82, charging = false, full = false, plugged = true)
+        assertTrue("plugged=true must arrive, not a hard-coded false", r.host.env("w-1").plugged)
+        assertEquals("not charging", Bindings.batteryState(r.host.env("w-1")))
+        battery(82, charging = false, full = false, plugged = false)
+        assertFalse(r.host.env("w-1").plugged)
+        assertEquals("", Bindings.batteryState(r.host.env("w-1")))
+        // The rest of the ambient values still arrive with it.
+        battery(14, charging = true, full = false, plugged = true)
+        val e = r.host.env("w-1")
+        assertEquals(14, e.batteryPercent); assertTrue(e.charging); assertFalse(e.full); assertTrue(e.plugged)
     }
 }

@@ -478,6 +478,39 @@ class CardPicturesTest {
         assertEquals("status-ok.webp", v.showing("w-usage", stateSrc, stateDefault, okData))
     }
 
+    @Test fun aTemplateThatResolvesToTheDefaultsOwnNameAndCannotBeDecodedIsSkipped() = runBlocking {
+        val v = env(doc(card(layers = stateLayers)))
+        val idleData = """{"updatedAt":"2026-11-27T21:06:00-07:00","state":"idle"}"""
+        v.data("w-usage", idleData)
+        // The resolved name is the default's own name, and that file is not decodable: there is no other picture to use.
+        v.pic("w-usage", "status-idle.webp", TestImages.SVG)
+        v.poll()
+        val skipped = Card.imageSrcDecodeWarning("elements[0].layers[0]", "status-idle.webp", usedDefault = false)
+        assertTrue(v.warnings().toString(), skipped in v.warnings())
+        assertTrue(v.warnings().toString(), v.warnings().none { "default picture was used" in it })
+        assertNull(v.showing("w-usage", stateSrc, stateDefault, idleData))
+        // The agent fixes the file: the line clears and the picture shows.
+        v.pic("w-usage", "status-idle.webp", TestImages.webp(64, 64)); v.poll()
+        assertTrue(v.warnings().toString(), v.warnings().none { "can't be shown" in it })
+        assertEquals("status-idle.webp", v.showing("w-usage", stateSrc, stateDefault, idleData))
+    }
+
+    @Test fun aPartFileNeverTriggersTheDecodeWarning() = runBlocking {
+        val v = env(doc(card(layers = stateLayers)))
+        v.data("w-usage", okData)
+        // Garbage in a .part beside a missing resolved name: only the missing-file sentence, never "can't be shown".
+        v.pic("w-usage", "status-ok.webp.part", ByteArray(200))
+        v.pic("w-usage", "status-idle.webp", TestImages.webp(64, 64))
+        v.poll()
+        assertTrue(v.warnings().toString(), v.warnings().none { "can't be shown" in it })
+        assertTrue(v.warnings().toString(), v.warnings().any { "status-ok.webp" in it && "isn't in this card's pictures folder" in it })
+        // And beside a good resolved file.
+        v.pic("w-usage", "status-ok.webp", TestImages.webp(64, 64)); v.poll()
+        assertTrue(v.warnings().toString(), v.warnings().none { "can't be shown" in it || "status-ok.webp" in it })
+        assertEquals("status-ok.webp", v.showing("w-usage", stateSrc, stateDefault, okData))
+        assertEquals(CardPictureFolders.Read.Gone, v.e.readPicture("w-usage", "status-ok.webp.part"))
+    }
+
     @Test fun aFixedSrcThatCannotBeDecodedStaysOnWarnImageBadAndDoesNotFallBack() = runBlocking {
         val layers = """"layers":[{"kind":"picture","src":"status-ok.webp","default":"status-idle.webp","scrim":"none"},{"kind":"content"}],"""
         val v = env(doc(card(layers = layers)))

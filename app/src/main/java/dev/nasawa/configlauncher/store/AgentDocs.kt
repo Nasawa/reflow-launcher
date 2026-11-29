@@ -28,6 +28,7 @@ object AgentDocs {
         "0f7dd857595abc19628b1eb85626ea490a82ace008a6d9aeecd2ad32da7dfdf2",   // #346 follow-up: re-read to confirm your change survived
         "e23ca47c505c9414169c06a099a25051bb946283d5ef2b9e2dd97ae0052ba956",   // #365 RW-6: dashboard cards, widgets-data, temp-then-rename
         "c6cc66359cdd7c41150ea53a713d3c55d97ade81ee53a3dc454a2129c8e29ceb",   // #365 follow-up: cards only show in debug builds for now
+        "a68963ad4c7c4a632cd1a28380ea4e6a9a81bf7a03a3d2a33a69bd3a3fb4eb94",   // #378 RW-13: cards show in release builds; create the root elements array if missing
     )
 
     enum class Outcome { WROTE, UPDATED, UP_TO_DATE, USER_CHANGED, USER_DELETED, OFF, FAILED }

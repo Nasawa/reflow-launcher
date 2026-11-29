@@ -156,6 +156,26 @@ class AmbientSourcesTest {
         assertEquals("low wins over not charging", "low", Bindings.batteryState(env()))
     }
 
+    @Test fun anIntentWithNoPluggedExtraReadsAsUnplugged() {
+        val p = Fake(); val s = AmbientSources(p); s.start()
+        // A real battery intent always carries EXTRA_PLUGGED, but a missing one must default to 0: not plugged.
+        fun send(status: Int) = p.live.getValue(Intent.ACTION_BATTERY_CHANGED)(Intent(Intent.ACTION_BATTERY_CHANGED)
+            .putExtra(BatteryManager.EXTRA_LEVEL, 82).putExtra(BatteryManager.EXTRA_SCALE, 100).putExtra(BatteryManager.EXTRA_STATUS, status))
+        fun env(): Bindings.Env = s.values.value.let { v ->
+            Bindings.Env(now = at, zone = java.time.ZoneId.of("America/Denver"), locale = Locale.US, is24Hour = true,
+                batteryPercent = v.batteryPercent, charging = v.charging, full = v.full, plugged = v.plugged, nextAlarm = v.nextAlarm)
+        }
+        send(BatteryManager.BATTERY_STATUS_DISCHARGING)
+        assertEquals(82, s.values.value.batteryPercent)
+        assertFalse("no EXTRA_PLUGGED is unplugged", s.values.value.plugged)
+        assertEquals("", Bindings.batteryState(env()))
+        send(BatteryManager.BATTERY_STATUS_CHARGING)
+        assertFalse("charging status alone does not set plugged", s.values.value.plugged)
+        assertTrue(s.values.value.charging)
+        assertEquals("charging", Bindings.batteryState(env()))
+        s.stop()
+    }
+
     @Test fun startReadsTheStickyBatteryAtOnceBeforeAnyDelivery() {
         val p = Fake()
         p.sticky = Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_LEVEL, 63).putExtra(BatteryManager.EXTRA_SCALE, 100)

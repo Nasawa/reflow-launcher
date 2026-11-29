@@ -111,12 +111,6 @@ class ConfigEngine(
     val consent: dev.nasawa.configlauncher.consent.ConsentStore? = null,
     /** #299: device-local appWidget bindings, settled after every successful load (never after a B2). */
     val bindings: dev.nasawa.configlauncher.hosted.WidgetBindings? = null,
-    /**
-     * #257: debug (default) keeps consent and live-card behaviour. Release builds pass false so cards
-     * get a placeholder tile and a "not shown in this version" warning. Approvals in [consent] are
-     * still settled and never cleared. 1.1 removes this when #140 and #141 land.
-     */
-    private val cardsLive: Boolean = dev.nasawa.configlauncher.BuildConfig.CARDS_LIVE,
     /** #363: app-private `filesDir/cards/`, where each card's last good data file is kept (never the synced folder). Null in tests that don't need it. */
     cardsDir: java.io.File? = null,
     /** #363: how the §4.6 "as of" time is written (the phone's 12/24-hour setting and zone). */
@@ -872,7 +866,6 @@ class ConfigEngine(
     suspend fun pollWidgets(force: Boolean = false) = mutex.withLock { if (pollWidgetsLocked(force)) emitStatus() }
 
     private fun pollWidgetsLocked(force: Boolean): Boolean {
-        if (!cardsLive) return false
         val dataChanged = widgetReader.poll(source, dataTargets(), force)
         if (dataChanged) _widgetData.value = widgetReader.snapshots()
         val picturesChanged = pictures.poll(source, pictureTargets(), ::pictureEnv)
@@ -914,10 +907,9 @@ class ConfigEngine(
         val report = if (result == "ok") consentReport() else emptyList()
         val cardWarnings = when {
             result != "ok" -> emptyList()
-            !cardsLive -> statusConfig?.let { dev.nasawa.configlauncher.config.CardPlaceholder.warnings(it) }.orEmpty()
             else -> report.mapNotNull { it.warning }
         }
-        val widgetWarnings = if (result == "ok" && cardsLive) widgetReader.warnings(dataTargets(), asOfText ?: dev.nasawa.configlauncher.widgetdata.WidgetDataReader.DEFAULT_AS_OF) + pictures.warnings(pictureTargets(), ::pictureEnv) else emptyList()
+        val widgetWarnings = if (result == "ok") widgetReader.warnings(dataTargets(), asOfText ?: dev.nasawa.configlauncher.widgetdata.WidgetDataReader.DEFAULT_AS_OF) + pictures.warnings(pictureTargets(), ::pictureEnv) else emptyList()
         val aw = appWidgets.takeIf { result == "ok" }
         val awConfig = statusConfig
         val appWidgetMap = if (aw != null && awConfig != null) runCatching { aw.states(awConfig) }.getOrNull() else null
@@ -927,9 +919,7 @@ class ConfigEngine(
         _warnings.value = warnings // the phone's ▲ line; B5 already says the save failed there
         // #334 / #321: agents see the pending phone change that didn't save (hash/result still describe the file).
         val listed = warnings + listOfNotNull(unsaved?.let(::unsavedWarning), conflictWarning().takeIf { _state.value.conflict }, overlap)
-        // Release builds still record each card's stored state, but drop the "waiting for approval" sentence
-        // so it doesn't contradict the "isn't shown in this version" warning.
-        val consentMap = if (consent == null) null else report.associate { it.id to (it.state.key to if (cardsLive) it.warning else null) }
+        val consentMap = if (consent == null) null else report.associate { it.id to (it.state.key to it.warning) }
         val key = "$result|$hash|$statusRevision|${errors.hashCode()}|${listed.hashCode()}|$backupError|$conflictFiles|$consentMap|$appWidgetMap"
         if (key == lastStatusKey) return
         try {
