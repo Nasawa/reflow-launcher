@@ -744,7 +744,7 @@
     "note": "#79"
   },
   {
-    "file": "valid/titlebar-requires-7.json",
+    "file": "valid/titlebar-requires-8.json",
     "expect": "valid with a warning: requires above the feature level skips the bar (kept verbatim, unknown keys allowed)",
     "layer": "both",
     "ref": "title-bar.md §6",
@@ -1165,5 +1165,201 @@
     "ref": "native-widgets.md §2.3",
     "note": "#298",
     "kotlinOnly": "cell-outside-grid"
+  },
+  {
+    "file": "valid/card-fetch-ha.json",
+    "expect": "valid: reflow-widgets.md §5 sources, a bearer secret for Home Assistant and a query secret",
+    "layer": "both",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "valid/card-fetch-origin-spellings.json",
+    "expect": "valid: https://ha.example:443/ and https://HA.EXAMPLE are one canonical origin",
+    "layer": "both",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "valid/card-fetch-header-caps.json",
+    "expect": "valid: eight headers and a 1024-byte value are accepted, no warning",
+    "layer": "both",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "valid/card-fetch-header-multibyte.json",
+    "expect": "valid: 512 two-byte characters are exactly 1024 UTF-8 bytes",
+    "layer": "both",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "valid/card-fetch-auth-twice.json",
+    "expect": "valid with a warning: bearer plus a raw Authorization header skips only that source",
+    "layer": "both",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "valid/card-fetch-header-name-twice.json",
+    "expect": "valid with a warning: two auth entries name x-api-key and X-Api-Key, so the source is skipped",
+    "layer": "both",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "valid/card-fetch-query-twice.json",
+    "expect": "valid with a warning: a query name set by two auth entries skips the source",
+    "layer": "both",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "valid/card-fetch-query-in-url.json",
+    "expect": "valid with a warning: the declared query name is already in the url, so the source is not used",
+    "layer": "both",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "valid/card-fetch-headers-9.json",
+    "expect": "valid with a warning: a ninth header skips the source",
+    "layer": "both",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "valid/card-fetch-header-1025.json",
+    "expect": "valid with a warning: a 1025-byte header value skips the source",
+    "layer": "both",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "valid/card-fetch-header-multibyte-1026.json",
+    "expect": "valid with a warning: 513 two-byte characters are 1026 UTF-8 bytes, over the cap",
+    "layer": "both",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "valid/card-fetch-header-template.json",
+    "expect": "valid with a warning: a template in a header value skips the source",
+    "layer": "both",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "valid/card-fetch-header-secret-ref.json",
+    "expect": "valid with a warning: a secret reference in a header value skips the source",
+    "layer": "both",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "invalid/card-fetch-requires-6.json",
+    "expect": "invalid, B2: net.fetch and data.sources need requires 7",
+    "layer": "kotlin",
+    "ref": "reflow-widgets.md §3 C9",
+    "note": "#366"
+  },
+  {
+    "file": "invalid/card-fetch-secret-unlisted.json",
+    "expect": "invalid, B2: the auth secret is not listed in the net.fetch capability",
+    "layer": "kotlin",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "invalid/card-fetch-reserved-header-auth.json",
+    "expect": "invalid, B2: Cookie is a reserved header name in auth",
+    "layer": "kotlin",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "invalid/card-fetch-reserved-header-proxy.json",
+    "expect": "invalid, B2: any Proxy-* header name is reserved",
+    "layer": "kotlin",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "invalid/card-fetch-reserved-header-headers.json",
+    "expect": "invalid, B2: a reserved header name in headers is refused like one in auth",
+    "layer": "kotlin",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "invalid/card-fetch-url-template.json",
+    "expect": "invalid, B2: a source url must be fixed text",
+    "layer": "kotlin",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "invalid/card-fetch-url-secret-ref.json",
+    "expect": "invalid, B2: a secret reference in the url is refused; secrets go in auth",
+    "layer": "kotlin",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "invalid/card-fetch-url-other-origin.json",
+    "expect": "invalid, B2: the url origin must be one of the net.fetch origins",
+    "layer": "kotlin",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "invalid/card-fetch-origin-path.json",
+    "expect": "invalid, B2: an origin has no path",
+    "layer": "both",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "invalid/card-fetch-origin-userinfo.json",
+    "expect": "invalid, B2: an origin has no userinfo",
+    "layer": "both",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "invalid/card-fetch-bearer-name.json",
+    "expect": "invalid, B2: bearer takes no name",
+    "layer": "kotlin",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "invalid/card-fetch-header-no-name.json",
+    "expect": "invalid, B2: a header auth entry needs a name",
+    "layer": "kotlin",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "invalid/card-fetch-sources-no-capability.json",
+    "expect": "invalid, B2: data.sources needs a net.fetch capability",
+    "layer": "kotlin",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "invalid/card-fetch-sources-7.json",
+    "expect": "invalid, B2: at most 6 sources",
+    "layer": "both",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
+  },
+  {
+    "file": "invalid/card-fetch-auth-5.json",
+    "expect": "invalid, B2: at most 4 auth entries",
+    "layer": "both",
+    "ref": "reflow-widgets.md §5",
+    "note": "#366"
   }
 ]

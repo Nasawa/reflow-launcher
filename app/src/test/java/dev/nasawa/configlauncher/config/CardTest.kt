@@ -23,15 +23,15 @@ class CardTest {
         assertTrue(errors(doc(card().replace("\"requires\":4,", ""))).contains("elements[0]: missing required \"requires\""))
         assertTrue(errors(doc(card().replace("\"requires\":4", "\"requires\":3"))).contains("elements[0].requires: a card needs feature level 4 or higher"))
         // Above the level: skipped like any element, cells kept.
-        assertEquals(1, Elements.warnings(ok(doc(card().replace("\"requires\":4", "\"requires\":7") .replace("\"layouts\"", "\"future\":1,\"layouts\"")))).size)
+        assertEquals(1, Elements.warnings(ok(doc(card().replace("\"requires\":4", "\"requires\":8") .replace("\"layouts\"", "\"future\":1,\"layouts\"")))).size)
     }
 
     @Test fun unknownCapabilityKindSkipsTheCardWithAWarning() {
-        val c = ok(doc(card(""","capabilities":[{"kind":"data.file"},{"kind":"net.fetch","origins":["https://x.org"]}]""")))
-        assertEquals(listOf("elements[0]: capability kind \"net.fetch\" isn't supported by this Reflow Launcher, so the widget was skipped. It stays in the file. Update the app, or check the kind for a typo."), Elements.warnings(c))
+        val c = ok(doc(card(""","capabilities":[{"kind":"data.file"},{"kind":"phone.sms"}]""")))
+        assertEquals(listOf("elements[0]: capability kind \"phone.sms\" isn't supported by this Reflow Launcher, so the widget was skipped. It stays in the file. Update the app, or check the kind for a typo."), Elements.warnings(c))
         assertTrue(Elements.shown(c).isEmpty())
         assertEquals(4, Elements.reserved(c, "home").size)   // cells kept
-        assertTrue("net.fetch" in ConfigCodec.encode(c))      // kept verbatim
+        assertTrue("phone.sms" in ConfigCodec.encode(c))      // kept verbatim
     }
 
     @Test fun qd5BareOpenUrlAndSource() {

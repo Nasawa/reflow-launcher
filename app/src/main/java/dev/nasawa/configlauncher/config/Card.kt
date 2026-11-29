@@ -5,7 +5,9 @@ import kotlinx.serialization.json.*
 /**
  * The `card` element: feature level 4 (#137 S3-A) plus M1 readout keys at [Elements.FL_CARDS_READOUT] (#360 RW-1).
  * Schema, codec and validation only: drawing is #362, file/picture loading is #363, formatter and threshold
- * evaluation is #361, and `net.fetch` / `data.sources` / `auth` are M2.
+ * evaluation is #361. M2 keys (#366 RW-7 schema step) are at [Elements.FL_FETCH]: the `net.fetch` capability (`origins`,
+ * `secrets`), `data.sources[]`, each source's `auth[]` and `headers`. Only the schema and its load rules are here: the
+ * fetch client is RW-8 and the secret store is RW-7's next PR.
  *
  * - Grid-placed (`page`, `x`, `y`, `w`, `h`), `requires` 4 or higher (level 3 is retired; `appWidget` is level 5).
  *   A card that uses any readout key needs `requires` at least [Elements.FL_CARDS_READOUT].
@@ -27,7 +29,14 @@ object Card : Elements.ElementType {
 
     val KEYS = listOf("id", "type", "requires", "page", "x", "y", "w", "h", "minSpan", "title", "author", "source", "surface", "header", "summary", "layers", "capabilities", "data", "layouts")
     /** Stage-3 capability kinds and their fields (§4 "Capability field names"). */
-    val KINDS: Map<String, List<String>> = linkedMapOf("data.file" to emptyList(), "ui.reload" to emptyList(), "ui.openApp" to listOf("packages"), "ui.openUrl" to emptyList(), "ui.openDrawer" to emptyList())
+    val KINDS: Map<String, List<String>> = linkedMapOf("data.file" to emptyList(), "ui.reload" to emptyList(), "ui.openApp" to listOf("packages"), "ui.openUrl" to emptyList(), "ui.openDrawer" to emptyList(), "net.fetch" to listOf("origins", "secrets"))
+    /** Capability fields that may be left out: `secrets` on `net.fetch`. Every other field of a kind is required. */
+    private val KIND_OPTIONAL: Map<String, Set<String>> = mapOf("net.fetch" to setOf("secrets"))
+    val SOURCE_KEYS = listOf("name", "url", "every", "auth", "headers")
+    val AUTH_KEYS = listOf("secret", "as", "name")
+    val AUTH_AS = listOf("bearer", "header", "query")
+    /** reflow-widgets.md §5: reserved and hop-by-hop request headers, compared case-insensitively (`Proxy-*` too). `Authorization` is allowed: `as: bearer` sends it. */
+    val RESERVED_HEADERS = setOf("host", "content-length", "cookie", "cookie2", "origin", "connection", "keep-alive", "te", "trailer", "transfer-encoding", "upgrade", "referer")
     val TAP_KINDS: Map<String, List<String>> = linkedMapOf("ui.openUrl" to listOf("url"), "ui.openApp" to listOf("package"), "ui.reload" to emptyList(), "ui.openDrawer" to listOf("keyboard"))
     /** Tap fields that may be left out (#364: `keyboard` on `ui.openDrawer`, true when absent). */
     val TAP_OPTIONAL: Map<String, Set<String>> = mapOf("ui.openDrawer" to setOf("keyboard"))
@@ -62,6 +71,10 @@ object Card : Elements.ElementType {
     /** Leftover secret-reference syntax (reflow-widgets.md §5 / §5.1). Auth-based checks are #366. */
     private val SECRET_REF = Regex("\\\$\\{secret:|\\{secret:")
     private val TOKEN = Regex("\\{(data|fetch):[^}]*\\}")
+    val SECRET_NAME = Regex("^[a-z][a-z0-9-]{0,31}$")
+    val SOURCE_NAME = Regex("^[a-z][a-z0-9]{0,15}$")
+    val HEADER_NAME = Regex("^[A-Za-z][A-Za-z0-9-]{0,39}$")
+    val QUERY_NAME = Regex("^[A-Za-z][A-Za-z0-9_-]{0,39}$")
 
     const val MIN_REQUIRES = 4
     const val MAX_CAPABILITIES = 8
@@ -74,6 +87,11 @@ object Card : Elements.ElementType {
     const val MAX_URL = 2048
     const val MAX_SUMMARY = 120
     const val MAX_LAYERS = 4
+    const val MAX_SOURCES = 6
+    const val MAX_AUTH = 4
+    const val MAX_HEADERS = 8
+    /** A header value is at most 1 KB: 1024 UTF-8 bytes, so a multi-byte character counts as more than one. */
+    const val MAX_HEADER_BYTES = 1024
     const val MAX_FILE = 80
     const val MAX_THRESHOLDS = 5
     const val MAX_SEGMENTS = 20
@@ -92,7 +110,7 @@ object Card : Elements.ElementType {
     override fun unknownCapability(o: JsonObject): String? =
         (o["capabilities"] as? JsonArray)?.firstNotNullOfOrNull { c -> ((c as? JsonObject)?.get("kind") as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it !in KINDS } }
 
-    private class Caps(val kinds: Set<String>, val packages: Set<String>)
+    private class Caps(val kinds: Set<String>, val packages: Set<String>, val origins: Set<String>, val secrets: Set<String>)
 
     override fun validate(o: JsonObject, path: String, c: Validator.Checks) {
         c.keys(o, path, KEYS.toSet(), setOf("requires", "page", "layouts"))
@@ -100,6 +118,8 @@ object Card : Elements.ElementType {
             if (it < MIN_REQUIRES) c.err("$path.requires", "a card needs feature level $MIN_REQUIRES or higher")
             else if (it < Elements.FL_CARDS_READOUT && usesReadoutKeys(o))
                 c.err("$path.requires", "a card that uses readout keys needs feature level ${Elements.FL_CARDS_READOUT} or higher")
+            else if (it < Elements.FL_FETCH && usesFetchKeys(o))
+                c.err("$path.requires", "a card that uses net.fetch or data.sources needs feature level ${Elements.FL_FETCH} or higher")
         }
         o["minSpan"]?.let { e -> c.obj(e, "$path.minSpan")?.let { m ->
             c.keys(m, "$path.minSpan", setOf("w", "h"), setOf("w", "h"), xKeys = false)
@@ -118,11 +138,12 @@ object Card : Elements.ElementType {
         }
         val caps = capabilities(o, path, c)
         o["data"]?.let { e -> c.obj(e, "$path.data")?.let { d ->
-            c.keys(d, "$path.data", setOf("staleAfter", "asOf"), emptySet(), xKeys = false)
+            c.keys(d, "$path.data", setOf("staleAfter", "asOf", "sources"), emptySet(), xKeys = false)
             c.str(d, "staleAfter", "$path.data", max = 32, re = DURATION)
             c.str(d, "asOf", "$path.data", max = 64, min = 1)?.let { asOf ->
                 Bindings.checkAsOf(asOf, "$path.data.asOf")?.let { c.err("", it) }
             }
+            sources(d, "$path.data", caps, c)
         } }
         o["layouts"]?.let { e -> c.obj(e, "$path.layouts")?.let { ls -> layouts(ls, "$path.layouts", caps, c) } }
     }
@@ -230,21 +251,96 @@ object Card : Elements.ElementType {
 
     private fun capabilities(o: JsonObject, path: String, c: Validator.Checks): Caps {
         val kinds = mutableSetOf<String>(); val packages = mutableSetOf<String>()
+        val origins = linkedSetOf<String>(); val secrets = linkedSetOf<String>()
         c.arr(o, "capabilities", path, max = MAX_CAPABILITIES)?.forEachIndexed { i, e ->
             val cp = "$path.capabilities[$i]"
             val co = c.obj(e, cp) ?: return@forEachIndexed
             val kind = c.str(co, "kind", cp)
             if (kind == null) { if ("kind" !in co) c.err(cp, "missing required \"kind\""); return@forEachIndexed }
             val fields = KINDS[kind] ?: return@forEachIndexed   // unknown kinds skip the card before validation
-            c.keys(co, cp, (listOf("kind") + fields).toSet(), fields.toSet(), xKeys = false)
+            c.keys(co, cp, (listOf("kind") + fields).toSet(), fields.toSet() - KIND_OPTIONAL[kind].orEmpty(), xKeys = false)
             if (!kinds.add(kind)) c.err("$cp.kind", "\"$kind\" is listed twice")
             c.arr(co, "packages", cp, max = MAX_TARGETS, min = 1)?.forEachIndexed { j, p ->
                 val s = (p as? JsonPrimitive)?.takeIf { it.isString }?.content
                 if (s == null || !Validator.PKG.matches(s)) c.err("$cp.packages[$j]", "must be a package name") else if (!packages.add(s)) c.err("$cp.packages[$j]", "\"$s\" is listed twice")
             }
+            if (kind == "net.fetch") netFetch(co, cp, origins, secrets, c)
         }
-        return Caps(kinds, packages)
+        return Caps(kinds, packages, origins, secrets)
     }
+
+    /** `net.fetch` (§5, §6.1): `origins` (canonical, no path or userinfo) and the optional secret `secrets` names. */
+    private fun netFetch(co: JsonObject, cp: String, origins: MutableSet<String>, secrets: MutableSet<String>, c: Validator.Checks) {
+        c.arr(co, "origins", cp, max = MAX_TARGETS, min = 1)?.forEachIndexed { j, e ->
+            val s = (e as? JsonPrimitive)?.takeIf { it.isString }?.content
+            val canon = s?.let(Origins::canonical)
+            if (canon == null) c.err("$cp.origins[$j]", "must be an http or https origin like https://ha.example.com, with no path or login")
+            else if (!origins.add(canon)) c.err("$cp.origins[$j]", "\"$s\" is listed twice")
+        }
+        c.arr(co, "secrets", cp, max = MAX_TARGETS)?.forEachIndexed { j, e ->
+            val s = (e as? JsonPrimitive)?.takeIf { it.isString }?.content
+            if (s == null || !SECRET_NAME.matches(s)) c.err("$cp.secrets[$j]", "must be a secret name: lowercase letters, digits and hyphens, starting with a letter, up to 32 characters")
+            else if (!secrets.add(s)) c.err("$cp.secrets[$j]", "\"$s\" is listed twice")
+        }
+    }
+
+    /** `data.sources` (§5): 1 to [MAX_SOURCES] fixed URLs under the card's `net.fetch` origins. The per-source skips are [sourceWarnings]. */
+    private fun sources(d: JsonObject, path: String, caps: Caps, c: Validator.Checks) {
+        val arr = c.arr(d, "sources", path, max = MAX_SOURCES, min = 1) ?: return
+        if ("net.fetch" !in caps.kinds) c.err("$path.sources", "needs a net.fetch capability that lists the origin of each url")
+        val names = mutableSetOf<String>()
+        arr.forEachIndexed { i, e ->
+            val sp = "$path.sources[$i]"
+            val so = c.obj(e, sp) ?: return@forEachIndexed
+            c.keys(so, sp, SOURCE_KEYS.toSet(), setOf("name", "url"), xKeys = false)
+            c.str(so, "name", sp, max = 16, re = SOURCE_NAME)?.let { if (!names.add(it)) c.err("$sp.name", "duplicate source name \"$it\"") }
+            c.str(so, "url", sp, max = MAX_URL, min = 1)?.let { sourceUrl(it, "$sp.url", caps, c) }
+            c.str(so, "every", sp, max = 32, re = DURATION)
+            c.arr(so, "auth", sp, max = MAX_AUTH)?.forEachIndexed { j, a -> auth(a, "$sp.auth[$j]", caps, c) }
+            so["headers"]?.let { h -> c.obj(h, "$sp.headers")?.let { headers(it, "$sp.headers", c) } }
+        }
+    }
+
+    private fun sourceUrl(url: String, path: String, caps: Caps, c: Validator.Checks) {
+        if ('{' in url || '}' in url || SECRET_REF.containsMatchIn(url)) { c.err(path, "the url must be a fixed address. Secrets go in auth, not in the url."); return }
+        val origin = Origins.ofUrl(url)
+        if (origin == null) c.err(path, "must be an http or https address with a host and no login")
+        else if (caps.origins.isNotEmpty() && origin !in caps.origins) c.err(path, "its origin isn't one of this card's net.fetch origins")
+    }
+
+    private fun auth(e: JsonElement, ap: String, caps: Caps, c: Validator.Checks) {
+        val ao = c.obj(e, ap) ?: return
+        c.keys(ao, ap, AUTH_KEYS.toSet(), setOf("secret", "as"), xKeys = false)
+        val secret = c.str(ao, "secret", ap, max = 32, re = SECRET_NAME)
+        if (secret != null && SECRET_NAME.matches(secret) && secret !in caps.secrets)
+            c.err(ap, "secret \"$secret\" isn't listed in the net.fetch capability's secrets.")
+        val how = c.str(ao, "as", ap)
+        if (how != null && how !in AUTH_AS) { c.err("$ap.as", "must be bearer, header or query"); return }
+        val name = c.str(ao, "name", ap, max = 40)
+        when (how) {
+            "bearer" -> if ("name" in ao) c.err("$ap.name", "isn't allowed with bearer")
+            "header", "query" -> {
+                if (name == null) { if ("name" !in ao) c.err(ap, "missing required \"name\"") }
+                else if (how == "header") {
+                    if (!HEADER_NAME.matches(name)) c.err("$ap.name", "must be a header name: letters, digits and hyphens, starting with a letter, up to 40 characters")
+                    else if (reservedHeader(name)) c.err(ap, "header name \"$name\" isn't allowed.")
+                } else if (!QUERY_NAME.matches(name)) c.err("$ap.name", "must be a query parameter name: letters, digits, underscores and hyphens, starting with a letter, up to 40 characters")
+            }
+        }
+    }
+
+    private fun headers(h: JsonObject, hp: String, c: Validator.Checks) {
+        for ((k, v) in h) {
+            val kp = "$hp[\"$k\"]"
+            if (!HEADER_NAME.matches(k)) c.err(kp, "must be a header name: letters, digits and hyphens, starting with a letter, up to 40 characters")
+            else if (reservedHeader(k)) c.err(kp, "header name \"$k\" isn't allowed.")
+            val s = (v as? JsonPrimitive)?.takeIf { it.isString }?.content
+            if (s == null) c.err(kp, "must be a string")
+            else if (s.any { it.code < 0x20 && it != '\t' || it.code == 0x7f }) c.err(kp, "a header value can't contain line breaks or other control characters")
+        }
+    }
+
+    fun reservedHeader(name: String): Boolean = name.lowercase().let { it in RESERVED_HEADERS || it.startsWith("proxy-") }
 
     private fun layouts(ls: JsonObject, path: String, caps: Caps, c: Validator.Checks) {
         if (ls.isEmpty()) c.err(path, "needs at least 1 entries")
@@ -418,6 +514,11 @@ object Card : Elements.ElementType {
         return false
     }
 
+    /** True when the card uses a key introduced at [Elements.FL_FETCH]: a `net.fetch` capability or `data.sources`. */
+    fun usesFetchKeys(o: JsonObject): Boolean =
+        (o["data"] as? JsonObject)?.containsKey("sources") == true ||
+            (o["capabilities"] as? JsonArray)?.any { ((it as? JsonObject)?.get("kind") as? JsonPrimitive)?.content == "net.fetch" } == true
+
     fun hasOpenUrl(o: JsonObject): Boolean =
         (o["capabilities"] as? JsonArray)?.any { ((it as? JsonObject)?.get("kind") as? JsonPrimitive)?.content == "ui.openUrl" } == true
 
@@ -539,7 +640,96 @@ object Card : Elements.ElementType {
         (o["layouts"] as? JsonObject)?.forEach { (k, v) ->
             (v as? JsonArray)?.forEachIndexed { i, n -> walkNodes(n, "$path.layouts.$k[$i]") }
         }
+        out += sourceWarnings(o, path)
         return out
+    }
+
+    // ---- M2 source rules (§5): a conflict skips only that source; the rest of the card and the file still load ----
+
+    /** The `data.sources[]` this launcher uses: every source without a §5 skip rule. Order is the file's. */
+    fun usableSources(o: JsonObject): List<JsonObject> =
+        ((o["data"] as? JsonObject)?.get("sources") as? JsonArray).orEmpty().mapNotNull { e -> (e as? JsonObject)?.takeIf { skipWarnings(it, "").isEmpty() } }
+
+    /** Load warnings for each source that is skipped (exact sentences in reflow-widgets.md §5). */
+    fun sourceWarnings(o: JsonObject, path: String): List<String> =
+        ((o["data"] as? JsonObject)?.get("sources") as? JsonArray).orEmpty().flatMapIndexed { i, e ->
+            (e as? JsonObject)?.let { skipWarnings(it, "$path.data.sources[$i]") }.orEmpty()
+        }
+
+    private fun skipWarnings(so: JsonObject, sp: String): List<String> {
+        val out = mutableListOf<String>()
+        val headers = so["headers"] as? JsonObject
+        if (headers != null) {
+            if (headers.size > MAX_HEADERS) out += "$sp.headers: a source can set at most $MAX_HEADERS headers, so this source was skipped. Keep $MAX_HEADERS or fewer."
+            for ((k, v) in headers) {
+                val s = (v as? JsonPrimitive)?.takeIf { it.isString }?.content ?: continue
+                if (s.toByteArray(Charsets.UTF_8).size > MAX_HEADER_BYTES) out += "$sp.headers[\"$k\"]: the value is longer than 1 KB, so this source was skipped."
+                if (hasTemplate(s)) out += "$sp.headers[\"$k\"]: a header value must be fixed text. Secrets go in auth, not in headers, so this source was skipped."
+            }
+        }
+        // Header names (bearer is Authorization) are compared case-insensitively across auth[] and headers; query names across auth[].
+        class Site(val display: String, val label: String)
+        val headerSites = linkedMapOf<String, MutableList<Site>>()
+        val querySites = linkedMapOf<String, MutableList<Site>>()
+        (so["auth"] as? JsonArray).orEmpty().forEachIndexed { j, a ->
+            val ao = a as? JsonObject ?: return@forEachIndexed
+            val how = (ao["as"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            val name = (ao["name"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            when (how) {
+                "bearer" -> headerSites.getOrPut("authorization") { mutableListOf() } += Site("Authorization", "auth[$j]")
+                "header" -> if (name != null) headerSites.getOrPut(name.lowercase()) { mutableListOf() } += Site(name, "auth[$j]")
+                "query" -> if (name != null) querySites.getOrPut(name.lowercase()) { mutableListOf() } += Site(name, "auth[$j]")
+            }
+        }
+        val raw = headers?.keys.orEmpty().groupBy { it.lowercase() }
+        for ((lower, keys) in raw) {
+            val sites = headerSites.getOrPut(lower) { mutableListOf() }
+            // Two spellings of one name inside headers name themselves; a single one is just "headers".
+            for (k in keys) sites += Site(k, if (keys.size > 1) "headers[\"$k\"]" else "headers")
+        }
+        for (sites in headerSites.values + querySites.values)
+            if (sites.size > 1) out += "$sp: ${sites[0].display} is set more than once (${sites[0].label} and ${sites[1].label}), so this source was skipped. Keep one."
+        val urlQuery = (so["url"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.let(::queryNames).orEmpty()
+        (so["auth"] as? JsonArray).orEmpty().forEachIndexed { j, a ->
+            val ao = a as? JsonObject ?: return@forEachIndexed
+            val name = (ao["name"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            if ((ao["as"] as? JsonPrimitive)?.content == "query" && name != null && name.lowercase() in urlQuery)
+                out += "$sp.auth[$j]: query name \"$name\" is already in the url, so the source wasn't used."
+        }
+        return out
+    }
+
+    /** A `{…}` pair, or the start of a `${secret:…}` reference: a header value must be fixed text. */
+    private fun hasTemplate(s: String): Boolean {
+        val open = s.indexOf('{')
+        return (open >= 0 && s.indexOf('}', open + 1) >= 0) || SECRET_REF.containsMatchIn(s)
+    }
+
+    /** The lowercase, percent-decoded parameter names in a URL's own query. */
+    private fun queryNames(url: String): Set<String> {
+        val q = url.substringBefore('#').substringAfter('?', "")
+        if (q.isEmpty()) return emptySet()
+        return q.split('&').filter { it.isNotEmpty() }.map { part ->
+            val k = part.substringBefore('=')
+            formDecode(k).lowercase()
+        }.toSet()
+    }
+
+    /** `+` is a space and `%XX` is a byte, as a server reads a query name; a bad `%` stays as it is. (Not URLDecoder: its Charset overload needs API 33.) */
+    private fun formDecode(s: String): String {
+        val out = java.io.ByteArrayOutputStream()
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            val hi = if (c == '%' && i + 2 < s.length) Character.digit(s[i + 1], 16) else -1
+            val lo = if (hi >= 0) Character.digit(s[i + 2], 16) else -1
+            when {
+                hi >= 0 && lo >= 0 -> { out.write(hi * 16 + lo); i += 3 }
+                c == '+' -> { out.write(' '.code); i++ }
+                else -> { out.write(c.toString().toByteArray(Charsets.UTF_8)); i++ }
+            }
+        }
+        return String(out.toByteArray(), Charsets.UTF_8)
     }
 
     /**

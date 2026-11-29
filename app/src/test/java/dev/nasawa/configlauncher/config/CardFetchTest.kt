@@ -1,0 +1,232 @@
+package dev.nasawa.configlauncher.config
+
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+/**
+ * #366 RW-7 schema step: `net.fetch`, `data.sources`, `auth` and `headers` at FL_FETCH (reflow-widgets.md §5, §6.1).
+ * The skip rules are warnings and drop only that source; the rest are load errors. Tests that name a secret use a
+ * placeholder name and never a value: the schema has no place for one.
+ */
+class CardFetchTest {
+    private fun doc(card: String) =
+        """{"schemaVersion":1,"grid":{"columns":4,"rows":12},"pages":[{"id":"home","items":[]}],"elements":[$card]}"""
+    private fun ok(s: String) = (ConfigCodec.decode(s) as? ParseResult.Ok)?.config ?: error("invalid: ${(ConfigCodec.decode(s) as ParseResult.Invalid).errors}")
+    private fun errors(s: String) = (ConfigCodec.decode(s) as ParseResult.Invalid).errors
+    private fun card(sources: String, origins: String = """["https://ha.example.com"]""", secrets: String? = """["ha"]""", requires: Int = 7) =
+        """{"id":"w-1","type":"card","requires":$requires,"page":"home","x":0,"y":0,"w":4,"h":3,"capabilities":[{"kind":"data.file"},{"kind":"net.fetch","origins":$origins${secrets?.let { ""","secrets":$it""" } ?: ""}}],"data":{"sources":$sources},"layouts":{"1x1":[{"type":"text","text":"hi"}]}}"""
+    private fun src(extra: String = "", url: String = "https://ha.example.com/api/states/sensor.example_status") =
+        """[{"name":"usage","url":"$url"$extra}]"""
+    private fun warnings(c: String) = Elements.warnings(ok(doc(c)))
+    private fun sourceWarnings(c: String) = Card.sourceWarnings(ok(doc(c)).elements!![0], "elements[0]")
+
+    @Test fun theHomeAssistantRecipeAndAQuerySecretAreValidWithNoWarnings() {
+        val c = card("""[{"name":"usage","url":"https://ha.example.com/api/states/sensor.example_status","every":"PT5M","auth":[{"secret":"ha","as":"bearer"}]},
+            {"name":"wx","url":"https://api.example.com/v1/current?units=metric","every":"PT15M","auth":[{"secret":"wx-key","as":"query","name":"appid"}]}]""",
+            origins = """["https://ha.example.com","https://api.example.com"]""", secrets = """["ha","wx-key"]""")
+        assertEquals(emptyList<String>(), warnings(c))
+        assertEquals(2, Card.usableSources(ok(doc(c)).elements!![0]).size)
+    }
+
+    @Test fun originsAreComparedAfterCanonicalization() {
+        assertEquals(emptyList<String>(), warnings(card(src(url = "https://HA.EXAMPLE/api"), origins = """["https://ha.example:443/"]""", secrets = null)))
+    }
+
+    @Test fun anUrlOutsideTheListedOriginsIsAnError() {
+        assertEquals(listOf("elements[0].data.sources[0].url: its origin isn't one of this card's net.fetch origins"),
+            errors(doc(card(src(url = "https://other.example.com/x"), secrets = null))))
+        // http and https of one host are different origins.
+        assertEquals(listOf("elements[0].data.sources[0].url: its origin isn't one of this card's net.fetch origins"),
+            errors(doc(card(src(url = "http://ha.example.com/x"), secrets = null))))
+    }
+
+    @Test fun originsHaveNoPathOrUserinfo() {
+        val msg = "must be an http or https origin like https://ha.example.com, with no path or login"
+        assertEquals(listOf("elements[0].capabilities[1].origins[0]: $msg"), errors(doc(card(src(), origins = """["https://ha.example.com/api"]""", secrets = null))))
+        assertEquals(listOf("elements[0].capabilities[1].origins[0]: $msg"), errors(doc(card(src(), origins = """["https://u@ha.example.com"]""", secrets = null))))
+        assertTrue(errors(doc(card(src(), origins = """["https://ha.example.com","https://HA.example.com:443/"]""", secrets = null)))
+            .contains("elements[0].capabilities[1].origins[1]: \"https://HA.example.com:443/\" is listed twice"))
+    }
+
+    @Test fun fetchKeysNeedRequiresSeven() {
+        assertEquals(listOf("elements[0].requires: a card that uses net.fetch or data.sources needs feature level 7 or higher"), errors(doc(card(src(), requires = 6))))
+        assertEquals(listOf("elements[0].requires: a card that uses net.fetch or data.sources needs feature level 7 or higher"), errors(doc(card(src(), requires = 4))))
+    }
+
+    @Test fun anOlderLauncherSkipsAFetchCardAndKeepsItsCells() {
+        val c = ok(doc(card(src())))
+        val skip = Elements.skip(c.elements!![0], featureLevel = 6)
+        assertEquals(Elements.Skip.TooNew(7), skip)
+        assertEquals(listOf("elements[0] needs feature level 7, but this Reflow Launcher supports up to 6, so it was skipped. It stays in the file. Update the app to show it."),
+            Elements.warnings(c, featureLevel = 6))
+    }
+
+    @Test fun sourcesNeedANetFetchCapability() {
+        val noCap = """{"id":"w-1","type":"card","requires":7,"page":"home","x":0,"y":0,"w":4,"h":3,"data":{"sources":${src()}},"layouts":{"1x1":[{"type":"text","text":"hi"}]}}"""
+        assertTrue(errors(doc(noCap)).contains("elements[0].data.sources: needs a net.fetch capability that lists the origin of each url"))
+    }
+
+    @Test fun anAuthSecretMustBeListedInTheCapability() {
+        val c = card(src(""","auth":[{"secret":"ha","as":"bearer"}]"""), secrets = """["other"]""")
+        assertEquals(listOf("elements[0].data.sources[0].auth[0]: secret \"ha\" isn't listed in the net.fetch capability's secrets."), errors(doc(c)))
+        assertEquals(listOf("elements[0].data.sources[0].auth[0]: secret \"ha\" isn't listed in the net.fetch capability's secrets."), errors(doc(card(src(""","auth":[{"secret":"ha","as":"bearer"}]"""), secrets = null))))
+    }
+
+    @Test fun aTemplateOrSecretInTheUrlIsAnErrorNamingTheField() {
+        val msg = "elements[0].data.sources[0].url: the url must be a fixed address. Secrets go in auth, not in the url."
+        for (u in listOf("https://ha.example.com/{data:path}", "https://ha.example.com/{fetch:x.y}", "https://ha.example.com/x?k=\${secret:ha}", "https://ha.example.com/x?k={secret:ha}"))
+            assertEquals(u, listOf(msg), errors(doc(card(src(url = u)))))
+    }
+
+    @Test fun reservedHeaderNamesAreRefusedCaseInsensitivelyInAuthAndHeaders() {
+        for (n in listOf("Host", "host", "Content-Length", "Cookie", "COOKIE", "Cookie2", "Origin", "Connection", "Keep-Alive", "Proxy-Authorization", "proxy-x", "TE", "Trailer", "Transfer-Encoding", "Upgrade", "Referer")) {
+            assertEquals(n, listOf("elements[0].data.sources[0].auth[0]: header name \"$n\" isn't allowed."),
+                errors(doc(card(src(""","auth":[{"secret":"ha","as":"header","name":"$n"}]""")))))
+            assertEquals(n, listOf("elements[0].data.sources[0].headers[\"$n\"]: header name \"$n\" isn't allowed."),
+                errors(doc(card(src(""","headers":{"$n":"x"}"""), secrets = null))))
+        }
+        // Authorization is not on the list: bearer sends it, and a raw one is only a duplicate when bearer is also used.
+        assertEquals(emptyList<String>(), warnings(card(src(""","auth":[{"secret":"ha","as":"header","name":"Authorization"}]"""))))
+    }
+
+    @Test fun authShapeRules() {
+        assertEquals(listOf("elements[0].data.sources[0].auth[0].name: isn't allowed with bearer"), errors(doc(card(src(""","auth":[{"secret":"ha","as":"bearer","name":"X"}]""")))))
+        assertEquals(listOf("elements[0].data.sources[0].auth[0]: missing required \"name\""), errors(doc(card(src(""","auth":[{"secret":"ha","as":"header"}]""")))))
+        assertEquals(listOf("elements[0].data.sources[0].auth[0]: missing required \"name\""), errors(doc(card(src(""","auth":[{"secret":"ha","as":"query"}]""")))))
+        assertEquals(listOf("elements[0].data.sources[0].auth[0].as: must be bearer, header or query"), errors(doc(card(src(""","auth":[{"secret":"ha","as":"basic"}]""")))))
+        assertTrue(errors(doc(card(src(""","auth":[{"secret":"HA","as":"bearer"}]""")))).any { it.startsWith("elements[0].data.sources[0].auth[0].secret:") })
+        assertTrue(errors(doc(card(src(""","auth":[{"secret":"ha","as":"query","name":"a b"}]""")))).any { it.startsWith("elements[0].data.sources[0].auth[0].name: must be a query parameter name") })
+        assertEquals(listOf("elements[0].data.sources[0].auth: has 5 entries, at most 4 allowed"),
+            errors(doc(card(src(""","auth":[${(0..4).joinToString(",") { """{"secret":"ha","as":"header","name":"X-A$it"}""" }}]""")))))
+    }
+
+    @Test fun sourceCountAndNames() {
+        val seven = (0..6).joinToString(",", "[", "]") { """{"name":"s$it","url":"https://ha.example.com/x"}""" }
+        assertEquals(listOf("elements[0].data.sources: has 7 entries, at most 6 allowed"), errors(doc(card(seven, secrets = null))))
+        val dup = """[{"name":"a","url":"https://ha.example.com/x"},{"name":"a","url":"https://ha.example.com/y"}]"""
+        assertEquals(listOf("elements[0].data.sources[1].name: duplicate source name \"a\""), errors(doc(card(dup, secrets = null))))
+        assertTrue(errors(doc(card("""[{"name":"Usage","url":"https://ha.example.com/x"}]""", secrets = null))).any { it.startsWith("elements[0].data.sources[0].name:") })
+    }
+
+    // ---- skip rules: a warning, and only that source is dropped ----
+
+    @Test fun bearerPlusARawAuthorizationHeaderSkipsOnlyThatSource() {
+        val c = card("""[{"name":"usage","url":"https://ha.example.com/x","auth":[{"secret":"ha","as":"bearer"}],"headers":{"authorization":"Basic x"}},
+            {"name":"other","url":"https://ha.example.com/y"}]""")
+        assertEquals(listOf("elements[0].data.sources[0]: Authorization is set more than once (auth[0] and headers), so this source was skipped. Keep one."), warnings(c))
+        assertEquals(listOf("other"), Card.usableSources(ok(doc(c)).elements!![0]).map { (it["name"] as JsonPrimitive).content })
+    }
+
+    @Test fun twoAuthEntriesNamingTheSameHeaderOrQueryAreOneConflict() {
+        assertEquals(listOf("elements[0].data.sources[0]: x-api-key is set more than once (auth[0] and auth[1]), so this source was skipped. Keep one."),
+            warnings(card(src(""","auth":[{"secret":"ha","as":"header","name":"x-api-key"},{"secret":"ha","as":"header","name":"X-Api-Key"}]"""))))
+        assertEquals(listOf("elements[0].data.sources[0]: appid is set more than once (auth[0] and auth[1]), so this source was skipped. Keep one."),
+            warnings(card(src(""","auth":[{"secret":"ha","as":"query","name":"appid"},{"secret":"ha","as":"query","name":"AppId"}]"""))))
+        // A header and a query parameter of one name are different things.
+        assertEquals(emptyList<String>(), warnings(card(src(""","auth":[{"secret":"ha","as":"header","name":"appid"},{"secret":"ha","as":"query","name":"appid"}]"""))))
+        // bearer twice is Authorization twice.
+        assertEquals(listOf("elements[0].data.sources[0]: Authorization is set more than once (auth[0] and auth[1]), so this source was skipped. Keep one."),
+            warnings(card(src(""","auth":[{"secret":"ha","as":"bearer"},{"secret":"ha","as":"bearer"}]"""))))
+    }
+
+    @Test fun aQueryNameAlreadyInTheUrlSkipsTheSource() {
+        assertEquals(listOf("elements[0].data.sources[0].auth[0]: query name \"appid\" is already in the url, so the source wasn't used."),
+            warnings(card(src(""","auth":[{"secret":"ha","as":"query","name":"appid"}]""", url = "https://ha.example.com/x?units=metric&appid=1"))))
+        assertEquals(listOf("elements[0].data.sources[0].auth[0]: query name \"appid\" is already in the url, so the source wasn't used."),
+            warnings(card(src(""","auth":[{"secret":"ha","as":"query","name":"appid"}]""", url = "https://ha.example.com/x?AppId=1"))))
+        assertEquals(emptyList<String>(), warnings(card(src(""","auth":[{"secret":"ha","as":"query","name":"appid"}]""", url = "https://ha.example.com/x?units=metric"))))
+        // Percent-encoded and plus-encoded names in the url are decoded before comparing; a bad % stays as written.
+        assertEquals(1, warnings(card(src(""","auth":[{"secret":"ha","as":"query","name":"appid"}]""", url = "https://ha.example.com/x?app%69d=1"))).size)
+        assertEquals(1, warnings(card(src(""","auth":[{"secret":"ha","as":"query","name":"app-id"}]""", url = "https://ha.example.com/x?APP%2did=1&b=2"))).size)
+        assertEquals(emptyList<String>(), warnings(card(src(""","auth":[{"secret":"ha","as":"query","name":"appid"}]""", url = "https://ha.example.com/x?app%6=1&app+id=2"))))
+    }
+
+    @Test fun headerCapsEightHeadersAndKilobyteInUtf8Bytes() {
+        fun headers(n: Int, value: String = "v") = (0 until n).joinToString(",", "{", "}") { "\"X-H$it\":\"$value\"" }
+        assertEquals(emptyList<String>(), warnings(card(src(""","headers":${headers(8)}"""), secrets = null)))
+        assertEquals(listOf("elements[0].data.sources[0].headers: a source can set at most 8 headers, so this source was skipped. Keep 8 or fewer."),
+            warnings(card(src(""","headers":${headers(9)}"""), secrets = null)))
+        assertEquals(emptyList<String>(), warnings(card(src(""","headers":{"X-Big":"${"a".repeat(1024)}"}"""), secrets = null)))
+        assertEquals(listOf("elements[0].data.sources[0].headers[\"X-Big\"]: the value is longer than 1 KB, so this source was skipped."),
+            warnings(card(src(""","headers":{"X-Big":"${"a".repeat(1025)}"}"""), secrets = null)))
+        // The cap is UTF-8 bytes, not characters: 512 two-byte characters fit, 513 do not.
+        assertEquals(emptyList<String>(), warnings(card(src(""","headers":{"X-Name":"${"é".repeat(512)}"}"""), secrets = null)))
+        assertEquals(listOf("elements[0].data.sources[0].headers[\"X-Name\"]: the value is longer than 1 KB, so this source was skipped."),
+            warnings(card(src(""","headers":{"X-Name":"${"é".repeat(513)}"}"""), secrets = null)))
+    }
+
+    @Test fun aTemplateOrSecretReferenceInAHeaderValueSkipsTheSource() {
+        val msg = "elements[0].data.sources[0].headers[\"X-Example\"]: a header value must be fixed text. Secrets go in auth, not in headers, so this source was skipped."
+        for (v in listOf("{data:x}", "{fetch:x.y}", "a {b} c", "\${secret:ha}", "{secret:ha}", "\${secret:ha"))
+            assertEquals(v, listOf(msg), warnings(card(src(""","headers":{"X-Example":"${v.replace("\\", "\\\\")}"}"""))))
+        assertEquals(emptyList<String>(), warnings(card(src(""","headers":{"X-Example":"application/json"}"""), secrets = null)))
+    }
+
+    @Test fun headerValuesCannotCarryLineBreaks() {
+        assertEquals(listOf("elements[0].data.sources[0].headers[\"X-Example\"]: a header value can't contain line breaks or other control characters"),
+            errors(doc(card(src(""","headers":{"X-Example":"a\r\nX-Evil: 1"}"""), secrets = null))))
+    }
+
+    @Test fun skippedSourcesAreNeverUsable() {
+        val c = ok(doc(card("""[{"name":"a","url":"https://ha.example.com/x","headers":{"Host2":"v","X":"{data:x}"}},{"name":"b","url":"https://ha.example.com/y"}]""", secrets = null))).elements!![0]
+        assertEquals(listOf("b"), Card.usableSources(c).map { (it["name"] as JsonPrimitive).content })
+    }
+
+    @Test fun aLinkTemplateCannotReferenceASecret() {
+        val link = """{"id":"w-1","type":"card","requires":7,"page":"home","x":0,"y":0,"w":4,"h":3,"capabilities":[{"kind":"ui.openUrl"}],
+            "layouts":{"1x1":[{"type":"button","label":"Go","tap":{"kind":"ui.openUrl","url":"https://ha.example.com/?k=${'$'}{secret:ha}"}}]}}"""
+        assertEquals(listOf("elements[0].layouts.1x1[0].tap.url: a link can't use a secret."), errors(doc(link)))
+    }
+
+    // ---- security pins (#366): the file names secrets, it never holds one, and no message repeats header or url text ----
+
+    @Test fun theFileHasNoPlaceForASecretValue() {
+        val v = "tok-0123456789"
+        // auth, the capability and the source take names only; a value key is an unknown key.
+        for (c in listOf(
+            card(src(""","auth":[{"secret":"ha","as":"bearer","value":"$v"}]""")),
+            card(src(""","auth":[{"secret":"ha","as":"bearer","token":"$v"}]""")),
+            card(src(""","value":"$v"""")),
+            card(src(), origins = """["https://ha.example.com"]""", secrets = """["ha"]""").replace(""""secrets":["ha"]""", """"secrets":["ha"],"values":{"ha":"$v"}"""),
+        )) {
+            val errs = errors(doc(c))
+            assertTrue(errs.toString(), errs.any { "unknown key" in it })
+            assertTrue("a message repeats the value: $errs", errs.none { v in it })
+        }
+        // A secret name is a short lowercase name: a pasted token is not a legal name, so it can't ride in `secrets` or `auth`.
+        val token = "Ghp_AbCdEf0123456789"
+        assertTrue(errors(doc(card(src(), secrets = """["$token"]"""))).isNotEmpty())
+        assertTrue(errors(doc(card(src(""","auth":[{"secret":"$token","as":"bearer"}]""")))).isNotEmpty())
+        assertTrue(errors(doc(card(src(""","auth":[{"secret":"${"a".repeat(33)}","as":"bearer"}]""")))).isNotEmpty())
+    }
+
+    @Test fun noWarningOrErrorRepeatsAHeaderValueOrUrlText() {
+        val marker = "zq9-marker-text"
+        val all = buildList {
+            addAll(warnings(card(src(""","headers":{"X-A":"{data:$marker}"}"""))))
+            addAll(warnings(card(src(""","headers":{"X-A":"${'$'}{secret:$marker}"}"""))))
+            addAll(warnings(card(src(""","headers":{"X-A":"${marker.repeat(100)}"}"""), secrets = null)))
+            addAll(errors(doc(card(src(url = "https://ha.example.com/$marker/{data:x}")))))
+            addAll(errors(doc(card(src(url = "https://ha.example.com/x?k=${'$'}{secret:$marker}")))))
+            addAll(errors(doc(card(src(""","headers":{"X-A":"$marker\r\n"}"""), secrets = null))))
+        }
+        assertTrue(all.isNotEmpty())
+        assertTrue(all.toString(), all.none { marker in it })
+    }
+
+    @Test fun anHttpLanOriginIsLegalHereAndIsADifferentOriginFromHttps() {
+        // The spec allows plain http to a LAN address (reflow-widgets.md §6.5); the runtime (RW-8) guards the address and consent (RW-10)
+        // asks. The schema step only keeps the scheme in the origin, so a secret stored for https is never offered to http.
+        val c = card(src(url = "http://ha.lan:8123/api"), origins = """["http://ha.lan:8123"]""", secrets = null)
+        assertEquals(emptyList<String>(), warnings(c))
+        assertNotEquals(Origins.canonical("http://ha.lan"), Origins.canonical("https://ha.lan"))
+    }
+
+    @Test fun fetchCardsRoundTripInCanonicalOrder() {
+        val c = ok(doc(card(src(""","auth":[{"as":"bearer","secret":"ha"}]"""), secrets = """["ha"]""")))
+        val out = ConfigCodec.encode(c)
+        assertTrue(out, out.indexOf("\"kind\": \"net.fetch\"") < out.indexOf("\"origins\"") && out.indexOf("\"origins\"") < out.indexOf("\"secrets\""))
+        assertTrue(ok(out).elements!!.size == 1)
+    }
+}

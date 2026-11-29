@@ -184,17 +184,17 @@ class CardKinds(unittest.TestCase):
     """#137: the phone skips a card with an unknown capability kind (warning); the script (CI) calls it an error."""
     doc = {"schemaVersion": 1, "pages": [{"id": "home", "items": []}], "elements": [
         {"id": "w-1", "type": "card", "requires": 4, "page": "home", "x": 0, "y": 0, "w": 1, "h": 1,
-         "capabilities": [{"kind": "data.file"}, {"kind": "net.fetch", "origins": ["https://x.org"]}],
+         "capabilities": [{"kind": "data.file"}, {"kind": "phone.sms"}],
          "layouts": {"1x1": [{"type": "text", "text": "hi"}]}}]}
 
     def test_phone_rules_warn_ci_errors(self):
         raw = json.dumps(self.doc).encode()
         tree, errs = V.validate(raw, use_schema=False)
         self.assertEqual([], errs)
-        self.assertEqual(['elements[0]: capability kind "net.fetch" isn\'t supported by this Reflow Launcher, so the widget was skipped. '
+        self.assertEqual(['elements[0]: capability kind "phone.sms" isn\'t supported by this Reflow Launcher, so the widget was skipped. '
                           'It stays in the file. Update the app, or check the kind for a typo.'], V.warnings(tree))
         _, errs = V.validate(raw, use_schema=False, ci=True)
-        self.assertEqual(['elements[0].capabilities[1].kind: unknown capability "net.fetch". Use data.file, ui.reload, ui.openApp, ui.openUrl, ui.openDrawer.'], errs)
+        self.assertEqual(['elements[0].capabilities[1].kind: unknown capability "phone.sms". Use data.file, ui.reload, ui.openApp, ui.openUrl, ui.openDrawer, net.fetch.'], errs)
 
     def test_cli_rejects_unknown_kind(self):
         with tempfile.TemporaryDirectory() as d:
@@ -202,17 +202,94 @@ class CardKinds(unittest.TestCase):
             f.write_text(json.dumps(self.doc))
             p = subprocess.run([sys.executable, str(HERE / "validate.py"), "--no-schema", str(f)], capture_output=True, text=True)
         self.assertEqual(1, p.returncode, p.stdout)
-        self.assertIn('unknown capability "net.fetch"', p.stdout)
+        self.assertIn('unknown capability "phone.sms"', p.stdout)
+
+
+class CardFetch(unittest.TestCase):
+    """#366 RW-7: net.fetch / data.sources rules agree with the Kotlin validator (same sentences, same fixtures)."""
+    def run_fixture(self, kind, name, ci=False):
+        raw = (FIX / kind / name).read_bytes()
+        return V.validate(raw, use_schema=False, ci=ci)
+
+    def test_valid_fixtures_have_no_errors_and_the_expected_warnings(self):
+        for name, want in {
+            "card-fetch-ha.json": [],
+            "card-fetch-origin-spellings.json": [],
+            "card-fetch-header-caps.json": [],
+            "card-fetch-header-multibyte.json": [],
+            "card-fetch-headers-9.json": ["elements[0].data.sources[0].headers: a source can set at most 8 headers, so this source was skipped. Keep 8 or fewer."],
+            "card-fetch-header-1025.json": ['elements[0].data.sources[0].headers["X-Big"]: the value is longer than 1 KB, so this source was skipped.'],
+            "card-fetch-header-multibyte-1026.json": ['elements[0].data.sources[0].headers["X-Name"]: the value is longer than 1 KB, so this source was skipped.'],
+            "card-fetch-auth-twice.json": ["elements[0].data.sources[0]: Authorization is set more than once (auth[0] and headers), so this source was skipped. Keep one."],
+            "card-fetch-header-name-twice.json": ["elements[0].data.sources[0]: x-api-key is set more than once (auth[0] and auth[1]), so this source was skipped. Keep one."],
+            "card-fetch-query-twice.json": ["elements[0].data.sources[0]: appid is set more than once (auth[0] and auth[1]), so this source was skipped. Keep one."],
+            "card-fetch-query-in-url.json": ['elements[0].data.sources[0].auth[0]: query name "appid" is already in the url, so the source wasn\'t used.'],
+        }.items():
+            tree, errs = self.run_fixture("valid", name)
+            self.assertEqual([], errs, name)
+            self.assertEqual(want, V.warnings(tree), name)
+            # CI mode keeps warnings as warnings for these (the file is valid); it only turns unknown kinds into errors.
+            self.assertEqual([], self.run_fixture("valid", name, ci=True)[1], name)
+
+    def test_invalid_fixtures_are_rejected_without_echoing_values(self):
+        for p in sorted((FIX / "invalid").glob("card-fetch-*.json")):
+            _, errs = V.validate(p.read_bytes(), use_schema=False)
+            self.assertTrue(errs, p.name)
+
+    def test_specific_error_sentences(self):
+        want = {
+            "card-fetch-requires-6.json": "elements[0].requires: a card that uses net.fetch or data.sources needs feature level 7 or higher",
+            "card-fetch-secret-unlisted.json": "elements[0].data.sources[0].auth[0]: secret \"ha\" isn't listed in the net.fetch capability's secrets.",
+            "card-fetch-reserved-header-auth.json": "elements[0].data.sources[0].auth[0]: header name \"Cookie\" isn't allowed.",
+            "card-fetch-url-template.json": "elements[0].data.sources[0].url: the url must be a fixed address. Secrets go in auth, not in the url.",
+            "card-fetch-url-secret-ref.json": "elements[0].data.sources[0].url: the url must be a fixed address. Secrets go in auth, not in the url.",
+        }
+        for name, msg in want.items():
+            self.assertEqual([msg], self.run_fixture("invalid", name)[1], name)
+
+    def test_canonical_origin(self):
+        for s in ("https://ha.example", "https://ha.example:443/", "https://HA.EXAMPLE", "HTTPS://Ha.Example:443"):
+            self.assertEqual("https://ha.example:443", V.canonical_origin(s), s)
+        self.assertEqual("http://ha.lan:80", V.canonical_origin("http://ha.lan"))
+        self.assertEqual("https://xn--bcher-kva.example:443", V.canonical_origin("https://bücher.example"))
+        self.assertEqual("https://ha.example:443", V.origin_of_url("https://ha.example/api/states/x?y=1"))
+        self.assertNotEqual(V.canonical_origin("http://ha.example"), V.canonical_origin("https://ha.example"))
+        for bad in ("https://ha.example/api", "https://u@ha.example", "ftp://ha.example", "https://ha.example:0", "https://ha.example:65536", "ha.example"):
+            self.assertIsNone(V.canonical_origin(bad), bad)
+        self.assertIsNone(V.origin_of_url("https://u@ha.example/x"))
+
+    def test_query_names_are_decoded_like_the_phone(self):
+        q = V.Card._query_names
+        self.assertEqual({"appid"}, q("https://ha.example.com/x?app%69d=1"))
+        self.assertEqual({"app-id", "b"}, q("https://ha.example.com/x?APP%2did=1&b=2"))
+        self.assertEqual({"app%6", "app id"}, q("https://ha.example.com/x?app%6=1&app+id=2"))
+
+    def test_no_message_repeats_a_value(self):
+        marker = "zq9-marker-text"
+        card = {"id": "w-1", "type": "card", "requires": 7, "page": "home", "x": 0, "y": 0, "w": 4, "h": 3,
+                "capabilities": [{"kind": "net.fetch", "origins": ["https://ha.example.com"], "secrets": ["ha"]}],
+                "layouts": {"1x1": [{"type": "text", "text": "hi"}]}}
+        for src in ({"name": "a", "url": "https://ha.example.com/" + marker + "/{data:x}"},
+                    {"name": "a", "url": "https://ha.example.com/x", "headers": {"X-A": "${secret:" + marker + "}"}},
+                    {"name": "a", "url": "https://ha.example.com/x", "headers": {"X-A": marker * 100}},
+                    {"name": "a", "url": "https://ha.example.com/x", "headers": {"X-A": marker + "\r\n"}}):
+            doc = {"schemaVersion": 1, "pages": [{"id": "home", "items": []}], "elements": [dict(card, data={"sources": [src]})]}
+            tree, errs = V.validate(json.dumps(doc).encode(), use_schema=False)
+            out = errs + (V.warnings(tree) if tree else [])
+            self.assertTrue(out)
+            self.assertFalse([m for m in out if marker in m], out)
 
 
 class AppWidgetLevel(unittest.TestCase):
     """#298 NW-1: appWidget is feature level 5 (level 3 retired); a level-4 app (v1.0.0) skips it and keeps its cells."""
     def test_level_matches_phone(self):
         kt = (ROOT / "app/src/main/java/dev/nasawa/configlauncher/config/Elements.kt").read_text()
-        self.assertEqual(6, V.FEATURE_LEVEL)
+        self.assertEqual(7, V.FEATURE_LEVEL)
+        self.assertEqual(7, V.FL_FETCH)
         self.assertEqual(6, V.FL_CARDS_READOUT)
         self.assertIn("const val FL_CARDS_READOUT = 6", kt)
-        self.assertIn("const val FEATURE_LEVEL = FL_CARDS_READOUT", kt)
+        self.assertIn("const val FL_FETCH = 7", kt)
+        self.assertIn("const val FEATURE_LEVEL = FL_FETCH", kt)
         self.assertEqual(5, V.ELEMENT_TYPES["appWidget"].LEVEL)
         self.assertEqual({"titleBar", "card", "appWidget"}, set(V.ELEMENT_TYPES))
 
