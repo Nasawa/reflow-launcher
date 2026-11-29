@@ -30,6 +30,8 @@ jobs:
         run: python3 scripts/check_package_literals.py && python3 scripts/test_check_package_literals.py
       - name: Version rule (#255)
         run: python3 scripts/test_version.py
+      - name: Emulator smoke script retries adb drops and labels failures (#391)
+        run: python3 scripts/test_emulator_smoke.py
       - name: Release signing checks (#254)
         run: python3 scripts/test_release_check.py
       - name: Unit tests
