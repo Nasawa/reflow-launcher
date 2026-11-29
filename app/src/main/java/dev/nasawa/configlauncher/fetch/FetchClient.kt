@@ -15,7 +15,9 @@ import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.TimeoutException
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
@@ -112,8 +114,11 @@ class FetchClient(
             if (hop && !seen.add(url.substringBefore('#'))) return Reply.Refused(Reason.TooManyRedirects, origin, hop = true)
             if (!hop) seen.add(url.substringBefore('#'))
             val host = hostOf(origin)
-            // A hop to an origin the card doesn't list fails first, as unapproved; only a listed origin can be refused as public (§6.5).
+            // The order on every request and hop (§6.5, #399): 1. the origin must be one the card lists, so a hop to an unlisted origin
+            // (even a literal public IP) fails as unapproved; 2. [place], where the caller checks the http acknowledgement before a
+            // secret goes anywhere; 3. then the public/LAN check.
             if (hop && origin !in approved) return Reply.Refused(Reason.UnapprovedHop, origin, hop = true)
+            val prepared = place(url, origin == startOrigin) ?: return Reply.BadRequest(origin)
             if (scheme == "http") Addresses.literal(host)?.let { lit ->
                 when (Addresses.classify(lit)) {
                     Addresses.Kind.Metadata -> return Reply.Refused(Reason.Metadata, origin, hop)
@@ -121,7 +126,6 @@ class FetchClient(
                     Addresses.Kind.Lan -> {}
                 }
             }
-            val prepared = place(url, origin == startOrigin) ?: return Reply.BadRequest(origin)
             val raw = when (val r = exchange(origin, scheme, host, prepared, hop, deadline, gen)) {
                 is Exchange.Done -> r.raw
                 is Exchange.Stop -> return r.reply
@@ -179,16 +183,23 @@ class FetchClient(
         try {
             if (gen != generation) return Exchange.Stop(Reply.Cancelled)
             if (scheme == "https") {
+                // The handshake is several reads and writes; a watchdog closes the socket at the overall deadline, so it can't run past
+                // the budget however slowly the server answers (a per-read timeout alone would restart with every read).
+                val left = leftMs(deadline)
+                if (left <= 0) return Exchange.Stop(Reply.TimedOut(origin))
+                val fired = AtomicBoolean(false)
+                val dog = watchdog.schedule({ fired.set(true); runCatching { sock.close() } }, left.toLong(), TimeUnit.MILLISECONDS)
                 live = try {
-                    sock.soTimeout = leftMs(deadline).coerceAtLeast(1)
+                    sock.soTimeout = left.coerceAtLeast(1)
                     val ssl = (sslFactory ?: (SSLSocketFactory.getDefault() as SSLSocketFactory)).createSocket(sock, host.removePrefix("[").removeSuffix("]"), port, true) as SSLSocket
                     inFlight += ssl
                     ssl.sslParameters = ssl.sslParameters.also { it.endpointIdentificationAlgorithm = "HTTPS" }   // the socket's own parameters (protocols, ciphers), plus name checking
                     ssl.startHandshake()
                     ssl
                 } catch (_: SocketTimeoutException) { return Exchange.Stop(if (gen != generation) Reply.Cancelled else Reply.TimedOut(origin)) }
-                catch (_: SSLException) { return Exchange.Stop(if (gen != generation) Reply.Cancelled else Reply.TlsFailed(origin)) }
-                catch (_: IOException) { return Exchange.Stop(if (gen != generation) Reply.Cancelled else Reply.Unreachable(origin)) }
+                catch (_: SSLException) { return Exchange.Stop(if (gen != generation) Reply.Cancelled else if (fired.get()) Reply.TimedOut(origin) else Reply.TlsFailed(origin)) }
+                catch (_: IOException) { return Exchange.Stop(if (gen != generation) Reply.Cancelled else if (fired.get()) Reply.TimedOut(origin) else Reply.Unreachable(origin)) }
+                finally { dog.cancel(false) }
             }
             live.getOutputStream().apply { write(target); flush() }
             val raw = readResponse(live, deadline)
@@ -379,6 +390,9 @@ class FetchClient(
         const val TIMEOUT_MS = 10_000
         const val USER_AGENT = "Reflow Launcher"
         private const val LOOKUP_SLICE_MS = 10
+        /** Closes a socket whose TLS handshake is still going at the overall deadline. One daemon thread for every client. */
+        private val watchdog = ScheduledThreadPoolExecutor(1) { r -> Thread(r, "reflow-fetch-watchdog").apply { isDaemon = true } }
+            .apply { removeOnCancelPolicy = true }
         private const val MAX_LINE = 8 * 1024
         private const val MAX_HEADERS = 64 * 1024
         private val REDIRECTS = setOf(301, 302, 303, 307, 308)

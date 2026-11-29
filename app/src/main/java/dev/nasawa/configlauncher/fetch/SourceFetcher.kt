@@ -70,14 +70,6 @@ class SourceFetcher(
         val origin = Origins.ofUrl(r.url) ?: return Outcome.Failed(Failure.BadRequest, FetchWarnings.failed(path, "", FetchWarnings.Why.BadRequest))
         if (origin !in r.approvedOrigins) return Outcome.Failed(Failure.Unapproved, FetchWarnings.unapproved(path, origin))
         val http = origin.startsWith("http://")
-        // A literal public address over http is refused before any secret is read or acknowledged.
-        if (http) Addresses.literal(FetchClient.hostOf(origin))?.let {
-            when (Addresses.classify(it)) {
-                Addresses.Kind.Public -> return Outcome.Failed(Failure.Refused, FetchWarnings.publicAddress(path, origin, hop = false))
-                Addresses.Kind.Metadata -> return Outcome.Failed(Failure.Refused, FetchWarnings.metadata(path, origin))
-                Addresses.Kind.Lan -> {}
-            }
-        }
         val first = when (val p = AuthPlacement.place(r.url, r.headers, r.auth, secrets)) {
             is AuthPlacement.Placed.Ok -> p
             is AuthPlacement.Placed.NeedsSecret -> return Outcome.Wait(Waiting.SecretMissing, FetchWarnings.secretMissing(elementPath, r.widget, p.name))
@@ -89,9 +81,21 @@ class SourceFetcher(
             prompts?.request(HttpSecretPrompts.Prompt(r.widget, name, origin))
             return Outcome.Wait(Waiting.NeedsOk, FetchWarnings.waitingForOk(elementPath, r.widget, name))
         }
+        // Third, the address check, the same order as every redirect hop (approved origin, then the acknowledgement, then public/LAN). A
+        // literal public (or metadata) address over http, in any form (IPv4, IPv6, IPv4-mapped, NAT64), skips this source only; the
+        // card's other sources are unaffected. A host that only looks numeric (`999.1.1.1`, `127.1`, `0x7f.0.0.1`, `010.0.0.1`) is not a
+        // literal: it goes to the resolver, and the connected-address check guards it.
+        if (http) Addresses.literal(FetchClient.hostOf(origin))?.let {
+            when (Addresses.classify(it)) {
+                Addresses.Kind.Public -> return Outcome.Failed(Failure.Refused, FetchWarnings.publicAddress(path, origin, hop = false))
+                Addresses.Kind.Metadata -> return Outcome.Failed(Failure.Refused, FetchWarnings.metadata(path, origin))
+                Addresses.Kind.Lan -> {}
+            }
+        }
         var calls = 0
         val reply = clients.forElement(r.elementId).fetch(r.url, r.approvedOrigins) { url, same ->
             if (calls++ == 0) Prepared(first.requestUrl, first.headers, r.auth.isNotEmpty())
+            else if (same && http && names.any { !acks.isAcknowledged(it, origin) }) null      // forgotten mid-fetch: no secret goes over http without the OK
             else if (same) (AuthPlacement.place(url, r.headers, r.auth, secrets) as? AuthPlacement.Placed.Ok)?.let { Prepared(it.requestUrl, it.headers, r.auth.isNotEmpty()) }
             else Prepared(url, r.headers, false)        // another origin: no secret, only the literal headers
         }

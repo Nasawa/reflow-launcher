@@ -217,6 +217,42 @@ class FetchClientTest {
         } finally { release.countDown() }
     }
 
+    @Test fun theTlsHandshakeIsInsideTheDeadlineEvenWhenTheServerDripsBytes() {
+        // A server that starts a TLS record and then sends one byte at a time never lets a per-read timeout fire; the overall
+        // deadline still ends the fetch (the clock is a constant, so the budget is the 500 ms the watchdog is armed with).
+        val srv = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
+        val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+        val th = Thread {
+            try {
+                srv.accept().use { s ->
+                    s.getOutputStream().apply { write(byteArrayOf(0x16, 0x03, 0x03, 0x3f, 0x00)); flush() }
+                    while (!stop.get()) { s.getOutputStream().write(1); s.getOutputStream().flush(); Thread.sleep(100) }
+                }
+            } catch (_: Exception) {}
+        }.apply { isDaemon = true; start() }
+        try {
+            val dns = FakeDns().apply { set("ha.example.com", "10.0.0.7") }
+            val u = "https://ha.example.com:${srv.localPort}/"
+            val r = client(dns, RoutedConnector(), ssl = TestTls.client().socketFactory, timeoutMs = 500).fetch(u, approve(u), plain)
+            assertEquals(Reply.TimedOut(o(u)), r)
+        } finally { stop.set(true); srv.close() }
+    }
+
+    @Test fun aHostThatLooksNumericButIsNotAValidIpv4IsNeverPreCheckedAndTheConnectedAddressGuardsIt() {
+        val dns = FakeDns().apply { set("999.1.1.1", "8.8.8.8"); set("127.1", "93.184.216.34"); set("0x7f.0.0.1", "169.254.169.254"); set("010.0.0.1", "8.8.4.4") }
+        val conn = RoutedConnector()
+        val want = mapOf("999.1.1.1" to Reason.ResolvedPublic, "127.1" to Reason.ResolvedPublic, "0x7f.0.0.1" to Reason.Metadata, "010.0.0.1" to Reason.ResolvedPublic)
+        for ((h, reason) in want) {
+            val u = "http://$h:8123/"
+            assertEquals(h, Reply.Refused(reason, o(u), false), client(dns, conn).fetch(u, approve(u), plain))
+            assertTrue("the resolver was asked about $h", h in dns.calls)
+        }
+        assertTrue(conn.asked.isEmpty())
+        // And the peer that is actually connected is checked, whatever the name looked like.
+        val u = "http://127.1:8123/"; dns.set("127.1", "192.168.1.5")
+        assertEquals(Reply.Refused(Reason.ResolvedPublic, o(u), false), client(dns, { _, _, _ -> peer("8.8.8.8") }).fetch(u, approve(u), plain))
+    }
+
     @Test fun aNon2xxAnswerIsAStatusAndRemembersWhetherASecretWasAttached() {
         val s = server { q -> TestServer.response(if (q.target == "/a") 404 else 401, "no", reason = "No") }
         val a = "http://ha.lan:${s.port}/a"; val b = "http://ha.lan:${s.port}/b"

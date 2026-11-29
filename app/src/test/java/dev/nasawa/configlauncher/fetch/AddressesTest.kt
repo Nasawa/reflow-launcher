@@ -68,6 +68,7 @@ class AddressesTest {
             "0001.1.1.1", "00.1.1.1", "01.1.1.1", "1.1.1.00", "010.0.0.1", "1.2.3.010",      // no leading zero (010 is not 8)
             "99999999999.1.1.1", "1.1.1.99999999999",                                    // a long digit run is null, not a NumberFormatException
             "\uFF11.1.1.1", "\u0661.1.1.1", "1.1.1.\u0661",                                  // fullwidth and Arabic-Indic digits are not ASCII digits
+            "127.1", "0x7f.0.0.1", "0x7f.0x0.0x0.0x1", "2130706433", "1.1.1",     // look numeric but aren't dotted-decimal IPv4: no literal, no pre-check
             "1..1.1", ".1.1.1", "1.1.1.", "+1.1.1.1", "-1.1.1.1", " 1.1.1.1"))
             assertNull(bad, Addresses.literal(bad))
     }
