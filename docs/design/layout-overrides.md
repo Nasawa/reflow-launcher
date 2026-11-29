@@ -45,7 +45,7 @@ without much foreseeable value, cut that thread. Functional, not one-size-fits-a
    **`FL_WINDOW_OVERRIDES`**, the next free feature level when O1 merges (#298 gave level 5 to `appWidget`), and an older
    app rejects the file (B2, last good layout kept, §8). Feature levels are fixed in merge order (native-widgets.md §2.1);
    reserved numbers are proposals. Card readout keys (`FL_CARDS_READOUT`) and `net.fetch` (`FL_FETCH`, with
-   `FL_FETCH` > `FL_CARDS_READOUT`) each take the next free number when *they* merge. There is no reserved 6 or 7.
+   `FL_FETCH` > `FL_CARDS_READOUT`) took 6 and 7 in merge order; `FL_WINDOW_OVERRIDES` takes the next free number when it merges.
    See [reflow-widgets.md](reflow-widgets.md) §3 C9.
 4. **Positions.** An entry with `grid` is its own *layout* with a `positions` map. An item with no entry there inherits
    its **main spot** when that fits and is free, and is otherwise **not shown on that layout**. It's then counted in a
@@ -559,4 +559,4 @@ Reused unchanged: `No room`, `home_full`, `move_element_taken`, `undo_element_mo
 - **Archimedes:**
   - an ARCHITECTURE §19 entry;
   - the schema and `validate.py` text in O1;
-  - feature-level wording: `FL_WINDOW_OVERRIDES`, `FL_CARDS_READOUT` and `FL_FETCH` (`FL_FETCH` > `FL_CARDS_READOUT`) each take the next free number when that feature merges; no reserved 6 or 7 (reflow-widgets.md §3 C9).
+  - feature-level wording: `FL_WINDOW_OVERRIDES`, `FL_CARDS_READOUT` and `FL_FETCH` (`FL_FETCH` > `FL_CARDS_READOUT`) take levels in merge order: `FL_CARDS_READOUT` = 6, `FL_FETCH` = 7, and `FL_WINDOW_OVERRIDES` the next free number when it merges (reflow-widgets.md §3 C9).
