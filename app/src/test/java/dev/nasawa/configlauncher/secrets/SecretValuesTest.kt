@@ -133,4 +133,12 @@ class SecretValuesTest {
         assertEquals(SecretValues.Status.TooLong, status("a".repeat(4096) + "\u0085b"))   // too long beats the control
         assertEquals(SecretValues.Status.Ok, status("\u0085" + "a".repeat(4096) + "\u200B"))
     }
+
+    @Test fun aLoneSurrogateCountsAsThreeBytesTowardTheCapAndIsThenRefusedAsAControlCharacter() {
+        assertEquals(SecretValues.Status.ControlCharacter, status("a".repeat(4093) + "\uD83D"))   // 4093 + 3 = 4096: within the cap, then refused
+        assertEquals(SecretValues.Status.ControlCharacter, status("\uDE00" + "a".repeat(4093)))
+        assertEquals(SecretValues.Status.TooLong, status("a".repeat(4094) + "\uD83D"))            // 4094 + 3 = 4097: too long wins
+        assertEquals(SecretValues.Status.TooLong, status("\uD83D".repeat(1366)))                  // 1366 * 3 = 4098
+        assertEquals(SecretValues.Status.ControlCharacter, status("\uD83D".repeat(1365)))         // 4095
+    }
 }
