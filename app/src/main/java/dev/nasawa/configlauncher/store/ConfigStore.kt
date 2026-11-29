@@ -65,6 +65,12 @@ class ConfigStore(private val context: Context, private val scope: CoroutineScop
         return LocalFileSource(localDir, sidecars = false)
     }
 
+    /**
+     * #367: run after a forced load (start, ⋮ → Reload; RELOAD runs it from [ReloadReceiver]), never on the 2 s poll.
+     * Looks for `secrets.import.json`. On an IO thread.
+     */
+    @Volatile var afterForcedLoad: (() -> Unit)? = null
+
     /** Call from onStart: poll now, then every 2 s until [stop]. */
     fun start() {
         if (pollJob?.isActive == true) return
@@ -77,6 +83,7 @@ class ConfigStore(private val context: Context, private val scope: CoroutineScop
             (engine.source as? SafSource)?.let { s -> runCatching { s.sweepRootTemps() } }
             syncAgentDocs(); syncSchemaCopy()
             runCatching { engine.poll(force = true) } // resume always hashes (§17 Q5)
+            runCatching { afterForcedLoad?.invoke() }
             runCatching { engine.pollWidgets(force = true) } // #139: data files too
             // §18.5: app-only mode doesn't poll; nothing external writes there (debug adb edits use the FileObserver).
             if (!appOnly) while (isActive) { delay(2_000); runCatching { engine.poll() }; runCatching { engine.pollWidgets() } }
@@ -89,7 +96,7 @@ class ConfigStore(private val context: Context, private val scope: CoroutineScop
         contentObserver?.let { context.contentResolver.unregisterContentObserver(it) }; contentObserver = null
     }
 
-    fun pollNow() { scope.launch(Dispatchers.IO) { engine.poll(force = true) } }
+    fun pollNow() { scope.launch(Dispatchers.IO) { engine.poll(force = true); runCatching { afterForcedLoad?.invoke() } } }
 
     /** Every edit goes through [carry] (#329): one landing on a `+ Page` page takes that page into the same write. */
     fun edit(e: dev.nasawa.configlauncher.model.Edit) { val c = carry(e); scope.launch(Dispatchers.IO) { if (engine.edit(c)) pruneDrafts() } }

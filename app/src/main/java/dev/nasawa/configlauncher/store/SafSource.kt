@@ -104,6 +104,15 @@ class SafSource(private val resolver: ContentResolver, val treeUri: Uri, private
         return resolver.openInputStream(docUri(child.docId))?.use { it.readCapped(maxBytes) }
     }
 
+    override fun deleteRoot(name: String) {
+        val child = children(rootDocId)[name] ?: return
+        val ok = try { DocumentsContract.deleteDocument(resolver, docUri(child.docId)) }
+            catch (e: java.io.FileNotFoundException) { true } // already gone
+            catch (e: SecurityException) { throw AccessLostException("folder permission was revoked") }
+        // Providers differ on the return value, so look again: only an absent file counts.
+        if (children(rootDocId).containsKey(name)) throw IOException(if (ok) "$name is still there after delete" else "could not delete $name")
+    }
+
     override fun writeRoot(name: String, bytes: ByteArray) = writeVerified(name, "application/octet-stream", bytes, name)
 
     // Some providers append ".json" for application/json; octet-stream keeps the exact temp names.

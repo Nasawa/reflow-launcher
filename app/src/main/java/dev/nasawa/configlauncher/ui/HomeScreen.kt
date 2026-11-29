@@ -977,6 +977,14 @@ fun HomeScreen(vm: HomeViewModel) {
         bindPending?.takeIf { it.step == dev.nasawa.configlauncher.hosted.BindFlow.Step.EXPLAIN }?.let { p ->
             BindExplainSheet(p.target.label ?: p.target.pkg, onContinue = { widgets.flow.explainContinue() }, onNotNow = { widgets.flow.explainNotNow() })
         }
+        val importState by vm.secretImport.state.collectAsStateWithLifecycle()
+        if (importState.rows.isNotEmpty()) {
+            val io = kotlinx.coroutines.Dispatchers.IO
+            SecretImportSheet(importState.rows,
+                onImport = { vm.store.launch { kotlinx.coroutines.withContext(io) { vm.secretImport.importAndDelete() } } },
+                onDelete = { vm.store.launch { kotlinx.coroutines.withContext(io) { vm.secretImport.deleteOnly() } } },
+                onNotNow = { vm.secretImport.notNow() })
+        }
         cards.linkAsk?.let { ask -> LinkConfirmSheet(ask, onOpen = { always -> cards.confirmOpen(ask, always) }, onCancel = cards::cancelOpen) }
         widgetSheet?.let { w ->
             // #362: a live card's sheet is titled with its title (else its id) and captions `as of 08:38`; `Reload` when it declares ui.reload.

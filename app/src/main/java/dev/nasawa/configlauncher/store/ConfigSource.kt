@@ -74,6 +74,13 @@ interface ConfigSource {
     /** #251: the user picked this folder again: forget its suppressions so creates are tried again. */
     fun clearSuppression() {}
 
+    /**
+     * #367: delete the file [name] next to launcher.json. Absent is success. Throws [IOException] when the file is
+     * still there afterwards (the provider refused, or said yes and kept it): the caller must not treat it as consumed.
+     */
+    @Throws(IOException::class)
+    fun deleteRoot(name: String): Unit = throw UnsupportedOperationException("no folder")
+
     /** §20.1: write a file next to launcher.json through the same temp + verify path as launcher.json. */
     @Throws(IOException::class)
     fun writeRoot(name: String, bytes: ByteArray): Unit = throw UnsupportedOperationException("no folder")

@@ -12,7 +12,7 @@ import java.io.File
 class NoSecretLoggingTest {
     private val root = File(System.getProperty("repoRoot")!!, "app/src/main/java/dev/nasawa/configlauncher")
     private val scanned: List<File> =
-        File(root, "secrets").walkTopDown().filter { it.extension == "kt" }.toList() + File(root, "ui/SecretSheets.kt")
+        File(root, "secrets").walkTopDown().filter { it.extension == "kt" }.toList() + File(root, "ui/SecretSheets.kt") + File(root, "ui/SecretImportSheet.kt")
 
     private val forbidden = listOf(
         "android.util.Log", "Log.", "Timber", "println", "print(", "printStackTrace", "System.out", "System.err", "Logger",
@@ -22,7 +22,7 @@ class NoSecretLoggingTest {
 
     @Test fun theScanFindsTheFiles() {
         assertTrue(scanned.joinToString { it.name }, scanned.size >= 6 && scanned.all { it.isFile })
-        assertTrue(scanned.any { it.name == "SecretStore.kt" } && scanned.any { it.name == "SecretSheets.kt" })
+        assertTrue(scanned.any { it.name == "SecretStore.kt" } && scanned.any { it.name == "SecretSheets.kt" } && scanned.any { it.name == "SecretImportSheet.kt" } && scanned.any { it.name == "SecretImportController.kt" })
     }
 
     @Test fun noLoggingToastClipboardIntentOrSavedStateInTheSecretCode() {

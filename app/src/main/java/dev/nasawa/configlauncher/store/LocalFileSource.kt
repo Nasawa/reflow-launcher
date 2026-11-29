@@ -96,5 +96,12 @@ class LocalFileSource(val dir: File, val sidecars: Boolean = true) : ConfigSourc
         if (!t.renameTo(File(dir, name))) throw IOException("could not write $name")
     }
 
+    override fun deleteRoot(name: String) {
+        if (!sidecars) throw UnsupportedOperationException("app-only mode")
+        val f = File(dir, name)
+        if (f.exists() && !f.delete()) throw IOException("could not delete $name")
+        if (f.exists()) throw IOException("$name is still there after delete")
+    }
+
     companion object { const val FILE_NAME = "launcher.json" }
 }
