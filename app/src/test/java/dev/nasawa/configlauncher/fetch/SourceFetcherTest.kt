@@ -182,18 +182,25 @@ class SourceFetcherTest {
         assertNull(prompts.current.value); assertTrue(dns.calls.isEmpty()); assertTrue(conn.asked.isEmpty())
     }
 
-    @Test fun theCheckOrderIsApprovedOriginThenTheHttpOkThenThePublicAddressCheck() {
-        // #399 / Archimedes: with a secret, the OK comes before the address check; an unlisted origin fails before both.
-        val u = "http://203.0.113.5/x"
-        secrets.put("ha", o(u), marker)
-        assertEquals(Failure.Unapproved, (fetcher().fetch(req(u, bearer, approved = emptySet())) as Outcome.Failed).why)
-        assertNull(prompts.current.value)
-        assertEquals(Outcome.Wait(Waiting.NeedsOk, """elements[3]: widget "agent" is waiting for your OK to send ha unencrypted on your network."""), fetcher().fetch(req(u, bearer)))
-        assertNotNull(prompts.current.value)
-        acks.acknowledge("ha", o(u))
-        val r = fetcher().fetch(req(u, bearer)) as Outcome.Failed
+    @Test fun theCheckOrderIsApprovedOriginThenLiteralAddressThenTheHttpOkThenTheAddressAtConnect() {
+        // Archimedes: 1. approved origin, 2. a literal IP's public/LAN check (no DNS), 3. the http OK, 4. the resolved address at connect.
+        val lit = "http://203.0.113.5/x"
+        secrets.put("ha", o(lit), marker)
+        assertEquals(Failure.Unapproved, (fetcher().fetch(req(lit, bearer, approved = emptySet())) as Outcome.Failed).why)
+        // A literal public IP with a secret is refused WITHOUT asking for the OK.
+        val r = fetcher().fetch(req(lit, bearer)) as Outcome.Failed
         assertEquals("""$src: "http://203.0.113.5" is a public address, so http isn't allowed there. Use https, or a host on your own network.""", r.warning)
-        assertTrue(dns.calls.isEmpty()); assertTrue(conn.asked.isEmpty())
+        assertNull(prompts.current.value); assertTrue(dns.calls.isEmpty()); assertTrue(conn.asked.isEmpty())
+        // A name that resolves public still asks for the OK first, and is refused at connect once it is given.
+        dns.set("example.com", "93.184.216.34")
+        val u = "http://example.com/x"
+        secrets.put("ha", o(u), marker)
+        assertEquals(Outcome.Wait(Waiting.NeedsOk, """elements[3]: widget "agent" is waiting for your OK to send ha unencrypted on your network."""), fetcher().fetch(req(u, bearer)))
+        assertNotNull(prompts.current.value); assertTrue("example.com" !in dns.calls)
+        acks.acknowledge("ha", o(u))
+        val c = fetcher().fetch(req(u, bearer)) as Outcome.Failed
+        assertEquals("""$src: "http://example.com" resolved to a public address, so http isn't allowed there. Use https, or a host on your own network.""", c.warning)
+        assertTrue("example.com" in dns.calls); assertTrue(conn.asked.isEmpty())
     }
 
     @Test fun everyFormOfALiteralPublicAddressSkipsOnlyThatSourceAndLanFormsFetch() {

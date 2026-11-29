@@ -115,10 +115,10 @@ class FetchClient(
             if (!hop) seen.add(url.substringBefore('#'))
             val host = hostOf(origin)
             // The order on every request and hop (§6.5, #399): 1. the origin must be one the card lists, so a hop to an unlisted origin
-            // (even a literal public IP) fails as unapproved; 2. [place], where the caller checks the http acknowledgement before a
-            // secret goes anywhere; 3. then the public/LAN check.
+            // (even a literal public IP) fails as unapproved; 2. a literal IP is checked public/LAN, which needs no DNS (a literal public
+            // address is refused without asking for the OK); 3. [place], where the caller checks the http acknowledgement before a
+            // secret goes anywhere; 4. the resolved and connected address at connect ([exchange]).
             if (hop && origin !in approved) return Reply.Refused(Reason.UnapprovedHop, origin, hop = true)
-            val prepared = place(url, origin == startOrigin) ?: return Reply.BadRequest(origin)
             if (scheme == "http") Addresses.literal(host)?.let { lit ->
                 when (Addresses.classify(lit)) {
                     Addresses.Kind.Metadata -> return Reply.Refused(Reason.Metadata, origin, hop)
@@ -126,6 +126,7 @@ class FetchClient(
                     Addresses.Kind.Lan -> {}
                 }
             }
+            val prepared = place(url, origin == startOrigin) ?: return Reply.BadRequest(origin)
             val raw = when (val r = exchange(origin, scheme, host, prepared, hop, deadline, gen)) {
                 is Exchange.Done -> r.raw
                 is Exchange.Stop -> return r.reply
