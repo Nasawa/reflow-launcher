@@ -139,7 +139,7 @@ object Card : Elements.ElementType {
         val caps = capabilities(o, path, c)
         o["data"]?.let { e -> c.obj(e, "$path.data")?.let { d ->
             c.keys(d, "$path.data", setOf("staleAfter", "asOf", "sources"), emptySet(), xKeys = false)
-            c.str(d, "staleAfter", "$path.data", max = 32, re = DURATION)
+            duration(d, "staleAfter", "$path.data", c)
             c.str(d, "asOf", "$path.data", max = 64, min = 1)?.let { asOf ->
                 Bindings.checkAsOf(asOf, "$path.data.asOf")?.let { c.err("", it) }
             }
@@ -297,7 +297,7 @@ object Card : Elements.ElementType {
             if (srcName != null && !SOURCE_NAME.matches(srcName)) c.err("$sp.name", "must be a source name: lowercase letters and digits, starting with a letter, up to 16 characters")
             else if (srcName != null && !names.add(srcName)) c.err("$sp.name", "duplicate source name \"$srcName\"")
             c.str(so, "url", sp, max = MAX_URL, min = 1)?.let { sourceUrl(it, "$sp.url", caps, c) }
-            c.str(so, "every", sp, max = 32, re = DURATION)
+            duration(so, "every", sp, c)
             c.arr(so, "auth", sp, max = MAX_AUTH)?.forEachIndexed { j, a -> auth(a, "$sp.auth[$j]", caps, c) }
             so["headers"]?.let { h -> c.obj(h, "$sp.headers")?.let { headers(it, "$sp.headers", c) } }
         }
@@ -672,16 +672,27 @@ object Card : Elements.ElementType {
         return if (ms < MIN_EVERY_MS) listOf("$sp.every: is under 1 minute, so it's set to 1 minute. Use 1 minute or longer.") else emptyList()
     }
 
-    /** A [DURATION] string (`PnDTnHnMnS`) in ms, or null when it isn't one. */
+    /** `every` and `staleAfter` are at most 30 days (`P30D`). Larger is the invalid-duration error, never a saturated value (Archimedes, #403 follow-up). */
+    const val MAX_DURATION_MS = 30L * 86_400_000
+
+    /** `every` / `staleAfter`: the [DURATION] shape, and at most [MAX_DURATION_MS] (`P30D` is fine, `P30DT1S` is not). The same error as a bad shape. */
+    private fun duration(o: JsonObject, k: String, path: String, c: Validator.Checks) {
+        c.str(o, k, path, max = 32, re = DURATION)?.let { if (DURATION.matches(it) && durationMs(it) == null) c.err("$path.$k", "\"$it\" is not valid") }
+    }
+
+    /**
+     * A [DURATION] string (`PnDTnHnMnS`) in ms, or null when it isn't one **or is over [MAX_DURATION_MS]**. Sums in [java.math.BigInteger], so a 20-digit part or one
+     * that would overflow a Long is null, never a NumberFormatException or a wrapped number. Mirrored by `Card.duration_ms` in `validate.py`.
+     */
     fun durationMs(s: String): Long? {
         if (!DURATION.matches(s)) return null
-        var ms = 0L
-        Regex("([0-9]+)D").findAll(s.substringBefore('T')).forEach { ms += it.groupValues[1].toLong() * 86_400_000 }
+        var ms = java.math.BigInteger.ZERO
+        Regex("([0-9]+)D").findAll(s.substringBefore('T')).forEach { ms += java.math.BigInteger(it.groupValues[1]) * java.math.BigInteger.valueOf(86_400_000) }
         Regex("([0-9]+)([HMS])").findAll(s.substringAfter('T', "")).forEach {
-            val n = it.groupValues[1].toLong()
-            ms += when (it.groupValues[2]) { "H" -> n * 3_600_000; "M" -> n * 60_000; else -> n * 1000 }
+            val n = java.math.BigInteger(it.groupValues[1])
+            ms += n * java.math.BigInteger.valueOf(when (it.groupValues[2]) { "H" -> 3_600_000L; "M" -> 60_000L; else -> 1000L })
         }
-        return ms
+        return if (ms > java.math.BigInteger.valueOf(MAX_DURATION_MS)) null else ms.toLong()
     }
 
     private fun skipWarnings(so: JsonObject, sp: String): List<String> {

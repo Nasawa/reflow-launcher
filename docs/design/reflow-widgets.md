@@ -506,7 +506,7 @@ An agent managing the phone's setup shouldn't have to leave tokens in a permanen
 
 **The timer.** One coroutine ticker **per visible source** (a source of a card that passes the five checks above), at **`max(every, 60 s)`**, with jitter ±10%, **paused on `onStop`**. "Refresh on glance": when a source becomes visible and is older than its `every`, it is refetched then. The agent file keeps its existing foreground poll with `launcher.json` (that poll is not a network fetch).
 
-**`every`:** ISO-8601 duration, **minimum `PT1M`**, default `PT15M`. A smaller value is clamped with a load warning, not an error.
+**`every`:** ISO-8601 duration, **minimum `PT1M`**, **maximum `P30D`** (the same cap as `data.staleAfter`), default `PT15M`. A smaller value is clamped with a load warning, not an error. A larger one, or one too big to hold (`PT9223372036854776S`, a 20-digit part), is the ordinary invalid-duration load error (`"…" is not valid`), never a clamped or saturated value. The 1 minute floor applies to the interval **after** the ±10% jitter, so `PT1M` runs every 60 to 66 s.
 
 **Concurrency.** The **2-in-flight limit is per (canonical) origin**. The **4-connection pool is global** (across all cards). There is also a 5 s minimum gap per origin. A sixth source on a busy origin waits.
 

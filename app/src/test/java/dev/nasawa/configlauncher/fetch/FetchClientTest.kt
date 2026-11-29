@@ -176,7 +176,7 @@ class FetchClientTest {
 
     // ---- the lookup is inside the deadline and the cancel ----
 
-    @Test fun aLookupLongerThanTheBudgetIsTimedOutAtTheBudgetAndNeverConnects() {
+    @Test(timeout = 30_000) fun aLookupLongerThanTheBudgetIsTimedOutAtTheBudgetAndNeverConnects() {
         // The resolver stands for a 1500 ms lookup: it is still going (never released) when the 500 ms budget is gone. Fake clock: each reading is 50 ms later.
         val t = AtomicLong(0); val release = java.util.concurrent.CountDownLatch(1); val conn = RoutedConnector()
         val dns = Dns { release.await(); listOf(FakeDns.addr("192.168.1.5")) }
@@ -200,7 +200,7 @@ class FetchClientTest {
         assertEquals(Reply.Unreachable(o(u)), client(boom, timeoutMs = 500, clock = { t.get() }).fetch(u, approve(u), plain))
     }
 
-    @Test fun cancelReturnsPromptlyWithoutWaitingForTheLookup() {
+    @Test(timeout = 30_000) fun cancelReturnsPromptlyWithoutWaitingForTheLookup() {
         val t = AtomicLong(0); val release = java.util.concurrent.CountDownLatch(1); val started = java.util.concurrent.CountDownLatch(1)
         val dns = Dns { started.countDown(); release.await(); listOf(FakeDns.addr("192.168.1.5")) }
         val c = client(dns, timeoutMs = 500, clock = { t.get() })
@@ -217,7 +217,7 @@ class FetchClientTest {
         } finally { release.countDown() }
     }
 
-    @Test fun theTlsHandshakeIsInsideTheDeadlineEvenWhenTheServerDripsBytes() {
+    @Test(timeout = 30_000) fun theTlsHandshakeIsInsideTheDeadlineEvenWhenTheServerDripsBytes() {
         // A server that starts a TLS record and then sends one byte at a time never lets a per-read timeout fire; the overall
         // deadline still ends the fetch (the clock is a constant, so the budget is the 500 ms the watchdog is armed with).
         val srv = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
@@ -444,6 +444,55 @@ class FetchClientTest {
             assertTrue("$ip $r", r is Reply.Ok)
             assertEquals("ha.example.com:${s.port}", s.requests.single().header("host"))
         }
+    }
+
+    /** A TLS socket whose handshake does what [handshake] says; it never touches the network. [under] is the connected socket the client wraps (and the watchdog closes). */
+    private class StubSsl(private val under: Socket, private val handshake: (Socket) -> Unit) : javax.net.ssl.SSLSocket() {
+        override fun startHandshake() = handshake(under)
+        override fun getSupportedCipherSuites() = emptyArray<String>()
+        override fun getEnabledCipherSuites() = emptyArray<String>()
+        override fun setEnabledCipherSuites(s: Array<out String>?) {}
+        override fun getSupportedProtocols() = emptyArray<String>()
+        override fun getEnabledProtocols() = emptyArray<String>()
+        override fun setEnabledProtocols(p: Array<out String>?) {}
+        override fun getSession(): javax.net.ssl.SSLSession? = null
+        override fun addHandshakeCompletedListener(l: javax.net.ssl.HandshakeCompletedListener?) {}
+        override fun removeHandshakeCompletedListener(l: javax.net.ssl.HandshakeCompletedListener?) {}
+        override fun setUseClientMode(m: Boolean) {}
+        override fun getUseClientMode() = true
+        override fun setNeedClientAuth(n: Boolean) {}
+        override fun getNeedClientAuth() = false
+        override fun setWantClientAuth(w: Boolean) {}
+        override fun getWantClientAuth() = false
+        override fun setEnableSessionCreation(f: Boolean) {}
+        override fun getEnableSessionCreation() = true
+        override fun close() { runCatching { under.close() } }
+    }
+
+    private fun stubFactory(handshake: (Socket) -> Unit) = object : javax.net.ssl.SSLSocketFactory() {
+        override fun getDefaultCipherSuites() = emptyArray<String>()
+        override fun getSupportedCipherSuites() = emptyArray<String>()
+        override fun createSocket(s: Socket, host: String?, port: Int, autoClose: Boolean): Socket = StubSsl(s, handshake)
+        override fun createSocket(host: String?, port: Int): Socket = throw UnsupportedOperationException()
+        override fun createSocket(host: String?, port: Int, a: InetAddress?, p: Int): Socket = throw UnsupportedOperationException()
+        override fun createSocket(a: InetAddress?, port: Int): Socket = throw UnsupportedOperationException()
+        override fun createSocket(a: InetAddress?, port: Int, l: InetAddress?, p: Int): Socket = throw UnsupportedOperationException()
+    }
+
+    @Test(timeout = 30_000) fun anSslExceptionAfterTheWatchdogClosedTheSocketIsTimedOutAndOneBeforeItIsTlsFailed() {
+        val srv = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
+        val held = java.util.concurrent.CopyOnWriteArrayList<Socket>()
+        val th = Thread { try { while (true) held += srv.accept() } catch (_: Exception) {} }.apply { isDaemon = true; start() }
+        try {
+            val dns = FakeDns().apply { set("ha.example.com", "10.0.0.7") }
+            val u = "https://ha.example.com:${srv.localPort}/"
+            // The handshake hangs until the watchdog closes the socket at the 300 ms budget; the SSLException that closing causes is the deadline, not a TLS fault.
+            val hang = stubFactory { s -> while (!s.isClosed) Thread.sleep(5); throw javax.net.ssl.SSLException("Socket closed") }
+            assertEquals(Reply.TimedOut(o(u)), client(dns, RoutedConnector(), ssl = hang, timeoutMs = 300).fetch(u, approve(u), plain))
+            // The same exception with the watchdog not fired (the handshake itself failed at once) is a TLS failure.
+            val bad = stubFactory { throw javax.net.ssl.SSLHandshakeException("no trust") }
+            assertEquals(Reply.TlsFailed(o(u)), client(dns, RoutedConnector(), ssl = bad, timeoutMs = 10_000).fetch(u, approve(u), plain))
+        } finally { srv.close(); held.forEach { runCatching { it.close() } } }
     }
 
     @Test fun anUntrustedOrWrongNameCertificateIsATlsFailureAndNothingIsSent() {

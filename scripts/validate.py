@@ -1803,7 +1803,7 @@ class Card:
             d = r.obj(o["data"], f"{path}.data")
             if d is not None:
                 r.keys(d, f"{path}.data", {"staleAfter", "asOf", "sources"}, [], x_keys=False)
-                r.str(d, "staleAfter", f"{path}.data", mx=32, rx=Card.DURATION)
+                Card._duration(r, d, "staleAfter", f"{path}.data")
                 asof = r.str(d, "asOf", f"{path}.data", mx=64, mn=1)
                 if asof is not None:
                     msg = Bindings.check_as_of(asof, f"{path}.data.asOf")
@@ -2018,7 +2018,7 @@ class Card:
             u = r.str(so, "url", sp, mx=Card.MAX_URL, mn=1)
             if u is not None:
                 Card.source_url(r, u, f"{sp}.url", kinds, origins)
-            r.str(so, "every", sp, mx=32, rx=Card.DURATION)
+            Card._duration(r, so, "every", sp)
             for j, a in enumerate(r.arr(so, "auth", sp, mx=Card.MAX_AUTH) or []):
                 Card.auth(r, a, f"{sp}.auth[{j}]", secrets)
             if "headers" in so:
@@ -2502,16 +2502,25 @@ class Card:
 
     MIN_EVERY_MS = 60_000
 
+    MAX_DURATION_MS = 30 * 86_400_000
+
+    @staticmethod
+    def _duration(r, o, k, path):
+        """`every` / `staleAfter`: the Card.DURATION shape and at most P30D (Card.kt `duration`). Larger is the same invalid-duration error as a bad shape."""
+        s = r.str(o, k, path, mx=32, rx=Card.DURATION)
+        if s is not None and Card.DURATION.fullmatch(s) and Card.duration_ms(s) is None:
+            r.err(f"{path}.{k}", f'"{s}" is not valid')
+
     @staticmethod
     def duration_ms(s):
-        """A Card.DURATION string (PnDTnHnMnS) in ms, or None (Card.durationMs)."""
-        if not isinstance(s, str) or not Card.DURATION.match(s):
+        """A Card.DURATION string (PnDTnHnMnS) in ms, or None when it isn't one or is over MAX_DURATION_MS (P30D). Python ints don't overflow; Card.durationMs uses BigInteger."""
+        if not isinstance(s, str) or not Card.DURATION.fullmatch(s):
             return None
         day, _, rest = s[1:].partition("T")
         ms = int(day[:-1]) * 86_400_000 if day else 0
         for n, u in re.findall(r"([0-9]+)([HMS])", rest):
             ms += int(n) * {"H": 3_600_000, "M": 60_000, "S": 1000}[u]
-        return ms
+        return ms if ms <= Card.MAX_DURATION_MS else None
 
     @staticmethod
     def every_clamped_warnings(o, path):

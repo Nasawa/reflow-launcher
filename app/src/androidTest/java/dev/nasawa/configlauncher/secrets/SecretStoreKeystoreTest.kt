@@ -45,6 +45,9 @@ class SecretStoreKeystoreTest {
      * #396 follow-up (device-only; a JVM test can't, there is no fake Keystore and an invalidated key can't be made on demand). What
      * `open` does on `KeyPermanentlyInvalidatedException`: the dead alias is deleted, so the next seal makes a fresh key and opens again.
      */
+    // The `KeyPermanentlyInvalidatedException` catch inside `open()` itself is DEVICE-ONLY and has no automated test (#401 nit): this key has no user-auth gate, so nothing
+    // on a device or emulator can invalidate it on demand (that needs a lock-screen change on an auth-bound key), and the JVM has no AndroidKeyStore to fake. The branch is
+    // three lines (discardDeadKey, then KeyLostException); this test covers discardDeadKey. The rest of the branch is not covered by any automated test.
     @Test fun discardingADeadKeyLetsTheNextSealMakeAFreshOne() {
         val c = KeystoreCipher(alias)
         val old = c.seal(marker.toByteArray(), "aad".toByteArray())
