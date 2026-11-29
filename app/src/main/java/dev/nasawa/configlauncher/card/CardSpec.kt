@@ -119,6 +119,8 @@ object CardSpec {
         val kinds: Set<String>,
         val packages: Set<String>,
         val hasOpenUrl: Boolean,
+        /** A `net.fetch` capability (#368): like `ui.openUrl`, it may need your OK, so `header: false` is not honoured. */
+        val hasNetFetch: Boolean = false,
         val hasReload: Boolean,
         val w: Int,
         val h: Int,
@@ -237,7 +239,7 @@ object CardSpec {
             headerKey = o.bool("header") != false, summary = o.str("summary"),
             layers = (o["layers"] as? JsonArray).orEmpty().mapNotNull(::layer),
             layouts = layouts, minSpan = min, staleAfterMs = WidgetData.staleAfterMs(o), asOf = data?.str("asOf"),
-            kinds = kinds, packages = pkgs, hasOpenUrl = "ui.openUrl" in kinds, hasReload = "ui.reload" in kinds,
+            kinds = kinds, packages = pkgs, hasOpenUrl = "ui.openUrl" in kinds, hasNetFetch = "net.fetch" in kinds, hasReload = "ui.reload" in kinds,
             w = o.int("w") ?: 1, h = o.int("h") ?: 1,
         )
     }

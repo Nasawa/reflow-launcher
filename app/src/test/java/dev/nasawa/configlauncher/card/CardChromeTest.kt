@@ -23,6 +23,14 @@ class CardChromeTest {
         assertTrue(CardChrome.headerShown(s))
     }
 
+    @Test fun headerFalseIsIgnoredWhenTheCardFetchesFromTheNetwork() {
+        // #368 RW-8: a net.fetch card needs its header (the card's name and origin), so header: false is not honoured.
+        val s = spec(""","header":false""", caps = """[{"kind":"data.file"},{"kind":"net.fetch","origins":["https://ha.example.com"]}]""")
+        assertTrue(s.hasNetFetch); assertFalse(s.hasOpenUrl)
+        assertTrue(CardChrome.headerShown(s)); assertFalse(CardChrome.honoursHeaderFalse(s))
+        assertFalse(spec().hasNetFetch)
+    }
+
     @Test fun ui_openApp_and_ui_reload_buttons_are_fine_on_a_headerlessCard() {
         val s = spec(""","header":false""", caps = """[{"kind":"ui.reload"},{"kind":"ui.openApp","packages":["com.example.app"]}]""")
         assertFalse(CardChrome.headerShown(s))

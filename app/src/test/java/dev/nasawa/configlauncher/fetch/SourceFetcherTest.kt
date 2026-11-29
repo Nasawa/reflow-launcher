@@ -1,0 +1,414 @@
+package dev.nasawa.configlauncher.fetch
+
+import dev.nasawa.configlauncher.config.Origins
+import dev.nasawa.configlauncher.fetch.SourceFetcher.Failure
+import dev.nasawa.configlauncher.fetch.SourceFetcher.Outcome
+import dev.nasawa.configlauncher.fetch.SourceFetcher.SourceRequest
+import dev.nasawa.configlauncher.fetch.SourceFetcher.Waiting
+import dev.nasawa.configlauncher.secrets.AuthPlacement.Auth
+import dev.nasawa.configlauncher.secrets.SecretStore
+import dev.nasawa.configlauncher.secrets.TestCipher
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+/** #368 RW-8: one source's fetch end to end, with the exact warning sentences. Secret values are made-up markers; no real network, DNS or clock. */
+class SourceFetcherTest {
+    @get:Rule val tmp = TemporaryFolder()
+    private val marker = "zq9-marker-value-48151623"
+    private val servers = mutableListOf<TestServer>()
+    private fun server(tls: Boolean = false, h: (SeenRequest) -> ByteArray?) = TestServer(if (tls) TestTls.server() else null, h).also { servers += it }
+    @After fun close() { servers.forEach { it.close() } }
+
+    private val dns = FakeDns().apply { set("ha.lan", "192.168.1.5"); set("nas.lan", "10.0.0.9"); set("ha.example.com", "10.0.0.7") }
+    private val conn = RoutedConnector()
+    private val secrets by lazy { SecretStore(File(tmp.root, "secrets"), TestCipher()) }
+    private val consent by lazy { File(tmp.root, "consent") }
+    private val acks by lazy { HttpSecretAcks(consent) }
+    private val prompts by lazy { HttpSecretPrompts(acks) }
+    private fun fetcher(level: Int = 7, ssl: javax.net.ssl.SSLSocketFactory? = null, withPrompts: Boolean = true) =
+        SourceFetcher(FetchClients { FetchClient(level, dns, conn, ssl) }, secrets, acks, if (withPrompts) prompts else null, level)
+
+    private fun o(url: String) = Origins.ofUrl(url)!!
+    private fun req(url: String, auth: List<Auth> = emptyList(), headers: Map<String, String> = emptyMap(), approved: Set<String> = setOf(o(url)), n: Int = 3, widget: String = "agent") =
+        SourceRequest(n, "e$n", widget, 0, url, headers, auth, approved)
+    private val bearer = listOf(Auth("ha", "bearer"))
+    private val src = "elements[3].data.sources[0]"
+
+    // ---- gate ----
+
+    @Test fun belowLevelSevenNothingIsReadPromptedOrSent() {
+        val s = server { TestServer.json() }
+        val u = "http://ha.lan:${s.port}/x"
+        secrets.put("ha", o(u), marker)
+        val d = SourceFetcher(FetchClients { FetchClient(dns = dns, connector = conn) }, secrets, acks, prompts)   // the shipped default level
+        assertEquals(Outcome.Inert, d.fetch(req(u, bearer)))
+        assertEquals(Outcome.Inert, fetcher(level = 6).fetch(req(u, bearer)))
+        assertNull(prompts.current.value); assertTrue(s.requests.isEmpty()); assertTrue(dns.calls.isEmpty()); assertTrue(conn.asked.isEmpty())
+        assertFalse(secrets.isRejected("ha", o(u)))
+    }
+
+    // ---- data ----
+
+    @Test fun anObjectOrArrayAnswerIsData() {
+        val s = server { q -> if (q.target == "/arr") TestServer.json("[1,2]") else TestServer.json("""{"a":1}""") }
+        val u = "http://ha.lan:${s.port}/obj?x=1"
+        val d = fetcher().fetch(req(u)) as Outcome.Data
+        assertTrue(d.json is JsonObject); assertEquals("""{"a":1}""", String(d.body)); assertEquals("http://ha.lan:${s.port}/obj", d.logUrl)
+        assertTrue((fetcher().fetch(req("http://ha.lan:${s.port}/arr")) as Outcome.Data).json is JsonArray)
+    }
+
+    @Test fun anAnswerThatIsNotJsonWithAnObjectOrArrayRootIsAFailure() {
+        val bad = mapOf("/text" to "nope".toByteArray(), "/num" to "42".toByteArray(), "/str" to "\"x\"".toByteArray(), "/null" to "null".toByteArray(), "/empty" to ByteArray(0),
+            "/latin1" to byteArrayOf('{'.code.toByte(), '"'.code.toByte(), 'a'.code.toByte(), '"'.code.toByte(), ':'.code.toByte(), '"'.code.toByte(), 0xE9.toByte(), '"'.code.toByte(), '}'.code.toByte()),
+            "/trunc" to "{\"a\":".toByteArray())
+        val s = server { q -> TestServer.response(200, bad.getValue(q.target)) }
+        for (p in bad.keys) {
+            val u = "http://ha.lan:${s.port}$p"
+            val r = fetcher().fetch(req(u))
+            assertTrue("$p $r", r is Outcome.Failed && r.why == Failure.BadAnswer)
+            assertEquals(FetchWarnings.failed(src, o(u), FetchWarnings.Why.NotJson), (r as Outcome.Failed).warning)
+        }
+    }
+
+    @Test fun aTooLargeAnswerAndAStatusAreFailuresWithTheirOwnReason() {
+        val s = server { q -> if (q.target == "/big") TestServer.response(200, ByteArray(FetchClient.MAX_BODY + 1)) else TestServer.response(503, "x", reason = "Busy") }
+        val big = "http://ha.lan:${s.port}/big"; val st = "http://ha.lan:${s.port}/st"
+        assertEquals(FetchWarnings.failed(src, o(big), FetchWarnings.Why.TooLarge), (fetcher().fetch(req(big)) as Outcome.Failed).warning)
+        val r = fetcher().fetch(req(st)) as Outcome.Failed
+        assertEquals(Failure.BadAnswer, r.why); assertEquals(FetchWarnings.failed(src, o(st), FetchWarnings.Why.Status(503)), r.warning)
+    }
+
+    // ---- the exact sentences ----
+
+    @Test fun pragmasFinalCopyIsPinnedWordForWord() {
+        val p = "elements[2].data.sources[0]"; val o = "http://ha.lan:8123"; val s = "https://ha.example.com:443"
+        assertEquals("""$p: "http://ha.lan:8123" points to a cloud metadata address, which Reflow never contacts, so nothing was sent. Use a different host.""", FetchWarnings.metadata(p, o))
+        assertEquals("""$p: "https://ha.example.com" points to a cloud metadata address, which Reflow never contacts, so nothing was sent. Use a different host.""", FetchWarnings.metadata(p, s))
+        assertEquals("""$p: "http://ha.lan:8123" isn't approved for this widget, so nothing was sent. Approve that site for the widget, or remove this source.""", FetchWarnings.unapproved(p, o))
+        assertEquals("""$p: the server redirected to "http://ha.lan:8123/…", which isn't approved for this widget, so the redirect wasn't followed. Approve that site for the widget, or point the source at its new address.""", FetchWarnings.unapprovedHop(p, o))
+        assertEquals("""$p: couldn't connect securely to "https://ha.example.com", so the last good data is kept. Check that the site's certificate is valid and trusted by Android.""", FetchWarnings.tlsFailed(p, s))
+        assertEquals("$p: the server sent a redirect without a usable address, so it wasn't followed. Check the source address.", FetchWarnings.badRedirect(p))
+        assertEquals("""$p: "https://ha.example.com" answered with HTTP 404, so the last good data is kept. Check the source address and that the server is working.""", FetchWarnings.failed(p, s, FetchWarnings.Why.Status(404)))
+        assertEquals("""$p: the answer from "https://ha.example.com" was over 128 KB, so the last good data is kept. Use an endpoint that returns less data.""", FetchWarnings.failed(p, s, FetchWarnings.Why.TooLarge))
+        assertEquals("""$p: the answer from "https://ha.example.com" wasn't JSON with an object or array at the top, so the last good data is kept. Point the source at a JSON endpoint.""", FetchWarnings.failed(p, s, FetchWarnings.Why.NotJson))
+        assertEquals("""$p: the answer from "https://ha.example.com" wasn't plain UTF-8 JSON, so the last good data is kept. Use an endpoint that returns uncompressed UTF-8 JSON.""", FetchWarnings.failed(p, s, FetchWarnings.Why.Unsupported))
+        assertEquals("""$p: the request to "https://ha.example.com" couldn't be built, so nothing was sent. Check the source address and its header values.""", FetchWarnings.failed(p, s, FetchWarnings.Why.BadRequest))
+        assertEquals("""$p: "https://ha.example.com" didn't answer within 10 seconds, so the last good data is kept. Check that the server is running and reachable.""", FetchWarnings.failed(p, s, FetchWarnings.Why.Timeout))
+    }
+
+    @Test fun noSentenceEchoesAPathQueryHeaderOrBody() {
+        val p = "elements[2].data.sources[0]"; val o = "https://ha.example.com:443"
+        val all = listOf(FetchWarnings.metadata(p, o), FetchWarnings.unapproved(p, o), FetchWarnings.unapprovedHop(p, o), FetchWarnings.tlsFailed(p, o), FetchWarnings.badRedirect(p),
+            FetchWarnings.publicAddress(p, o, true), FetchWarnings.resolvedPublic(p, o, true), FetchWarnings.unreachable(p, o)) +
+            listOf(FetchWarnings.Why.Status(500), FetchWarnings.Why.TooLarge, FetchWarnings.Why.NotJson, FetchWarnings.Why.Unsupported, FetchWarnings.Why.BadRequest, FetchWarnings.Why.Timeout).map { FetchWarnings.failed(p, o, it) }
+        for (w in all) { assertFalse(w, "/api" in w || "?" in w || "Authorization" in w || "Bearer" in w) }
+    }
+
+    @Test fun anAnswerWithAContentEncodingGivesThePlainUtf8JsonSentence() {
+        val s = server { TestServer.response(200, "xx", mapOf("Content-Encoding" to "gzip")) }
+        val u = "http://ha.lan:${s.port}/secret/path?k=v"
+        val r = fetcher().fetch(req(u)) as Outcome.Failed
+        assertEquals(FetchWarnings.failed(src, o(u), FetchWarnings.Why.Unsupported), r.warning)
+        assertFalse(r.warning, "secret" in r.warning || "k=v" in r.warning)
+    }
+
+    @Test fun theWarningsAreTheSpecsExactSentences() {
+        assertEquals("""elements[3]: widget "agent" needs the secret "ha" on this phone.""", FetchWarnings.secretMissing("elements[3]", "agent", "ha"))
+        assertEquals("""elements[3]: widget "agent" has a rejected secret "ha" on this phone. Open it to enter a new one.""", FetchWarnings.secretRejected("elements[3]", "agent", "ha"))
+        assertEquals("""elements[3]: widget "agent" is waiting for your OK to send ha unencrypted on your network.""", FetchWarnings.waitingForOk("elements[3]", "agent", "ha"))
+        assertEquals("""elements[2].data.sources[0]: "http://203.0.113.5" is a public address, so http isn't allowed there. Use https, or a host on your own network.""",
+            FetchWarnings.publicAddress("elements[2].data.sources[0]", "http://203.0.113.5:80", hop = false))
+        assertEquals("""elements[2].data.sources[0]: "http://example.com" resolved to a public address, so http isn't allowed there. Use https, or a host on your own network.""",
+            FetchWarnings.resolvedPublic("elements[2].data.sources[0]", "http://example.com:80", hop = false))
+        assertEquals("""elements[2].data.sources[0]: a redirect to "http://203.0.113.5/…" is a public address, so http isn't allowed there. Use https, or a host on your own network.""",
+            FetchWarnings.publicAddress("elements[2].data.sources[0]", "http://203.0.113.5:80", hop = true))
+        assertEquals("""elements[2].data.sources[0]: "http://ha.lan/…" resolved to a public address, so http isn't allowed there. Use https, or a host on your own network.""",
+            FetchWarnings.resolvedPublic("elements[2].data.sources[0]", "http://ha.lan:80", hop = true))
+        assertEquals("elements[2].data.sources[0]: a redirect from https to http was refused, so the widget didn't follow it.", FetchWarnings.httpsToHttp("elements[2].data.sources[0]"))
+        assertEquals("elements[2].data.sources[0]: the request was redirected too many times, so the fetch was stopped.", FetchWarnings.tooManyRedirects("elements[2].data.sources[0]"))
+        assertEquals("Can't reach http://ha.lan:8123. Reflow connects directly and doesn't use network proxies.", FetchWarnings.unreachableText("http://ha.lan:8123"))
+        assertEquals("Can't reach https://ha.example.com. Reflow connects directly and doesn't use network proxies.", FetchWarnings.unreachableText("https://ha.example.com:443"))
+    }
+
+    @Test fun aLiteralPublicHttpAddressIsRefusedBeforeAnySecretIsReadOrAsked() {
+        val u = "http://203.0.113.5/x"
+        secrets.put("ha", o(u), marker)
+        val r = fetcher().fetch(req(u, bearer)) as Outcome.Failed
+        assertEquals(Failure.Refused, r.why)
+        assertEquals("""$src: "http://203.0.113.5" is a public address, so http isn't allowed there. Use https, or a host on your own network.""", r.warning)
+        assertNull(prompts.current.value); assertTrue(dns.calls.isEmpty()); assertTrue(conn.asked.isEmpty())
+    }
+
+    @Test fun anHttpNameThatResolvesPublicSaysSoAndNeverConnects() {
+        // The spec's own example name: a name is never refused before it is resolved (no list of public names); it is refused at connect time.
+        dns.set("example.com", "93.184.216.34")
+        val r = fetcher().fetch(req("http://example.com/x")) as Outcome.Failed
+        assertEquals(Failure.Refused, r.why)
+        assertEquals("""$src: "http://example.com" resolved to a public address, so http isn't allowed there. Use https, or a host on your own network.""", r.warning)
+        assertTrue(conn.asked.isEmpty())
+    }
+
+    @Test fun aMetadataAddressIsRefusedOnBothSchemes() {
+        dns.set("meta.lan", "169.254.169.254")
+        for (u in listOf("http://meta.lan/x", "https://meta.lan/x", "http://169.254.169.254/latest", "https://[fd00:ec2::254]/x")) {
+            val r = fetcher().fetch(req(u)) as Outcome.Failed
+            assertEquals(u, Failure.Refused, r.why); assertTrue(r.warning, r.warning.startsWith("$src: \""))
+        }
+        assertTrue(conn.asked.isEmpty())
+    }
+
+    @Test fun anUnreachableHostGivesTheDirectConnectSentenceAndNeverAProxyFallback() {
+        val closed = java.net.ServerSocket(0).use { it.localPort }
+        val u = "http://ha.lan:$closed/x"
+        val refuse = SourceFetcher(FetchClients { FetchClient(7, dns, { _, _, _ -> throw java.io.IOException("no") }) }, secrets, acks, prompts, 7)
+        val r = refuse.fetch(req(u)) as Outcome.Failed
+        assertEquals(Failure.Unreachable, r.why)
+        assertEquals("$src: Can't reach http://ha.lan:$closed. Reflow connects directly and doesn't use network proxies.", r.warning)
+        // And a real closed port through the real connector (nothing listens on it).
+        val real = SourceFetcher(FetchClients { FetchClient(7) }, secrets, acks, prompts, 7)
+        val lit = "http://127.0.0.1:$closed/x"
+        val r2 = real.fetch(req(lit)) as Outcome.Failed
+        assertEquals("$src: Can't reach http://127.0.0.1:$closed. Reflow connects directly and doesn't use network proxies.", r2.warning)
+    }
+
+    @Test fun aRedirectToAPublicAddressAndOtherRedirectRefusalsHaveTheirSentences() {
+        val s = server { q ->
+            when (q.target) {
+                "/pub" -> TestServer.redirect("http://93.184.216.34/x")
+                "/loop" -> TestServer.redirect("/loop2"); "/loop2" -> TestServer.redirect("/loop")
+                "/n0" -> TestServer.redirect("/n1"); "/n1" -> TestServer.redirect("/n2"); "/n2" -> TestServer.redirect("/n3"); "/n3" -> TestServer.redirect("/n4"); "/n4" -> TestServer.redirect("/n5")
+                else -> TestServer.json()
+            }
+        }
+        fun u(p: String) = "http://ha.lan:${s.port}$p"
+        assertEquals("""$src: a redirect to "http://93.184.216.34/…" is a public address, so http isn't allowed there. Use https, or a host on your own network.""", (fetcher().fetch(req(u("/pub"))) as Outcome.Failed).warning)
+        assertEquals("$src: the request was redirected too many times, so the fetch was stopped.", (fetcher().fetch(req(u("/n0"))) as Outcome.Failed).warning)
+        assertEquals("$src: the request was redirected too many times, so the fetch was stopped.", (fetcher().fetch(req(u("/loop"))) as Outcome.Failed).warning)
+    }
+
+    @Test fun aRedirectFromHttpsToHttpIsRefusedWithItsSentence() {
+        val plain = server { TestServer.json() }
+        val tls = server(tls = true) { TestServer.redirect("http://ha.lan:${plain.port}/x") }
+        val u = "https://ha.example.com:${tls.port}/a"
+        val r = fetcher(ssl = TestTls.client().socketFactory).fetch(req(u, approved = setOf(o(u), o("http://ha.lan:${plain.port}")))) as Outcome.Failed
+        assertEquals("$src: a redirect from https to http was refused, so the widget didn't follow it.", r.warning); assertTrue(plain.requests.isEmpty())
+    }
+
+    @Test fun aSameOriginRedirectThatResolvesPublicSaysResolvedToAPublicAddress() {
+        val s = server { q -> if (q.target == "/a") TestServer.redirect("/b") else TestServer.json() }
+        dns.sequence("ha.lan", listOf("192.168.1.5"), listOf("93.184.216.34"))
+        val u = "http://ha.lan:${s.port}/a"
+        assertEquals("""$src: "http://ha.lan:${s.port}/…" resolved to a public address, so http isn't allowed there. Use https, or a host on your own network.""", (fetcher().fetch(req(u)) as Outcome.Failed).warning)
+    }
+
+    @Test fun anOriginTheWidgetIsNotApprovedForNeverLeavesThePhone() {
+        val s = server { TestServer.json() }
+        val u = "http://ha.lan:${s.port}/x"
+        val r = fetcher().fetch(req(u, approved = setOf(o("http://nas.lan:${s.port}")))) as Outcome.Failed
+        assertEquals(Failure.Unapproved, r.why); assertEquals(FetchWarnings.unapproved(src, o(u)), r.warning)
+        assertTrue(dns.calls.isEmpty()); assertTrue(conn.asked.isEmpty()); assertTrue(s.requests.isEmpty())
+        val b = server { TestServer.json() }
+        val a = server { TestServer.redirect("http://nas.lan:${b.port}/x") }
+        val v = "http://ha.lan:${a.port}/x"
+        val r2 = fetcher().fetch(req(v)) as Outcome.Failed
+        assertEquals(FetchWarnings.unapprovedHop(src, o("http://nas.lan:${b.port}")), r2.warning); assertTrue(b.requests.isEmpty())
+        assertEquals(Failure.BadRequest, (fetcher().fetch(req("not a url", approved = emptySet())) as Outcome.Failed).why)
+    }
+
+    @Test fun aSelfSignedOriginIsATlsFailureUntilRw11() {
+        val tls = server(tls = true) { TestServer.json() }
+        val u = "https://ha.example.com:${tls.port}/x"
+        val r = fetcher().fetch(req(u)) as Outcome.Failed       // the default trust store does not know the certificate
+        assertEquals(Failure.Tls, r.why); assertEquals(FetchWarnings.tlsFailed(src, o(u)), r.warning); assertTrue(tls.requests.isEmpty())
+    }
+
+    @Test fun anHttpsHostThatResolvesToAPrivateAddressProceedsWithNoPrivateAddressWarning() {
+        val tls = server(tls = true) { TestServer.json("""{"ok":1}""") }
+        for (ip in listOf("10.0.0.7", "100.64.0.5")) {
+            dns.set("ha.example.com", ip)
+            val u = "https://ha.example.com:${tls.port}/x"
+            val r = fetcher(ssl = TestTls.client().socketFactory).fetch(req(u))
+            assertTrue("$ip $r", r is Outcome.Data)
+        }
+    }
+
+    // ---- secrets ----
+
+    @Test fun aMissingSecretWaitsWithItsSentenceAndSendsNothing() {
+        val s = server { TestServer.json() }
+        val u = "http://ha.lan:${s.port}/x"
+        val r = fetcher().fetch(req(u, bearer))
+        assertEquals(Outcome.Wait(Waiting.SecretMissing, """elements[3]: widget "agent" needs the secret "ha" on this phone."""), r)
+        assertTrue(s.requests.isEmpty()); assertNull(prompts.current.value); assertTrue(conn.asked.isEmpty())
+    }
+
+    @Test fun aRejectedSecretWaitsWithItsSentenceAndSendsNothing() {
+        val s = server { TestServer.json() }
+        val u = "http://ha.lan:${s.port}/x"
+        secrets.put("ha", o(u), marker); secrets.markRejected("ha", o(u)); acks.acknowledge("ha", o(u))
+        val r = fetcher().fetch(req(u, bearer))
+        assertEquals(Outcome.Wait(Waiting.SecretRejected, """elements[3]: widget "agent" has a rejected secret "ha" on this phone. Open it to enter a new one."""), r)
+        assertTrue(s.requests.isEmpty())
+    }
+
+    @Test fun aSecretOverHttpWaitsForTheOneTimeOkAndNothingLeavesThePhoneUntilThen() {
+        val s = server { TestServer.json() }
+        val u = "http://ha.lan:${s.port}/x"
+        secrets.put("ha", o(u), marker)
+        val r = fetcher().fetch(req(u, bearer))
+        assertEquals(Outcome.Wait(Waiting.NeedsOk, """elements[3]: widget "agent" is waiting for your OK to send ha unencrypted on your network."""), r)
+        assertEquals(HttpSecretPrompts.Prompt("agent", "ha", o(u)), prompts.current.value)
+        assertTrue(s.requests.isEmpty()); assertTrue(dns.calls.isEmpty()); assertTrue(conn.asked.isEmpty())
+        // Cancel: still nothing is sent, and the sheet isn't asked again until the next load.
+        prompts.cancel(); assertNull(prompts.current.value)
+        assertTrue(fetcher().fetch(req(u, bearer)) is Outcome.Wait); assertNull(prompts.current.value); assertTrue(s.requests.isEmpty())
+        prompts.retry(); assertTrue(fetcher().fetch(req(u, bearer)) is Outcome.Wait); assertNotNull(prompts.current.value)
+        // Send unencrypted: the next fetch goes out, with the secret.
+        prompts.send(); assertNull(prompts.current.value)
+        assertTrue(fetcher().fetch(req(u, bearer)) is Outcome.Data)
+        assertEquals("Bearer $marker", s.requests.single().header("authorization"))
+    }
+
+    @Test fun theOkIsPerSecretNameAndOriginAndSurvivesARestart() {
+        val a = server { TestServer.json() }; val b = server { TestServer.json() }
+        val ua = "http://ha.lan:${a.port}/x"; val ub = "http://ha.lan:${b.port}/x"
+        secrets.put("ha", o(ua), marker); secrets.put("ha", o(ub), marker); secrets.put("other", o(ua), marker)
+        acks.acknowledge("ha", o(ua))
+        assertTrue(fetcher().fetch(req(ua, bearer)) is Outcome.Data)
+        assertTrue(fetcher().fetch(req(ub, bearer)) is Outcome.Wait)                                     // another origin (port)
+        assertTrue(fetcher().fetch(req(ua, listOf(Auth("other", "bearer")))) is Outcome.Wait)            // another secret name
+        assertTrue(b.requests.isEmpty())
+        // A new process: the same file.
+        val again = HttpSecretAcks(consent)
+        assertTrue(again.isAcknowledged("ha", o(ua))); assertFalse(again.isAcknowledged("ha", o(ub))); assertFalse(again.isAcknowledged("other", o(ua)))
+    }
+
+    @Test fun forgetSecretClearsTheOkAndTheSecretTogether() {
+        val s = server { TestServer.json() }
+        val u = "http://ha.lan:${s.port}/x"
+        secrets.put("ha", o(u), marker); acks.acknowledge("ha", o(u))
+        assertTrue(SecretForget.forget(secrets, acks, "ha", o(u)))
+        assertFalse(acks.isAcknowledged("ha", o(u))); assertFalse(secrets.has("ha", o(u))); assertFalse(HttpSecretAcks(consent).isAcknowledged("ha", o(u)))
+        // Entered again: asks again.
+        secrets.put("ha", o(u), marker)
+        assertTrue(fetcher().fetch(req(u, bearer)) is Outcome.Wait); assertTrue(s.requests.isEmpty())
+        // Forgetting a secret that was never acknowledged is fine.
+        assertFalse(SecretForget.forget(secrets, acks, "nope", o(u)))
+    }
+
+    @Test fun aSecretOverHttpsNeedsNoOk() {
+        val tls = server(tls = true) { TestServer.json() }
+        val u = "https://ha.example.com:${tls.port}/x"
+        secrets.put("ha", o(u), marker)
+        val r = fetcher(ssl = TestTls.client().socketFactory).fetch(req(u, bearer))
+        assertTrue(r.toString(), r is Outcome.Data); assertNull(prompts.current.value)
+        assertEquals("Bearer $marker", tls.requests.single().header("authorization"))
+    }
+
+    @Test fun withNoPromptSinkTheFetchStillWaits() {
+        val s = server { TestServer.json() }
+        val u = "http://ha.lan:${s.port}/x"
+        secrets.put("ha", o(u), marker)
+        assertTrue(fetcher(withPrompts = false).fetch(req(u, bearer)) is Outcome.Wait); assertTrue(s.requests.isEmpty())
+    }
+
+    @Test fun eachPlacementIsSentAsDeclaredAndTheQuerySecretIsNeverInTheLogUrlOrAWarning() {
+        val s = server { q -> if (q.target.startsWith("/ok")) TestServer.json() else TestServer.response(404, "no", reason = "Nope") }
+        val base = "http://ha.lan:${s.port}"
+        secrets.put("ha", o(base), marker); acks.acknowledge("ha", o(base))
+        val auth = listOf(Auth("ha", "bearer"), Auth("ha", "header", "X-Api-Key"), Auth("ha", "query", "key"))
+        val d = fetcher().fetch(req("$base/ok?q=1", auth, mapOf("X-Lit" to "lit"))) as Outcome.Data
+        val q = s.requests.single()
+        assertEquals("Bearer $marker", q.header("authorization")); assertEquals(marker, q.header("x-api-key")); assertEquals("lit", q.header("x-lit"))
+        assertEquals("/ok?q=1&key=$marker", q.target)
+        assertEquals("$base/ok", d.logUrl); assertFalse(marker in d.logUrl); assertFalse(marker in d.toString())
+        val f = fetcher().fetch(req("$base/missing", auth)) as Outcome.Failed
+        assertFalse(f.warning, marker in f.warning); assertFalse(marker in f.toString())
+    }
+
+    @Test fun aServerThatRefusesTheSecretMarksItRejectedAndKeepsNothingSent() {
+        val s = server { q -> TestServer.response(if (q.target == "/403") 403 else 401, "no", reason = "No") }
+        val base = "http://ha.lan:${s.port}"
+        secrets.put("ha", o(base), marker); acks.acknowledge("ha", o(base))
+        for (p in listOf("/401", "/403")) {
+            secrets.put("ha", o(base), marker)
+            val r = fetcher().fetch(req(base + p, bearer))
+            assertEquals(Outcome.Rejected(listOf("ha"), """elements[3]: widget "agent" has a rejected secret "ha" on this phone. Open it to enter a new one."""), r)
+            assertTrue(secrets.isRejected("ha", o(base)))
+        }
+        // The next fetch waits for a new value and sends nothing.
+        val before = s.requests.size
+        assertTrue(fetcher().fetch(req("$base/401", bearer)) is Outcome.Wait); assertEquals(before, s.requests.size)
+    }
+
+    @Test fun aRefusalWithoutASecretIsAPlainFailureAndNothingIsMarked() {
+        val s = server { TestServer.response(401, "no", reason = "No") }
+        val base = "http://ha.lan:${s.port}"
+        secrets.put("ha", o(base), marker)
+        val r = fetcher().fetch(req("$base/x")) as Outcome.Failed
+        assertEquals(FetchWarnings.failed(src, o(base), FetchWarnings.Why.Status(401)), r.warning); assertFalse(secrets.isRejected("ha", o(base)))
+    }
+
+    @Test fun aSecretIsReattachedOnASameOriginHopAndDroppedOnAnotherApprovedOrigin() {
+        val b = server { TestServer.json() }
+        val a = server { q -> when (q.target.substringBefore('?')) { "/a" -> TestServer.redirect("/same?r=1"); "/same" -> TestServer.redirect("http://nas.lan:${b.port}/other"); else -> TestServer.json() } }
+        val ua = "http://ha.lan:${a.port}/a"; val ob = o("http://nas.lan:${b.port}")
+        secrets.put("ha", o(ua), marker); acks.acknowledge("ha", o(ua))
+        val r = fetcher().fetch(req(ua, bearer + Auth("ha", "query", "key"), mapOf("X-Lit" to "lit"), approved = setOf(o(ua), ob)))
+        assertTrue(r.toString(), r is Outcome.Data)
+        assertEquals("Bearer $marker", a.requests[0].header("authorization")); assertEquals("Bearer $marker", a.requests[1].header("authorization"))
+        assertTrue(a.requests[1].target.startsWith("/same?r=1&key=")); assertTrue(a.requests[1].target.endsWith(marker))
+        val seen = b.requests.single()
+        assertNull(seen.header("authorization")); assertFalse(marker in seen.text); assertEquals("lit", seen.header("x-lit")); assertNull(seen.header("referer"))
+    }
+
+    @Test fun aRefusalFromAnotherOriginAfterARedirectDoesNotMarkTheSecretRejected() {
+        val b = server { TestServer.response(401, "no", reason = "No") }
+        val a = server { TestServer.redirect("http://nas.lan:${b.port}/x") }
+        val ua = "http://ha.lan:${a.port}/a"
+        secrets.put("ha", o(ua), marker); acks.acknowledge("ha", o(ua))
+        val r = fetcher().fetch(req(ua, bearer, approved = setOf(o(ua), o("http://nas.lan:${b.port}"))))
+        assertTrue(r.toString(), r is Outcome.Failed); assertFalse(secrets.isRejected("ha", o(ua)))
+    }
+
+    @Test fun aSecretIsOnlyEverTakenForTheOriginBeingRequested() {
+        val s = server { TestServer.json() }
+        val other = "http://nas.lan:${s.port}"; val u = "http://ha.lan:${s.port}/x"
+        secrets.put("ha", other, marker); acks.acknowledge("ha", other)
+        assertTrue(fetcher().fetch(req(u, bearer)) is Outcome.Wait)                // the secret is for another origin
+        assertTrue(s.requests.isEmpty())
+    }
+
+    @Test fun anAuthDeclarationThatCantBePlacedIsABadRequest() {
+        val s = server { TestServer.json() }
+        val u = "http://ha.lan:${s.port}/x"
+        val r = fetcher().fetch(req(u, listOf(Auth("ha", "header")))) as Outcome.Failed       // header with no name
+        assertEquals(Failure.BadRequest, r.why); assertTrue(s.requests.isEmpty())
+    }
+
+    @Test fun aHeaderValueThatIsTwoByteNonAsciiGoesThroughTheWholePathAsUtf8() {
+        val s = server { TestServer.json() }
+        val u = "http://ha.lan:${s.port}/x"
+        val r = fetcher().fetch(req(u, headers = mapOf("X-Name" to "\u00e9\u00e8")))
+        assertTrue(r.toString(), r is Outcome.Data)
+        val raw = s.requests.single().raw
+        val want = "X-Name: ".toByteArray() + byteArrayOf(0xC3.toByte(), 0xA9.toByte(), 0xC3.toByte(), 0xA8.toByte())
+        assertTrue(String(raw, Charsets.ISO_8859_1).contains(String(want, Charsets.ISO_8859_1)))
+    }
+
+    @Test fun nothingPrintsASecretOrAnOutcome() {
+        val s = server { TestServer.json() }
+        val u = "http://ha.lan:${s.port}/x"
+        secrets.put("ha", o(u), marker)
+        val r = req(u, bearer)
+        assertFalse(marker in r.toString()); assertFalse(marker in Prepared(u + "?k=$marker", mapOf("Authorization" to marker)).toString())
+        assertFalse(marker in fetcher().fetch(r).toString())
+        assertFalse(marker in prompts.current.value.toString())
+    }
+}

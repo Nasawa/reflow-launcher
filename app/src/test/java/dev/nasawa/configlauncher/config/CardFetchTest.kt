@@ -34,6 +34,17 @@ class CardFetchTest {
         assertEquals(2, Card.usableSources(ok(doc(c)).elements!![0]).size)
     }
 
+    @Test fun headerFalseWithNetFetchIsValidTheHeaderIsShownAndItWarns() {
+        // #368 RW-8: the card needs its header (name and origin) to show where its data comes from.
+        val withHeader = card(src(), secrets = null).replace(""""layouts":""", """"header":false,"layouts":""")
+        assertTrue(""""header":false""" in withHeader)
+        assertEquals(listOf("elements[0].header: false is ignored because this card opens links or needs your OK, so the header is shown."), warnings(withHeader))
+        assertFalse(Card.honorsHeaderFalse(ok(doc(withHeader)).elements!![0]))
+        // Without net.fetch the same key is honoured and silent (the card keeps data.file only).
+        val fileOnly = """{"id":"w-1","type":"card","requires":6,"page":"home","x":0,"y":0,"w":4,"h":3,"header":false,"capabilities":[{"kind":"data.file"}],"layouts":{"1x1":[{"type":"text","text":"hi"}]}}"""
+        assertEquals(emptyList<String>(), warnings(fileOnly)); assertTrue(Card.honorsHeaderFalse(ok(doc(fileOnly)).elements!![0]))
+    }
+
     @Test fun originsAreComparedAfterCanonicalization() {
         assertEquals(emptyList<String>(), warnings(card(src(url = "https://HA.EXAMPLE/api"), origins = """["https://ha.example:443/"]""", secrets = null)))
     }

@@ -456,4 +456,9 @@
     <string name="import_unreadable_body">The secrets file in your config folder can\'t be read, so nothing was imported. It may still hold secret values, so it\'s safest to delete it.</string>
     <string name="import_delete_unreadable">Delete file</string>
     <string name="import_failed_toast">Couldn\'t store the secrets on this phone. Nothing was imported, and the file was kept.</string>
+    <!-- #368 RW-8: the one-time acknowledgement before a secret goes over plain http (ux.md §17.13, Pragma's copy). -->
+    <string name="http_secret_title">Send \"%1$s\" unencrypted?</string>
+    <string name="http_secret_body">\"%1$s\" wants to send the secret \"%2$s\" to %3$s. The connection isn\'t private. Others on your network could see or change it. Only allow this if you trust this network. You\'re choosing a less secure connection.</string>
+    <string name="http_secret_send">Send unencrypted</string>
+    <string name="http_secret_cancel">Cancel</string>
 </resources>

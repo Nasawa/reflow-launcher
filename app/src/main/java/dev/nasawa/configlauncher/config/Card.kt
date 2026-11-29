@@ -525,9 +525,12 @@ object Card : Elements.ElementType {
     fun hasOpenUrl(o: JsonObject): Boolean =
         (o["capabilities"] as? JsonArray)?.any { ((it as? JsonObject)?.get("kind") as? JsonPrimitive)?.content == "ui.openUrl" } == true
 
-    /** After §4.5: `header: false` is honoured only when the card has no `ui.openUrl`. (`net.fetch` is #368.) */
+    fun hasNetFetch(o: JsonObject): Boolean =
+        (o["capabilities"] as? JsonArray)?.any { ((it as? JsonObject)?.get("kind") as? JsonPrimitive)?.content == "net.fetch" } == true
+
+    /** After §4.5: `header: false` is honoured only when the card has neither `ui.openUrl` nor `net.fetch` (#368: it may need your OK, so the header is shown). */
     fun honorsHeaderFalse(o: JsonObject): Boolean =
-        isFalse(o["header"]) && !hasOpenUrl(o)
+        isFalse(o["header"]) && !hasOpenUrl(o) && !hasNetFetch(o)
 
     fun usesDefaultSurface(o: JsonObject): Boolean {
         val none = (o["surface"] as? JsonPrimitive)?.content == "none"
@@ -545,7 +548,7 @@ object Card : Elements.ElementType {
     fun loadWarnings(o: JsonObject, path: String, files: Set<String>?): List<String> {
         val out = mutableListOf<String>()
         val headerFalse = isFalse(o["header"])
-        if (headerFalse && hasOpenUrl(o))
+        if (headerFalse && (hasOpenUrl(o) || hasNetFetch(o)))
             out += """$path.header: false is ignored because this card opens links or needs your OK, so the header is shown."""
         if (headerFalse && (o["surface"] as? JsonPrimitive)?.content == "none")
             out += """$path.surface: "none" can't be used with header: false, so the default card surface was used."""
