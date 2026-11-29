@@ -243,15 +243,15 @@ class CardFetch(unittest.TestCase):
         }
         skip = {
             "card-fetch-headers-9.json": "elements[0].data.sources[0].headers: a source can set at most 8 headers, so this source was skipped. Keep 8 or fewer.",
-            "card-fetch-header-1025.json": 'elements[0].data.sources[0].headers["X-Big"]: the value is longer than 1 KB, so this source was skipped.',
-            "card-fetch-header-multibyte-1026.json": 'elements[0].data.sources[0].headers["X-Name"]: the value is longer than 1 KB, so this source was skipped.',
+            "card-fetch-header-1025.json": 'elements[0].data.sources[0].headers["X-Big"]: the value is longer than 1 KB, so this source was skipped. Shorten it to 1 KB or less.',
+            "card-fetch-header-multibyte-1026.json": 'elements[0].data.sources[0].headers["X-Name"]: the value is longer than 1 KB, so this source was skipped. Shorten it to 1 KB or less.',
             "card-fetch-auth-twice.json": "elements[0].data.sources[0]: Authorization is set more than once (auth[0] and headers), so this source was skipped. Keep one.",
             "card-fetch-header-name-twice.json": "elements[0].data.sources[0]: x-api-key is set more than once (auth[0] and auth[1]), so this source was skipped. Keep one.",
             "card-fetch-query-twice.json": "elements[0].data.sources[0]: appid is set more than once (auth[0] and auth[1]), so this source was skipped. Keep one.",
             "card-fetch-query-in-url.json": 'elements[0].data.sources[0].auth[0]: query name "appid" is already in the url, so the source wasn\'t used.',
-            "card-fetch-header-template.json": 'elements[0].data.sources[0].headers["X-Example"]: a header value must be fixed text. Secrets go in auth, not in headers, so this source was skipped.',
-            "card-fetch-header-secret-ref.json": 'elements[0].data.sources[0].headers["X-Example"]: a header value must be fixed text. Secrets go in auth, not in headers, so this source was skipped.',
-            "card-fetch-header-control.json": 'elements[0].data.sources[0].headers["X-Example"]: a header value can\'t contain line breaks or other control characters, so this source was skipped.',
+            "card-fetch-header-template.json": 'elements[0].data.sources[0].headers["X-Example"]: the value uses a template or secret, so this source was skipped. Use fixed text here, and put secrets in auth.',
+            "card-fetch-header-secret-ref.json": 'elements[0].data.sources[0].headers["X-Example"]: the value uses a template or secret, so this source was skipped. Use fixed text here, and put secrets in auth.',
+            "card-fetch-header-control.json": 'elements[0].data.sources[0].headers["X-Example"]: the value contains a line break or other control character, so this source was skipped. Remove it.',
         }
         for p in sorted((self.FETCH / "valid").glob("card-fetch-*.json")):
             tree, errs = V.validate(p.read_bytes(), use_schema=False, ci=False)
@@ -325,7 +325,7 @@ class CardFetch(unittest.TestCase):
 
     def test_tab_and_del_in_a_header_value_are_skip_class(self):
         # A mutant that treated tab or U+007F as allowed text would miss this sentence (same pin as CardFetchTest).
-        msg = 'elements[0].data.sources[0].headers["X-Example"]: a header value can\'t contain line breaks or other control characters, so this source was skipped.'
+        msg = 'elements[0].data.sources[0].headers["X-Example"]: the value contains a line break or other control character, so this source was skipped. Remove it.'
         base = {"id": "w-1", "type": "card", "requires": 7, "page": "home", "x": 0, "y": 0, "w": 4, "h": 3,
                 "capabilities": [{"kind": "net.fetch", "origins": ["https://ha.example.com"]}],
                 "layouts": {"1x1": [{"type": "text", "text": "hi"}]}}
@@ -381,7 +381,7 @@ class CardFetch(unittest.TestCase):
     def test_percent_encoded_secret_ref_is_refused(self):
         self.at_fetch()
         url_msg = "elements[0].data.sources[0].url: the url must be a fixed address. Secrets go in auth, not in the url."
-        hdr_msg = 'elements[0].data.sources[0].headers["X-Example"]: a header value must be fixed text. Secrets go in auth, not in headers, so this source was skipped.'
+        hdr_msg = 'elements[0].data.sources[0].headers["X-Example"]: the value uses a template or secret, so this source was skipped. Use fixed text here, and put secrets in auth.'
         tap_msg = "elements[0].layouts.1x1[0].tap.url: a link can't use a secret."
         cap = {"id": "w-1", "type": "card", "requires": 7, "page": "home", "x": 0, "y": 0, "w": 4, "h": 3,
                "capabilities": [{"kind": "net.fetch", "origins": ["https://ha.example.com"], "secrets": ["ha"]}],

@@ -126,14 +126,14 @@ class SecretSheetsTest {
         setSheet(onSave = { next }, onDismiss = { dismissed++ })
         rule.onNode(hasSetTextAction()).performTextInput("a\nb")
         rule.onNodeWithText("Save").performClick(); rule.waitForIdle()
-        rule.onNodeWithText("That value can't be used. Remove line breaks and keep it under 4 KB.").assertIsDisplayed()
+        rule.onNodeWithText("That value can't be used. Remove any line breaks and keep it under 4 KB.").assertIsDisplayed()
         next = SecretEntry.Next.ShowFailed
         rule.onNodeWithText("Save").performClick(); rule.waitForIdle()
-        rule.onNodeWithText("Couldn't save this secret. Try again.").assertIsDisplayed()
+        rule.onNodeWithText("Couldn't save \"ha\". Try again.").assertIsDisplayed()
         assertEquals(0, dismissed)
         next = SecretEntry.Next.StayEmpty
         rule.onNodeWithText("Save").performClick(); rule.waitForIdle()
-        rule.onAllNodes(androidx.compose.ui.test.hasText("Couldn't save this secret. Try again.")).assertCountEquals(0)   // an empty Save clears the old message
+        rule.onAllNodes(androidx.compose.ui.test.hasText("Couldn't save \"ha\". Try again.")).assertCountEquals(0)   // an empty Save clears the old message
         rule.onNodeWithText("Not now").performClick(); rule.waitForIdle()
         assertEquals(1, dismissed)
     }
@@ -221,9 +221,9 @@ class SecretSheetsTest {
         repeat(4) { rule.mainClock.advanceTimeByFrame() }
         rule.waitForIdle()
         rule.onNodeWithText("Forget \"ha\" for https://ha.example.com?").assertIsDisplayed()
-        rule.onNodeWithText("The value is deleted from this phone. Widgets that use it wait until you enter it again.").assertIsDisplayed()
+        rule.onNodeWithText("The value is deleted from this phone. Widgets that use it stop updating until you enter it again.").assertIsDisplayed()
         rule.onNodeWithText("Cancel").assertIsFocused()
-        rule.onNodeWithContentDescription("Forget secret ha for https://ha.example.com. Can't be undone.").assertExists()
+        rule.onNodeWithContentDescription("Forget secret ha for https://ha.example.com").assertExists()
         rule.onNodeWithText("Forget").performClick()
         assertEquals(1, forgot); assertEquals(0, cancelled)
     }

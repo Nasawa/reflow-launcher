@@ -148,7 +148,7 @@ fun SecretEntrySheet(req: SecretEntry.Request, onSave: (CharSequence) -> SecretE
             Spacer(Modifier.height(16.dp))
             val message = when (next) {
                 SecretEntry.Next.ShowInvalid -> stringResource(R.string.secret_value_invalid)
-                SecretEntry.Next.ShowFailed -> stringResource(R.string.secret_save_failed)
+                SecretEntry.Next.ShowFailed -> stringResource(R.string.secret_save_failed, req.name)
                 else -> null
             }
             SecretField(field, req.name, Modifier.focusRequester(fieldFocus), isError = message != null, supporting = message)

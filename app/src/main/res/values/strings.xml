@@ -426,11 +426,11 @@
     <string name="secret_enter_a11y">Enter %1$s, for %2$s</string>
     <string name="secret_field_a11y">Value for %1$s, password field, hidden</string>
     <!-- #366: not in the spec, minimal wording, for Pragma. -->
-    <string name="secret_save_failed">Couldn\'t save this secret. Try again.</string>
-    <string name="secret_value_invalid">That value can\'t be used. Remove line breaks and keep it under 4 KB.</string>
+    <string name="secret_save_failed">Couldn\'t save \"%1$s\". Try again.</string>
+    <string name="secret_value_invalid">That value can\'t be used. Remove any line breaks and keep it under 4 KB.</string>
     <string name="secret_forget_title">Forget \"%1$s\" for %2$s?</string>
-    <string name="secret_forget_body">The value is deleted from this phone. Widgets that use it wait until you enter it again.</string>
+    <string name="secret_forget_body">The value is deleted from this phone. Widgets that use it stop updating until you enter it again.</string>
     <string name="secret_forget_confirm">Forget</string>
     <string name="secret_forget_cancel">Cancel</string>
-    <string name="secret_forget_a11y">Forget secret %1$s for %2$s. Can\'t be undone.</string>
+    <string name="secret_forget_a11y">Forget secret %1$s for %2$s</string>
 </resources>
