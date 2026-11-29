@@ -2375,6 +2375,10 @@ field and the bare `ui.openUrl` are confirmed by Archimedes in [#146](https://gi
 | `import_ok` | `Import and delete file` | — | R · M2 | Primary button |
 | `import_delete` | `Delete file without importing` | — | R · M2 | Secondary button |
 | `import_not_now` | `Not now` | — | R · M2 | Dismiss; the file stays untouched until the next load, and the prompt returns on the next load, reload or resume. Until an option is picked, only names and origins are read; values are never parsed, logged or displayed |
+| `import_unreadable_title` | `Can't read secrets file` | — | R · M2 | Title of the sheet shown for an unreadable `secrets.import.json` (the import sheet with no rows) |
+| `import_unreadable_body` | `The secrets file in your config folder can't be read, so nothing was imported. It may still hold secret values, so it's safest to delete it.` | — | R · M2 | Body of the unreadable sheet; `import_footnote` also shows |
+| `import_delete_unreadable` | `Delete file` | — | R · M2 | Destructive button on the unreadable sheet; `Not now` is the other button and the initial keyboard or D-pad focus |
+| `import_failed_toast` | `Couldn't store the secrets on this phone. Nothing was imported, and the file was kept.` | — | R · M2 | Toast after the sheet closes on a store failure (id proposed here; Pragma to confirm) |
 
 ### 17.14 Card renderer: conventions the spec left open (#362 RW-2)
 What the renderer does where §17.7–17.9 and `reflow-widgets.md` §4 don't pin a detail. Pragma owns the copy marked ◇; the rest is behaviour.
