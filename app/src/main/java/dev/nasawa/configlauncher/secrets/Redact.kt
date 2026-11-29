@@ -36,15 +36,24 @@ object Redact {
         val u = try { URI(raw) } catch (_: URISyntaxException) { return null }
         val scheme = u.scheme ?: return null
         val host = u.host?.takeIf { it.isNotEmpty() } ?: return null
+        if (u.rawAuthority?.endsWith(':') == true) return null   // "user:" is an empty port, or an empty password with no @: not a host
         val port = if (u.port >= 0) ":${u.port}" else ""
         return "$scheme://$host$port${u.rawPath.orEmpty()}"
     }
 
+    /** A host with an optional numeric port, or a bracketed IPv6 literal with one. Nothing else may stand where the host goes. */
+    private val HOST_PORT = Regex("^(?:[A-Za-z0-9._~%-]+|\\[[0-9A-Fa-f:.]+])(?::[0-9]{1,5})?$")
+
+    /**
+     * After the last `@` is dropped, what is left up to the first `/` must be a host with an optional numeric port.
+     * `user:SECRET` with no `@`, an empty password, a non-numeric port or several colons are not that, so they are the
+     * placeholder, never echoed: that text may be a password.
+     */
     private fun conservative(m: MatchResult): String {
         val beforeQuery = m.groupValues[2].substringBefore('?').substringBefore('#')
         val afterUser = beforeQuery.substringAfterLast('@')
         val host = afterUser.substringBefore('/')
-        if (host.isEmpty()) return UNPARSEABLE
+        if (!HOST_PORT.matches(host)) return UNPARSEABLE
         return m.groupValues[1] + host + afterUser.substring(host.length)
     }
 

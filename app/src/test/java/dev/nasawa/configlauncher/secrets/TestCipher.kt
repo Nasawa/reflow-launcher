@@ -13,6 +13,8 @@ import javax.crypto.spec.SecretKeySpec
  */
 class TestCipher(private val key: ByteArray = ByteArray(32).also { SecureRandom().nextBytes(it) }) : SecretCipher {
     var failSeal = false
+    /** Stands for a lost or reset Keystore key: every open fails, the sealed bytes are untouched. */
+    var failOpen = false
     var opens = 0
         private set
     private val random = SecureRandom()
@@ -28,6 +30,7 @@ class TestCipher(private val key: ByteArray = ByteArray(32).also { SecureRandom(
 
     override fun open(sealed: ByteArray, aad: ByteArray): ByteArray? {
         opens++
+        if (failOpen) return null
         return try {
             val n = sealed[0].toInt() and 0xff
             val c = Cipher.getInstance("AES/GCM/NoPadding")

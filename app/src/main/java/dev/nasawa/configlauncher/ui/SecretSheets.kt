@@ -31,6 +31,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.drop
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -43,6 +45,7 @@ import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.editableText
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.inputText
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
@@ -97,6 +100,8 @@ fun SecretField(state: TextFieldState, name: String, modifier: Modifier = Modifi
                 // The accessibility tree gets dots, never the typed text (the field's own semantics hold the real one).
                 val dots = AnnotatedString(MASK_CHAR.toString().repeat(state.text.length))
                 editableText = dots; text = dots; inputText = dots
+                // TalkBack reads "Error: …" and the sentence is the same one the supporting text shows (never the value).
+                if (isError && supporting != null) error(supporting)
             },
             label = { Text(stringResource(R.string.secret_field_label, name)) },
             isError = isError,
@@ -121,6 +126,8 @@ fun SecretEntrySheet(req: SecretEntry.Request, onSave: (CharSequence) -> SecretE
     val heading = stringResource(R.string.secret_enter_title, req.name)
     val spokenHeading = stringResource(R.string.secret_enter_a11y, req.name, origin)
     val fieldFocus = remember { FocusRequester() }
+    // The error goes as soon as the field is edited (the first read is the current text, not an edit).
+    LaunchedEffect(field) { snapshotFlow { field.text }.drop(1).collect { next = null } }
     ModalBottomSheet(
         onDismissRequest = { field.clearText(); onDismiss() },
         sheetState = sheet,
@@ -147,7 +154,9 @@ fun SecretEntrySheet(req: SecretEntry.Request, onSave: (CharSequence) -> SecretE
             }, style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(16.dp))
             val message = when (next) {
-                SecretEntry.Next.ShowInvalid -> stringResource(R.string.secret_value_invalid)
+                SecretEntry.Next.ShowEmpty -> stringResource(R.string.secret_value_empty)
+                SecretEntry.Next.ShowTooLong -> stringResource(R.string.secret_value_too_long)
+                SecretEntry.Next.ShowControl -> stringResource(R.string.secret_value_control)
                 SecretEntry.Next.ShowFailed -> stringResource(R.string.secret_save_failed, req.name)
                 else -> null
             }
@@ -159,6 +168,8 @@ fun SecretEntrySheet(req: SecretEntry.Request, onSave: (CharSequence) -> SecretE
                     val n = onSave(field.text)
                     next = n
                     if (n == SecretEntry.Next.Close) { field.clearText(); onDismiss() }
+                    // A tap on a button doesn't move focus in touch mode, but say so: the error is on the field, and typing continues there.
+                    else runCatching { fieldFocus.requestFocus() }
                 }) { Text(stringResource(R.string.secret_save)) }
             }
         }

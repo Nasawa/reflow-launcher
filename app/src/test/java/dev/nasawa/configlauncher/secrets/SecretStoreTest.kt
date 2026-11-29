@@ -100,7 +100,8 @@ class SecretStoreTest {
         store.put("ha", ha, marker)
         val other = SecretStore(dir, TestCipher())   // a different key: the Keystore entry was lost or reset
         assertNull(other.get("ha", ha))
-        assertTrue(other.has("ha", ha))              // the record exists; the value is just unreadable, so the user is asked again
+        assertFalse(other.has("ha", ha))             // a record that can't open reads as missing, so the user is asked again
+        assertTrue(other.refs().isEmpty())
     }
 
     // ---- never in the clear -------------------------------------------------------------------------------------
@@ -142,6 +143,15 @@ class SecretStoreTest {
         for (v in listOf("a\nb", "a\r\nX-Evil: 1", "a\tb", "a\u0000b", "a\u007fb", "a\u001fb"))
             assertEquals(v, SecretStore.PutResult.BadValue, store.put("ha", ha, v))
         assertEquals(SecretStore.PutResult.Empty, store.put("ha", ha, ""))
+        assertEquals(SecretStore.PutResult.BadValue, store.put("ha", ha, "a\uD83Db"))                // an unpaired surrogate can't be stored as typed
+        assertEquals(SecretStore.PutResult.Empty, store.put("ha", ha, " \n\t "))        // empty after trimming
+        assertEquals(SecretStore.PutResult.TooLong, store.put("ha", ha, "a".repeat(SECRET_VALUE_MAX_BYTES + 1) + "\u0001"))   // too long wins over a control character
+        assertEquals(SecretStore.PutResult.TooLong, store.put("ha", ha, "a\nb" + "é".repeat(2048)))
+        assertEquals(SecretStore.PutResult.BadValue, store.put("ha", ha, "a".repeat(SECRET_VALUE_MAX_BYTES - 1) + "\u0001"))   // exactly 4096 bytes: only the control character
+        assertEquals(SecretStore.PutResult.Saved, store.put("hb", ha, "  \n" + "a".repeat(SECRET_VALUE_MAX_BYTES) + " \r\n"))   // the cap is on the trimmed value
+        assertEquals("a".repeat(SECRET_VALUE_MAX_BYTES), store.get("hb", ha)?.reveal())                       // and the edges are not stored
+        assertEquals(SecretStore.PutResult.Saved, store.put("hb", ha, "  two words\n"))
+        assertEquals("two words", store.get("hb", ha)?.reveal())
         assertEquals(SecretStore.PutResult.Saved, store.put("ha", ha, "a".repeat(SECRET_VALUE_MAX_BYTES)))
         assertEquals(SecretStore.PutResult.TooLong, store.put("ha", ha, "a".repeat(SECRET_VALUE_MAX_BYTES + 1)))
         // The cap is UTF-8 bytes, inclusive: 2048 two-byte characters fit, 2049 do not; three- and four-byte too.
@@ -191,13 +201,39 @@ class SecretStoreTest {
         assertEquals(2, files().size)
     }
 
-    @Test fun refsListNamesAndOriginsWithoutOpeningAnything() {
-        store.put("wx", "https://api.example.com", "w"); store.put("ha", ha, "h"); store.put("ha", "http://ha.lan:8123", "l")
-        val before = cipher.opens
+    @Test fun refsListNamesAndOriginsOnlyNeverValues() {
+        store.put("wx", "https://api.example.com", "w"); store.put("ha", ha, "zq9-h"); store.put("ha", "http://ha.lan:8123", "l")
         assertEquals(listOf(SecretStore.Ref("ha", "http://ha.lan:8123"), SecretStore.Ref("ha", "https://ha.example.com:443"),
             SecretStore.Ref("wx", "https://api.example.com:443")), store.refs())
-        assertEquals(before, cipher.opens)
         assertFalse(store.refs().toString().contains("zq9"))
+    }
+
+    @Test fun aLostKeyMakesHasIsRejectedAndRefsReportNothingButTheFileStaysUntilAReEnter() {
+        store.put("ha", ha, marker); store.put("wx", "https://api.example.com", "w"); store.markRejected("ha", ha)
+        assertTrue(store.has("ha", ha)); assertTrue(store.isRejected("ha", ha)); assertEquals(2, store.refs().size)
+        cipher.failOpen = true                                        // the Keystore key is gone: nothing opens
+        assertNull(store.get("ha", ha))
+        assertFalse(store.has("ha", ha))                              // reads as missing, so "needs this secret" can show
+        assertFalse(store.isRejected("ha", ha))
+        assertFalse(store.has("wx", "https://api.example.com"))
+        assertEquals(emptyList<SecretStore.Ref>(), store.refs())
+        assertEquals(2, files().size)                                  // nothing was deleted: only forget() does that
+        cipher.failOpen = false                                        // a key that comes back reads them again
+        assertTrue(store.has("ha", ha)); assertEquals(2, store.refs().size)
+        cipher.failOpen = true
+        assertEquals(SecretStore.PutResult.Saved, store.put("ha", ha, "entered-again"))   // a re-enter replaces the dead record
+        cipher.failOpen = false
+        assertEquals("entered-again", store.get("ha", ha)?.reveal())
+        assertFalse(store.isRejected("ha", ha))
+    }
+
+    @Test fun aRecordUnderTheWrongKeyIsNotListedEither() {
+        store.put("ha", ha, marker)
+        val f = files().single()
+        val other = File(dir, SecretStore.fileName(SecretStore.Ref("zz", "https://zz.example.com:443")))
+        f.copyTo(other)
+        assertEquals(listOf(SecretStore.Ref("ha", "https://ha.example.com:443")), store.refs().filter { it.name == "ha" })
+        assertFalse(store.has("zz", "https://zz.example.com"))
     }
 
     @Test fun nothingDeletesASecretButForget() {

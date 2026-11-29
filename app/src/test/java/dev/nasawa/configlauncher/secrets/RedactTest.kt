@@ -37,6 +37,53 @@ class RedactTest {
         }
     }
 
+    @Test fun malformedUserinfoNeverComesBackWhateverItsShape() {
+        val s = "SECRET9x"
+        val forms = listOf(
+            "https://user:$s",                    // userinfo with no @: reads like host:port
+            "https://user:$s/path",
+            "https://user:$s/path?k=v#f",
+            "https://host.example:$s/x",          // a non-numeric port
+            "https://host.example:80$s/x",
+            "https://user:",                      // an empty password
+            "https://user:/path",
+            "https://a:b:$s",                     // several colons
+            "https://a:$s:b/x",
+            "https://$s:",
+            "https://user:SEC/RET$s",             // a '/' inside, no @
+            "https://[::1]:$s/x",
+            "https://[::g]/x",
+        )
+        for (raw in forms) {
+            val out = Redact.url(raw)
+            assertFalse("$raw -> $out", out.contains("SECRET") || out.contains(s) || out.contains("RET$s"))
+        }
+        // Where the secret sits after a colon with no @ before it, nothing is echoed at all.
+        for (raw in listOf("https://user:$s", "https://user:$s/path", "https://user:$s/path?k=v#f", "https://host.example:$s/x",
+                "https://host.example:80$s/x", "https://a:b:$s", "https://a:$s:b/x", "https://$s:", "https://user:SEC/RET$s", "https://[::1]:$s/x",
+                "https://user:", "https://user:/path", "https://[::g]/x"))
+            assertEquals(raw, "[unreadable address]", Redact.url(raw))
+    }
+
+    @Test fun userinfoBeforeAnAtIsStillCutWhateverItHolds() {
+        val s = "SECRET9x"
+        for (raw in listOf("https://user:$s@ha.example.com/x", "https://user:@ha.example.com/x", "https://a:b:$s@ha.example.com/x",
+                "https://user:SEC/RET$s@ha.example.com/x", "https://$s@ha.example.com/x", "https://user:$s@ha.example.com:8443/x?k=$s")) {
+            val out = Redact.url(raw)
+            assertFalse("$raw -> $out", out.contains("SECRET") || out.contains(s))
+            assertTrue("$raw -> $out", out.startsWith("https://ha.example.com"))
+        }
+        assertEquals("https://ha.example.com:8443/x", Redact.url("https://user:$s@ha.example.com:8443/x?k=$s"))
+        assertEquals("https://[::1]:8080/x", Redact.url("https://user:$s@[::1]:8080/x"))
+        assertEquals("http://ha.lan:8123/x", Redact.url("http://ha.lan:8123/x"))
+    }
+
+    @Test fun textThatHoldsMalformedUrlsLeaksNothingEither() {
+        val out = Redact.text("GET https://user:SECRET9x failed; also https://u:SECRET9x/p and https://ok.example.com/a?k=SECRET9x")
+        assertFalse(out, out.contains("SECRET"))
+        assertTrue(out, out.contains("https://ok.example.com/a"))
+    }
+
     @Test fun anUnparseableAddressFallsBackToTheConservativeCut() {
         // A space or a slash inside the userinfo makes java.net.URI refuse it; the last-@ cut still drops the userinfo.
         assertEquals("https://ha.example.com/x", Redact.url("https://user:$token @ha.example.com/x?k=v"))

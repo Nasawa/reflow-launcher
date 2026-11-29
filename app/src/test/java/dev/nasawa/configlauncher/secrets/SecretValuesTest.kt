@@ -46,6 +46,26 @@ class SecretValuesTest {
         assertTrue(SecretValues.hasControl("\u007f"))
     }
 
+    @Test fun tooLongBeatsAControlCharacterAndEmptyBeatsBoth() {
+        assertEquals(SecretValues.Status.TooLong, status("a".repeat(4096) + "\u0001"))
+        assertEquals(SecretValues.Status.TooLong, status("\u0000" + "a".repeat(4096)))
+        assertEquals(SecretValues.Status.TooLong, status("a\nb" + "é".repeat(2048)))
+        assertEquals(SecretValues.Status.ControlCharacter, status("a".repeat(4095) + "\u0001"))   // 4096 bytes passes the cap
+        assertEquals(SecretValues.Status.Empty, status(" \n"))
+        // The cap is measured on the trimmed value: a trailing line break does not tip it over, and does not count as the control character.
+        assertEquals(SecretValues.Status.Ok, status("a".repeat(4096) + "\n"))
+    }
+
+    @Test fun anUnpairedSurrogateIsRefusedAsAControlCharacter() {
+        // It can't be written as UTF-8 (it would be stored as "?"), so it is refused, not counted as 3 bytes and kept.
+        for (v in listOf("a\uD83Db", "\uD83D", "a\uDE00", "\uDE00\uD83D\uDE00", "x\uD83D\uD83D\uDE00", "\uD83D\uDE00\uD83D"))
+            assertEquals(v.map { it.code.toString(16) }.toString(), SecretValues.Status.ControlCharacter, status(v))
+        assertEquals(SecretValues.Status.Ok, status("ok \uD83D\uDE00 ok"))           // a proper pair is fine
+        assertEquals(SecretValues.Status.TooLong, status("a".repeat(4096) + "\uD83D"))  // order: too long first
+        assertTrue(SecretValues.hasControl("\uD83D"))
+        assertFalse(SecretValues.hasControl("\uD83D\uDE00"))
+    }
+
     @Test fun aNormalizedValueNeverPrintsItsText() {
         val n = SecretValues.normalize("zq9-marker-value")
         assertFalse(n.toString().contains("zq9"))

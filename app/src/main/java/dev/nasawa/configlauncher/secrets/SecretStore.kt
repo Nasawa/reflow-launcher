@@ -58,17 +58,23 @@ class SecretStore(private val dir: File, internal val cipher: SecretCipher) {
     }
 
     /**
-     * Stores [value] for [name] at [origin], replacing any earlier value atomically and clearing `rejected`. The value
-     * is refused when empty, over [SECRET_VALUE_MAX_BYTES] UTF-8 bytes, or holding a control character (U+0000 to U+001F, U+007F):
-     * it goes into a header or a query, and a line break there would split the request.
+     * Stores [value] for [name] at [origin], replacing any earlier value atomically and clearing `rejected`. The same
+     * order as [SecretValues.normalize], the entry sheet's rule: surrounding whitespace is trimmed (and is not stored),
+     * then the value is refused when empty, then over [SECRET_VALUE_MAX_BYTES] UTF-8 bytes (4096 passes), then when it
+     * holds a control character (U+0000 to U+001F, U+007F): it goes into a header or a query, and a line break there
+     * would split the request.
      */
     @Synchronized fun put(name: String, origin: String, value: CharSequence): PutResult {
         if (!Card.SECRET_NAME.matches(name)) return PutResult.BadName
         val o = Origins.canonical(origin) ?: return PutResult.BadOrigin
-        if (value.isEmpty()) return PutResult.Empty
-        if (SecretValues.hasControl(value)) return PutResult.BadValue
-        if (!SecretValues.fits(value)) return PutResult.TooLong
-        val plain = value.toString().toByteArray(Charsets.UTF_8)
+        val n = SecretValues.normalize(value)
+        when (n.status) {
+            SecretValues.Status.Empty -> return PutResult.Empty
+            SecretValues.Status.TooLong -> return PutResult.TooLong
+            SecretValues.Status.ControlCharacter -> return PutResult.BadValue
+            SecretValues.Status.Ok -> Unit
+        }
+        val plain = n.value!!.toByteArray(Charsets.UTF_8)
         try {
             val ref = Ref(name, o)
             val sealed = try { cipher.seal(plain, aad(ref)) } catch (_: SecretStoreException) { return PutResult.Failed }
@@ -82,11 +88,15 @@ class SecretStore(private val dir: File, internal val cipher: SecretCipher) {
     /** As [get], for the origin of a request [url]. The client uses this, so a redirect to another origin finds nothing. */
     @Synchronized fun getForUrl(name: String, url: String): SecretValue? = refForUrl(name, url)?.let(::open)
 
-    /** Whether a readable record exists for the key (the value is not opened). */
-    @Synchronized fun has(name: String, origin: String): Boolean = ref(name, origin)?.let { header(it) != null } == true
+    /**
+     * Whether a record exists for the key **and opens**. A record the cipher can't open (the Keystore key was lost or
+     * reset) is dead: it reads as missing, the same as [get], so the card says "needs this secret" and the user can
+     * enter it again. The file is left alone (nothing deletes a secret but [forget]); the next [put] replaces it.
+     */
+    @Synchronized fun has(name: String, origin: String): Boolean = ref(name, origin)?.let { live(it) != null } == true
 
-    /** Whether the stored value was refused by the origin (a 401 or 403) and is waiting for a re-enter. False when there is none. */
-    @Synchronized fun isRejected(name: String, origin: String): Boolean = ref(name, origin)?.let { header(it)?.rejected } == true
+    /** Whether the stored value was refused by the origin (a 401 or 403) and is waiting for a re-enter. False when there is none, or it is dead. */
+    @Synchronized fun isRejected(name: String, origin: String): Boolean = ref(name, origin)?.let { live(it)?.rejected } == true
 
     /** Marks the stored value `rejected` and keeps it (§6.3). False when there is no readable record. */
     @Synchronized fun markRejected(name: String, origin: String): Boolean {
@@ -105,10 +115,14 @@ class SecretStore(private val dir: File, internal val cipher: SecretCipher) {
         return gone
     }
 
-    /** Every stored key, from the record headers (nothing is decrypted), sorted by name then origin. */
+    /**
+     * Every stored key whose record opens, sorted by name then origin. A dead record (lost Keystore key) is not listed,
+     * as [has] is false for it. Each record is opened to check and the plaintext is wiped at once; names and origins
+     * only are returned.
+     */
     @Synchronized fun refs(): List<Ref> =
         (dir.listFiles { f -> f.name.endsWith(SUFFIX) }.orEmpty()).mapNotNull { f -> parse(f.readBytesOrNull())?.let { Ref(it.name, it.origin) } }
-            .distinct().sortedWith(compareBy({ it.name }, { it.origin }))
+            .distinct().filter { live(it) != null }.sortedWith(compareBy({ it.name }, { it.origin }))
 
     // ---- record format: "RSEC" | version | flags | u16 nameLen | name | u16 originLen | origin | sealed (rest) ----
     // The `rejected` flag byte is deliberately unauthenticated and kept out of the GCM AAD: flipping it can only force
@@ -121,6 +135,14 @@ class SecretStore(private val dir: File, internal val cipher: SecretCipher) {
         val sealed = h.bytes.copyOfRange(h.sealedAt, h.bytes.size)
         val plain = cipher.open(sealed, aad(ref)) ?: return null
         return try { SecretValue(String(plain, Charsets.UTF_8)) } finally { plain.fill(0) }
+    }
+
+    /** The record for [ref] if it is well formed, is [ref]'s own, and the cipher opens it (the value is wiped again at once). */
+    private fun live(ref: Ref): Record? {
+        val h = header(ref) ?: return null
+        val plain = cipher.open(h.bytes.copyOfRange(h.sealedAt, h.bytes.size), aad(ref)) ?: return null
+        plain.fill(0)
+        return h
     }
 
     /** The parsed record for [ref], only if its own name and origin are exactly [ref]'s. */

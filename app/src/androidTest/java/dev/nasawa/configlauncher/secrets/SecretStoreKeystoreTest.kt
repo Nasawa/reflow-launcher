@@ -68,6 +68,22 @@ class SecretStoreKeystoreTest {
         assertEquals("entered-again", s.get("ha", ha)?.reveal())
     }
 
+    @Test fun aLostKeyIsNotReportedByHasOrRefsSoTheCardAsksAgain() {
+        val s = SecretStore(dir, KeystoreCipher(alias))
+        assertEquals(SecretStore.PutResult.Saved, s.put("ha", ha, marker))
+        assertTrue(s.has("ha", ha)); assertEquals(1, s.refs().size)
+        dropKey()                                           // delete the key alias: the device lost or reset it
+        assertNull(s.get("ha", ha))
+        assertFalse(s.has("ha", ha))
+        assertFalse(s.isRejected("ha", ha))
+        assertTrue(s.refs().isEmpty())
+        assertEquals(1, dir.listFiles().orEmpty().size)     // the dead file is left for the re-enter to replace
+        val fresh = SecretStore(dir, KeystoreCipher(alias)) // a new store object, a new key made on first use
+        assertFalse(fresh.has("ha", ha)); assertTrue(fresh.refs().isEmpty())
+        assertEquals(SecretStore.PutResult.Saved, fresh.put("ha", ha, "entered-again"))
+        assertTrue(fresh.has("ha", ha)); assertEquals(listOf(SecretStore.Ref("ha", "https://ha.example.com:443")), fresh.refs())
+    }
+
     @Test fun theAppStoreIsTheRealOneInFilesDirSecrets() {
         val app = ctx.applicationContext as ConfigLauncherApp
         assertTrue(app.secrets.cipher is KeystoreCipher)

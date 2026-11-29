@@ -31,23 +31,44 @@ class SecretEntryTest {
 
     @Test fun anEmptyFieldSavesNothingAndKeepsTheSheetOpen() {
         for (typed in listOf("", "   ", "\n\t"))
-            assertEquals(SecretEntry.Next.StayEmpty, SecretEntry.save(store, req, typed))
+            assertEquals(SecretEntry.Next.ShowEmpty, SecretEntry.save(store, req, typed))
         assertEquals(emptyList<SecretStore.Ref>(), store.refs())
         store.put("ha", req.origin, "kept-value")
-        assertEquals(SecretEntry.Next.StayEmpty, SecretEntry.save(store, req, ""))
+        assertEquals(SecretEntry.Next.ShowEmpty, SecretEntry.save(store, req, ""))
         assertEquals("kept-value", store.get("ha", req.origin)?.reveal())   // an empty Save never wipes the old value
     }
 
-    @Test fun aLineBreakInsideOrATooLongValueIsShownAsInvalidAndStoresNothing() {
-        assertEquals(SecretEntry.Next.ShowInvalid, SecretEntry.save(store, req, "ab\ncd"))
-        assertEquals(SecretEntry.Next.ShowInvalid, SecretEntry.save(store, req, "ab\r\nX-Evil: 1"))
-        assertEquals(SecretEntry.Next.ShowInvalid, SecretEntry.save(store, req, "x".repeat(SECRET_VALUE_MAX_BYTES + 1)))
+    @Test fun aControlCharacterOrATooLongValueNamesItsOwnProblemAndStoresNothing() {
+        assertEquals(SecretEntry.Next.ShowControl, SecretEntry.save(store, req, "ab\ncd"))
+        assertEquals(SecretEntry.Next.ShowControl, SecretEntry.save(store, req, "ab\r\nX-Evil: 1"))
+        assertEquals(SecretEntry.Next.ShowControl, SecretEntry.save(store, req, "ab\u0000cd"))
+        assertEquals(SecretEntry.Next.ShowTooLong, SecretEntry.save(store, req, "x".repeat(SECRET_VALUE_MAX_BYTES + 1)))
         assertEquals(emptyList<SecretStore.Ref>(), store.refs())
     }
 
+    @Test fun oneErrorAtATimeEmptyThenTooLongThenControl() {
+        // Too long wins over a control character, wherever the control character is, and the cap counts the trimmed value.
+        assertEquals(SecretEntry.Next.ShowTooLong, SecretEntry.save(store, req, "a".repeat(SECRET_VALUE_MAX_BYTES) + "\u0001"))
+        assertEquals(SecretEntry.Next.ShowTooLong, SecretEntry.save(store, req, "\u0001" + "a".repeat(SECRET_VALUE_MAX_BYTES)))
+        assertEquals(SecretEntry.Next.ShowTooLong, SecretEntry.save(store, req, "a\nb" + "é".repeat(2048)))
+        assertEquals(SecretEntry.Next.ShowControl, SecretEntry.save(store, req, "a".repeat(SECRET_VALUE_MAX_BYTES - 1) + "\u0001"))   // exactly 4096 bytes: only the control character
+        assertEquals(SecretEntry.Next.ShowEmpty, SecretEntry.save(store, req, "  \n  "))
+        // Trimming comes first: 4096 bytes plus surrounding whitespace is not too long.
+        assertEquals(SecretEntry.Next.Close, SecretEntry.save(store, req, "  \n" + "a".repeat(SECRET_VALUE_MAX_BYTES) + " \r\n"))
+        assertEquals(SECRET_VALUE_MAX_BYTES, store.get("ha", req.origin)?.reveal()?.length)
+    }
+
+    @Test fun anUnpairedSurrogateShowsTheHiddenCharacterErrorAndStoresNothing() {
+        assertEquals(SecretEntry.Next.ShowControl, SecretEntry.save(store, req, "ab\uD83Dcd"))
+        assertEquals(SecretEntry.Next.ShowControl, SecretEntry.save(store, req, "\uDE00"))
+        assertEquals(emptyList<SecretStore.Ref>(), store.refs())
+        assertEquals(SecretEntry.Next.Close, SecretEntry.save(store, req, "ok\uD83D\uDE00"))
+        assertEquals("ok\uD83D\uDE00", store.get("ha", req.origin)?.reveal())   // a proper pair round-trips
+    }
+
     @Test fun theCapIsInUtf8BytesAt4096And4097() {
-        assertEquals(SecretEntry.Next.ShowInvalid, SecretEntry.save(store, req, "é".repeat(2048) + "a"))      // 4097 bytes, 2049 characters
-        assertEquals(SecretEntry.Next.ShowInvalid, SecretEntry.save(store, req, "\uD83D\uDE00".repeat(1024) + "a"))
+        assertEquals(SecretEntry.Next.ShowTooLong, SecretEntry.save(store, req, "é".repeat(2048) + "a"))      // 4097 bytes, 2049 characters
+        assertEquals(SecretEntry.Next.ShowTooLong, SecretEntry.save(store, req, "\uD83D\uDE00".repeat(1024) + "a"))
         assertEquals(emptyList<SecretStore.Ref>(), store.refs())
         assertEquals(SecretEntry.Next.Close, SecretEntry.save(store, req, "é".repeat(2048)))                 // 4096 bytes: fits
         assertEquals("é".repeat(2048), store.get("ha", req.origin)?.reveal())
@@ -55,7 +76,7 @@ class SecretEntryTest {
 
     @Test fun aValueThatIsEmptyAfterTrimmingIsRefusedNotSaved() {
         store.put("ha", req.origin, "kept-value")
-        assertEquals(SecretEntry.Next.StayEmpty, SecretEntry.save(store, req, " \n\t "))
+        assertEquals(SecretEntry.Next.ShowEmpty, SecretEntry.save(store, req, " \n\t "))
         assertEquals("kept-value", store.get("ha", req.origin)?.reveal())
     }
 

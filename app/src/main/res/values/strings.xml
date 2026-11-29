@@ -427,7 +427,9 @@
     <string name="secret_field_a11y">Value for %1$s, password field, hidden</string>
     <!-- #366: not in the spec, minimal wording, for Pragma. -->
     <string name="secret_save_failed">Couldn\'t save \"%1$s\". Try again.</string>
-    <string name="secret_value_invalid">That value can\'t be used. Remove any line breaks and keep it under 4 KB.</string>
+    <string name="secret_value_empty">Enter a value. Spaces alone don\'t count.</string>
+    <string name="secret_value_control">This value has a line break or another hidden character. Remove it and try again.</string>
+    <string name="secret_value_too_long">This value is longer than 4 KB. Use 4 KB or less.</string>
     <string name="secret_forget_title">Forget \"%1$s\" for %2$s?</string>
     <string name="secret_forget_body">The value is deleted from this phone. Widgets that use it stop updating until you enter it again.</string>
     <string name="secret_forget_confirm">Forget</string>

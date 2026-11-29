@@ -13,7 +13,7 @@ object SecretEntry {
     data class Request(val name: String, val origin: String, val widgetTitle: String, val reason: Reason)
 
     /** What the sheet does after Save. */
-    enum class Next { Close, ShowInvalid, ShowFailed, StayEmpty }
+    enum class Next { Close, ShowEmpty, ShowTooLong, ShowControl, ShowFailed }
 
     /** The origin as the copy writes it: the default port dropped (`https://ha.example.com`, not `…:443`). */
     fun displayOrigin(canonical: String): String = canonical.removeSuffix(":443").takeIf { canonical.startsWith("https://") }
@@ -21,19 +21,23 @@ object SecretEntry {
 
     /**
      * Saves what was typed for [req]. [SecretValues.normalize] decides first: a field that is empty after trimming
-     * saves nothing and keeps the sheet open; a control character or a value over [SECRET_VALUE_MAX_BYTES] bytes is
-     * refused with the inline error and never reaches the store.
+     * saves nothing and shows the empty error; a value over [SECRET_VALUE_MAX_BYTES] bytes, then one with a control
+     * character, is refused with its own inline error (one at a time, too long first) and never reaches the store.
+     * The result names the problem and never carries the value or where the bad character is.
      */
     fun save(store: SecretStore, req: Request, typed: CharSequence): Next {
         val n = SecretValues.normalize(typed)
         when (n.status) {
-            SecretValues.Status.Empty -> return Next.StayEmpty
-            SecretValues.Status.ControlCharacter, SecretValues.Status.TooLong -> return Next.ShowInvalid
+            SecretValues.Status.Empty -> return Next.ShowEmpty
+            SecretValues.Status.TooLong -> return Next.ShowTooLong
+            SecretValues.Status.ControlCharacter -> return Next.ShowControl
             SecretValues.Status.Ok -> Unit
         }
         return when (store.put(req.name, req.origin, n.value!!)) {
             SecretStore.PutResult.Saved -> Next.Close
-            SecretStore.PutResult.BadValue, SecretStore.PutResult.TooLong, SecretStore.PutResult.Empty -> Next.ShowInvalid
+            SecretStore.PutResult.Empty -> Next.ShowEmpty
+            SecretStore.PutResult.TooLong -> Next.ShowTooLong
+            SecretStore.PutResult.BadValue -> Next.ShowControl
             SecretStore.PutResult.BadName, SecretStore.PutResult.BadOrigin, SecretStore.PutResult.Failed -> Next.ShowFailed
         }
     }

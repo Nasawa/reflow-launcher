@@ -19,22 +19,37 @@ object SecretValues {
         override fun toString() = "Normalized($status)"
     }
 
-    /** U+0000 to U+001F and U+007F. A line break in a header or a query value would split the request. */
-    fun hasControl(s: CharSequence): Boolean = s.any { it.code < 0x20 || it.code == 0x7f }
+    /**
+     * U+0000 to U+001F and U+007F (a line break in a header or a query value would split the request), and an unpaired
+     * surrogate (it can't be written as UTF-8: it would be stored as `?`, not what was typed). Both are one status.
+     */
+    fun hasControl(s: CharSequence): Boolean {
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            if (c.code < 0x20 || c.code == 0x7f) return true
+            if (Character.isHighSurrogate(c)) { if (i + 1 < s.length && Character.isLowSurrogate(s[i + 1])) i++ else return true }
+            else if (Character.isLowSurrogate(c)) return true
+            i++
+        }
+        return false
+    }
 
     /** True when [s] is within [SECRET_VALUE_MAX_BYTES] UTF-8 bytes (inclusive). */
     fun fits(s: CharSequence): Boolean = utf8Length(s) <= SECRET_VALUE_MAX_BYTES
 
     /**
      * Leading and trailing whitespace is dropped (a paste often ends in a line break); spaces inside stay. After that
-     * the value is refused when empty, when it holds a control character, or when it is over the cap in UTF-8 bytes.
+     * the value is refused, checking in this order so the sheet shows one error: empty, then over the cap in UTF-8
+     * bytes (4096 passes), then a control character. A value that is both too long and has a control character is
+     * [Status.TooLong].
      */
     fun normalize(typed: CharSequence): Normalized {
         val v = typed.toString().trim()
         return when {
             v.isEmpty() -> Normalized(Status.Empty, null)
-            hasControl(v) -> Normalized(Status.ControlCharacter, null)
             !fits(v) -> Normalized(Status.TooLong, null)
+            hasControl(v) -> Normalized(Status.ControlCharacter, null)
             else -> Normalized(Status.Ok, v)
         }
     }

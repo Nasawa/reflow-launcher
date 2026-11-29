@@ -15,12 +15,14 @@ import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.platform.PlatformTextInputSession
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextClearance
@@ -125,20 +127,15 @@ class SecretSheetsTest {
         assertEquals(marker, got); assertEquals(1, dismissed)
     }
 
-    @Test fun anInvalidOrFailedSaveKeepsTheSheetAndShowsASentence() {
-        var next = SecretEntry.Next.ShowInvalid; var dismissed = 0
+    @Test fun aFailedSaveKeepsTheSheetAndShowsASentenceThatNamesTheSecret() {
+        var next = SecretEntry.Next.ShowFailed; var dismissed = 0
         setSheet(onSave = { next }, onDismiss = { dismissed++ })
-        rule.onNode(hasSetTextAction()).performTextInput("a\nb")
-        rule.onNodeWithText("Save").performClick(); rule.waitForIdle()
-        rule.onNodeWithText("That value can't be used. Remove any line breaks and keep it under 4 KB.").assertIsDisplayed()
-        next = SecretEntry.Next.ShowFailed
+        rule.onNode(hasSetTextAction()).performTextInput("a-value")
         rule.onNodeWithText("Save").performClick(); rule.waitForIdle()
         rule.onNodeWithText("Couldn't save \"ha\". Try again.").assertIsDisplayed()
         assertEquals(0, dismissed)
-        next = SecretEntry.Next.StayEmpty
+        next = SecretEntry.Next.Close
         rule.onNodeWithText("Save").performClick(); rule.waitForIdle()
-        rule.onAllNodes(androidx.compose.ui.test.hasText("Couldn't save \"ha\". Try again.")).assertCountEquals(0)   // an empty Save clears the old message
-        rule.onNodeWithText("Not now").performClick(); rule.waitForIdle()
         assertEquals(1, dismissed)
     }
 
@@ -216,21 +213,129 @@ class SecretSheetsTest {
         assertEquals("", shown)
     }
 
-    @Test fun aValueOverTheByteCapIsRefusedInlineAndNothingIsStored() {
-        val dir = java.nio.file.Files.createTempDirectory("secrets-ui").toFile().also { it.deleteOnExit() }
-        val store = SecretStore(File(dir, "secrets"), TestCipher())
+    // ---- inline errors (Pragma copy; Archimedes' precedence: empty, too long, control character) ----
+
+    private val emptyMsg = "Enter a value. Spaces alone don't count."
+    private val controlMsg = "This value has a line break or another hidden character. Remove it and try again."
+    private val tooLongMsg = "This value is longer than 4 KB. Use 4 KB or less."
+
+    private class Real {
+        val store = SecretStore(File(java.nio.file.Files.createTempDirectory("secrets-ui").toFile().also { it.deleteOnExit() }, "secrets"), TestCipher())
         var dismissed = 0
-        setSheet(onSave = { SecretEntry.save(store, missing, it) }, onDismiss = { dismissed++ })
-        rule.onNode(hasSetTextAction()).performTextInput("é".repeat(2048) + "a")   // 2049 characters, 4097 bytes
-        rule.onNodeWithText("Save").performClick(); rule.waitForIdle()
-        rule.onNodeWithText("That value can't be used. Remove any line breaks and keep it under 4 KB.").assertIsDisplayed()
-        assertEquals(0, dismissed)
-        assertTrue(store.refs().isEmpty())
-        rule.onNode(hasSetTextAction()).performTextClearance()
-        rule.onNode(hasSetTextAction()).performTextInput("é".repeat(2048))          // 4096 bytes: saves and closes
-        rule.onNodeWithText("Save").performClick(); rule.waitForIdle()
-        assertEquals(1, dismissed)
-        assertEquals("é".repeat(2048), store.get("ha", "https://ha.example.com")?.reveal())
+    }
+    private fun setRealSheet(): Real = Real().also { r -> setSheet(onSave = { SecretEntry.save(r.store, missing, it) }, onDismiss = { r.dismissed++ }) }
+    private fun fieldNode() = rule.onNode(hasSetTextAction())
+    private fun errorSemantics(): String? = fieldNode().fetchSemanticsNode().config.getOrNull(SemanticsProperties.Error)
+    private fun save() { rule.onNodeWithText("Save").performClick(); rule.waitForIdle() }
+    private fun noErrorShown() {
+        for (m in listOf(emptyMsg, controlMsg, tooLongMsg)) rule.onAllNodes(androidx.compose.ui.test.hasText(m)).assertCountEquals(0)
+        assertNull(errorSemantics())
+    }
+
+    @Test fun anEmptyValueShowsTheEmptySentenceAndSavesNothing() {
+        val r = setRealSheet()
+        save()                                         // nothing typed
+        rule.onNodeWithText(emptyMsg).assertIsDisplayed()
+        fieldNode().performTextInput("   ")            // spaces alone
+        save()
+        rule.onNodeWithText(emptyMsg).assertIsDisplayed()
+        assertTrue(r.store.refs().isEmpty()); assertEquals(0, r.dismissed)
+    }
+
+    @Test fun aTooLongValueShowsTheTooLongSentence() {
+        val r = setRealSheet()
+        fieldNode().performTextInput("é".repeat(2048) + "a")   // 2049 characters, 4097 bytes
+        save()
+        rule.onNodeWithText(tooLongMsg).assertIsDisplayed()
+        assertTrue(r.store.refs().isEmpty()); assertEquals(0, r.dismissed)
+        fieldNode().performTextClearance()
+        fieldNode().performTextInput("é".repeat(2048))          // 4096 bytes passes
+        save()
+        assertEquals(1, r.dismissed)
+        assertEquals("é".repeat(2048), r.store.get("ha", "https://ha.example.com")?.reveal())
+    }
+
+    @Test fun aControlCharacterShowsTheHiddenCharacterSentence() {
+        val r = setRealSheet()
+        fieldNode().performTextInput("ab\u0001cd")
+        save()
+        rule.onNodeWithText(controlMsg).assertIsDisplayed()
+        assertTrue(r.store.refs().isEmpty()); assertEquals(0, r.dismissed)
+    }
+
+    @Test fun tooLongWinsOverAControlCharacterAndOnlyOneErrorShows() {
+        val r = setRealSheet()
+        fieldNode().performTextInput("a".repeat(4096) + "\u0001")   // 4097 bytes and a control character
+        save()
+        rule.onNodeWithText(tooLongMsg).assertIsDisplayed()
+        rule.onAllNodes(androidx.compose.ui.test.hasText(controlMsg)).assertCountEquals(0)
+        rule.onAllNodes(androidx.compose.ui.test.hasText(emptyMsg)).assertCountEquals(0)
+        assertEquals(tooLongMsg, errorSemantics())
+        assertTrue(r.store.refs().isEmpty())
+    }
+
+    @Test fun theErrorNeverEchoesTheValueOrTheBadCharacter() {
+        setRealSheet()
+        fieldNode().performTextInput(marker + "\u0001" + marker)
+        save()
+        rule.onNodeWithText(controlMsg).assertIsDisplayed()
+        rule.onAllNodes(androidx.compose.ui.test.hasText(marker, substring = true)).assertCountEquals(0)
+        assertFalse(errorSemantics()!!.contains(marker) || errorSemantics()!!.contains("\u0001") || errorSemantics()!!.contains("position"))
+        assertEquals("", fieldNode().fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text?.filter { it != '\u2022' })
+    }
+
+    @Test fun theErrorClearsAsSoonAsTheFieldIsEdited() {
+        setRealSheet()
+        fieldNode().performTextInput("ab\u0001cd")
+        save()
+        rule.onNodeWithText(controlMsg).assertIsDisplayed()
+        fieldNode().performTextInput("x"); rule.waitForIdle()
+        noErrorShown()
+        save()                                      // still bad: the error is back, then clears on a delete too
+        rule.onNodeWithText(controlMsg).assertIsDisplayed()
+        fieldNode().performTextClearance(); rule.waitForIdle()
+        noErrorShown()
+        save()
+        rule.onNodeWithText(emptyMsg).assertIsDisplayed()
+        fieldNode().performTextInput("ok"); rule.waitForIdle()
+        noErrorShown()
+    }
+
+    @Test fun saveStaysEnabledAndATapWithABadValueShowsTheErrorEachTime() {
+        val r = setRealSheet()
+        rule.onNodeWithText("Save").assertIsEnabled()
+        save()
+        rule.onNodeWithText("Save").assertIsEnabled()
+        rule.onNodeWithText(emptyMsg).assertIsDisplayed()
+        fieldNode().performTextInput("a\u0001b")
+        rule.onNodeWithText("Save").assertIsEnabled()   // typing a bad value does not disable it either
+        save(); save()
+        rule.onNodeWithText("Save").assertIsEnabled()
+        rule.onNodeWithText(controlMsg).assertIsDisplayed()
+        assertTrue(r.store.refs().isEmpty()); assertEquals(0, r.dismissed)
+    }
+
+    @Test fun theErrorIsOnTheFieldAsErrorStateAndFocusStaysThere() {
+        rule.mainClock.autoAdvance = false
+        val r = Real()
+        rule.setContent { MaterialTheme { SecretEntrySheet(missing, { SecretEntry.save(r.store, missing, it) }, { r.dismissed++ }) } }
+        repeat(6) { rule.mainClock.advanceTimeByFrame() }
+        rule.waitForIdle()
+        fieldNode().assertIsFocused()
+        assertNull(errorSemantics())
+        fieldNode().performTextInput("ab\u0001cd")
+        rule.onNodeWithText("Save").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus)   // focus on the button, as keyboard or switch users have it
+        rule.waitForIdle()
+        rule.onNodeWithText("Save").assertIsFocused()
+        rule.onNodeWithText("Save").performClick()
+        repeat(4) { rule.mainClock.advanceTimeByFrame() }
+        rule.waitForIdle()
+        // TalkBack reads the Error semantic as "Error: <sentence>"; the same sentence is the field's supporting text.
+        assertEquals(controlMsg, errorSemantics())
+        rule.onNodeWithText(controlMsg).assertIsDisplayed()
+        fieldNode().assertIsFocused()
+        rule.onNodeWithText("Save").assertIsNotFocused()
+        assertEquals(0, r.dismissed)
     }
 
     // ---- Forget secret (§6.4) ----
