@@ -117,7 +117,7 @@ fun HomeScreen(vm: HomeViewModel) {
     val cards = rememberCardHost(vm.store.engine, consent, ui.load.config)
     // #364 `ui.openDrawer`: a card's tap opens the drawer; its `keyboard` (true unless the file says false) beats the menu setting for this one open.
     var drawerKeyboard by remember { mutableStateOf<Boolean?>(null) }
-    cards?.openDrawer = { keyboard -> drawerKeyboard = keyboard; drawerOpen = true }
+    cards.openDrawer = { keyboard -> drawerKeyboard = keyboard; drawerOpen = true }
     var consentOpen by remember { mutableStateOf<ConsentUi.Opened?>(null) }
     var updateHint by remember { mutableStateOf(false) }
     var widgetSheet by remember { mutableStateOf<WidgetSheetFor?>(null) }
@@ -703,7 +703,7 @@ fun HomeScreen(vm: HomeViewModel) {
                             onDismiss = { vm.store.engine.dismissMergeUndo() })
                     }
                     if (agentSnack) AgentDocsSnackbar { agentSnack = false }
-                    cards?.SnackbarHost()
+                    cards.SnackbarHost()
                     changedSnack?.let { t ->
                         // #142: Allow was refused because the card changed while the sheet was open. Polite live region (TalkBack).
                         LaunchedEffect(t) { kotlinx.coroutines.delay(SHORT_SNACK_MS); if (changedSnack == t) changedSnack = null }
@@ -971,21 +971,21 @@ fun HomeScreen(vm: HomeViewModel) {
             WidgetPicker(picks, onPick = { p ->
                 added(dev.nasawa.configlauncher.hosted.WidgetPlacement.place(vm.store.shownConfig(), pages.getOrNull(pager.currentPage)?.id, p.pkg, p.cls, p.w, p.h, p.label))
             }, onAppInfo = { pkg -> vm.apps.appInfo(pkg, null, Profile.PERSONAL) }, onDismiss = { pickerOpen = false },
-                recipes = if (cards != null) dev.nasawa.configlauncher.model.RecipeEdits.ALL else emptyList(),
+                recipes = dev.nasawa.configlauncher.model.RecipeEdits.ALL,
                 onPickRecipe = { r -> added(dev.nasawa.configlauncher.model.RecipeEdits.place(vm.store.shownConfig(), pages.getOrNull(pager.currentPage)?.id, r)) })
         }
         bindPending?.takeIf { it.step == dev.nasawa.configlauncher.hosted.BindFlow.Step.EXPLAIN }?.let { p ->
             BindExplainSheet(p.target.label ?: p.target.pkg, onContinue = { widgets.flow.explainContinue() }, onNotNow = { widgets.flow.explainNotNow() })
         }
-        cards?.linkAsk?.let { ask -> LinkConfirmSheet(ask, onOpen = { always -> cards.confirmOpen(ask, always) }, onCancel = cards::cancelOpen) }
+        cards.linkAsk?.let { ask -> LinkConfirmSheet(ask, onOpen = { always -> cards.confirmOpen(ask, always) }, onCancel = cards::cancelOpen) }
         widgetSheet?.let { w ->
             // #362: a live card's sheet is titled with its title (else its id) and captions `as of 08:38`; `Reload` when it declares ui.reload.
-            val liveId = w.live?.id.takeIf { cards != null }
-            WidgetItemSheet(liveId?.let { cards?.name(it) } ?: w.name, w.live != null, reason = w.tile?.takeIf { it.placement.w == 1 && it.placement.h == 1 }?.reason,
-                caption = liveId?.let { cards?.asOf(it) }, reload = liveId?.let { cards?.canReload(it) } == true, onAction = { a ->
+            val liveId = w.live?.id
+            WidgetItemSheet(liveId?.let { cards.name(it) } ?: w.name, w.live != null, reason = w.tile?.takeIf { it.placement.w == 1 && it.placement.h == 1 }?.reason,
+                caption = liveId?.let { cards.asOf(it) }, reload = liveId?.let { cards.canReload(it) } == true, onAction = { a ->
                 widgetSheet = null
                 when (a) {
-                    ConsentUi.SheetAction.RELOAD -> w.live?.id?.let { cards?.reload(it) }
+                    ConsentUi.SheetAction.RELOAD -> w.live?.id?.let { cards.reload(it) }
                     ConsentUi.SheetAction.EDIT_LAYOUT -> editing = true
                     ConsentUi.SheetAction.REMOVE -> (w.tile?.id ?: w.live?.id)?.let(::removeElement)
                     ConsentUi.SheetAction.PERMISSIONS -> detailFor = w.live?.id

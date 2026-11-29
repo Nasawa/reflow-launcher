@@ -30,7 +30,7 @@ class CardsLiveTest {
     private val src = """"title":"Example Co","source":"status.example.com","""
 
     @Test fun thereIsNoCardsLiveSwitchAndNoLaterVersionStandIn() {
-        val buildConfig = Class.forName("dev.nasawa.configlauncher.BuildConfig")
+        val buildConfig = dev.nasawa.configlauncher.BuildConfig::class.java
         assertTrue("BuildConfig.CARDS_LIVE is gone", buildConfig.declaredFields.none { it.name == "CARDS_LIVE" })
         val strings = R.string::class.java.fields.map { it.name }
         assertTrue("tile_later_version is not a resource", "tile_later_version" !in strings)
