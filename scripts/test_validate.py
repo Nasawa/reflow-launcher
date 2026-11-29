@@ -310,6 +310,34 @@ class CardFetch(unittest.TestCase):
         self.assertEqual("https://[::ffff:192.0.2.1]:443", V.canonical_origin("https://[::ffff:192.0.2.1]"))
         self.assertIsNone(V.canonical_origin("https://[::1%lo]"))
         self.assertIsNone(V.canonical_origin("https://[gggg::1]"))
+        # IPv4-compatible dotted quads (any valid position) match Kotlin after expand-and-compress.
+        self.assertEqual("https://[::c000:201]:443", V.canonical_origin("https://[::192.0.2.1]"))
+        self.assertEqual(V.canonical_origin("https://[::192.0.2.1]"), V.canonical_origin("https://[0:0:0:0:0:0:192.0.2.1]"))
+        self.assertEqual("https://[::1]:443", V.canonical_origin("https://[::0.0.0.1]"))
+        self.assertEqual(V.canonical_origin("https://[::0.0.0.1]"), V.canonical_origin("https://[0:0:0:0:0:0:0.0.0.1]"))
+        self.assertEqual("https://[::ffff:192.0.2.1]:443", V.canonical_origin("https://[::ffff:192.0.2.1]"))
+        self.assertEqual(V.canonical_origin("https://[::ffff:192.0.2.1]"), V.canonical_origin("https://[0:0:0:0:0:ffff:192.0.2.1]"))
+        self.assertEqual("https://[2001:db8::c000:201]:443", V.canonical_origin("https://[2001:db8::192.0.2.1]"))
+        self.assertIsNone(V.canonical_origin("https://[::ffff:192.0.2.999]"))
+        self.assertIsNone(V.canonical_origin("https://[::192.0.2.999]"))
+        self.assertNotEqual(V.canonical_origin("https://192.0.2.1"), V.canonical_origin("https://[::ffff:192.0.2.1]"))
+        self.assertNotEqual(V.canonical_origin("http://192.0.2.1"), V.canonical_origin("http://[::ffff:192.0.2.1]"))
+
+    def test_tab_and_del_in_a_header_value_are_skip_class(self):
+        # A mutant that treated tab or U+007F as allowed text would miss this sentence (same pin as CardFetchTest).
+        msg = 'elements[0].data.sources[0].headers["X-Example"]: a header value can\'t contain line breaks or other control characters, so this source was skipped.'
+        base = {"id": "w-1", "type": "card", "requires": 7, "page": "home", "x": 0, "y": 0, "w": 4, "h": 3,
+                "capabilities": [{"kind": "net.fetch", "origins": ["https://ha.example.com"]}],
+                "layouts": {"1x1": [{"type": "text", "text": "hi"}]}}
+        for value in ("a\t1", "a\u007f1"):
+            src = {"name": "usage", "url": "https://ha.example.com/x", "headers": {"X-Example": value}}
+            raw = json.dumps({"schemaVersion": 1, "pages": [{"id": "home", "items": []}], "elements": [dict(base, data={"sources": [src]})]}).encode()
+            tree, errs = V.validate(raw, use_schema=False, ci=False, feature_level=V.FL_FETCH)
+            self.assertEqual([], errs, repr(value))
+            self.assertEqual([], V.warnings(tree, feature_level=V.FL_FETCH), repr(value))
+            self.assertEqual([msg], V.ci_errors(tree, feature_level=V.FL_FETCH), repr(value))
+            _, ci = V.validate(raw, use_schema=False, ci=True, feature_level=V.FL_FETCH)
+            self.assertEqual([msg], ci, repr(value))
 
     def test_query_names_are_decoded_like_the_phone(self):
         q = V.Card._query_names

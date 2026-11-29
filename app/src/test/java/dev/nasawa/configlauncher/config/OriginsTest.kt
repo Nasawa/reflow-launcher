@@ -46,6 +46,19 @@ class OriginsTest {
         assertEquals(Origins.ofUrl("http://[FE80:0:0:0:0:0:0:1]:8123/x"), Origins.canonical("http://[fe80::1]:8123"))
         assertNull(Origins.canonical("https://[::1%lo]"))
         assertNull(Origins.canonical("https://[gggg::1]"))
+        // IPv4-compatible dotted quads (any valid position) must match Python's ipaddress form.
+        assertEquals("https://[::c000:201]:443", Origins.canonical("https://[::192.0.2.1]"))
+        assertEquals(Origins.canonical("https://[::192.0.2.1]"), Origins.canonical("https://[0:0:0:0:0:0:192.0.2.1]"))
+        assertEquals("https://[::1]:443", Origins.canonical("https://[::0.0.0.1]"))
+        assertEquals(Origins.canonical("https://[::0.0.0.1]"), Origins.canonical("https://[0:0:0:0:0:0:0.0.0.1]"))
+        assertEquals("https://[::ffff:192.0.2.1]:443", Origins.canonical("https://[::ffff:192.0.2.1]"))
+        assertEquals(Origins.canonical("https://[::ffff:192.0.2.1]"), Origins.canonical("https://[0:0:0:0:0:ffff:192.0.2.1]"))
+        assertEquals("https://[2001:db8::c000:201]:443", Origins.canonical("https://[2001:db8::192.0.2.1]"))
+        assertNull(Origins.canonical("https://[::ffff:192.0.2.999]"))
+        assertNull(Origins.canonical("https://[::192.0.2.999]"))
+        // IPv4 and IPv4-mapped IPv6 are different origins; a secret for one is never offered to the other.
+        assertNotEquals(Origins.canonical("https://192.0.2.1"), Origins.canonical("https://[::ffff:192.0.2.1]"))
+        assertNotEquals(Origins.canonical("http://192.0.2.1"), Origins.canonical("http://[::ffff:192.0.2.1]"))
     }
 
     @Test fun aUrlWithUserinfoOrNoHostHasNoOrigin() {

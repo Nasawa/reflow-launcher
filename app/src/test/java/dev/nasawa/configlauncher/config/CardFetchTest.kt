@@ -3,6 +3,7 @@ package dev.nasawa.configlauncher.config
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.File
 
 /**
  * #366 RW-7 schema step: `net.fetch`, `data.sources`, `auth` and `headers` at FL_FETCH (reflow-widgets.md §5, §6.1).
@@ -332,5 +333,31 @@ class CardFetchTest {
         val out = ConfigCodec.encode(c)
         assertTrue(out, out.indexOf("\"kind\": \"net.fetch\"") < out.indexOf("\"origins\"") && out.indexOf("\"origins\"") < out.indexOf("\"secrets\""))
         assertTrue(ok(out).elements!!.size == 1)
+    }
+
+    @Test fun fetchFixturesAndManifestAgreeAtLevel7() {
+        val root = listOf(
+            File(System.getProperty("repoRoot", "."), "test-fixtures/configs"),
+            File("test-fixtures/configs"),
+            File("../test-fixtures/configs"),
+        ).firstOrNull { File(it, "fetch/manifest.json").isFile }
+            ?: error("test-fixtures/configs/fetch/manifest.json not found")
+        val manifest = Json.parseToJsonElement(File(root, "fetch/manifest.json").readText()).jsonArray
+        val problems = mutableListOf<String>()
+        for (e in manifest.map { it.jsonObject }) {
+            val file = e["file"]!!.jsonPrimitive.content
+            val wantValid = file.startsWith("fetch/valid/")
+            val result = try {
+                ConfigCodec.decode(File(root, file).readBytes(), featureLevel = Elements.FL_FETCH)
+            } catch (t: Throwable) {
+                problems += "$file: threw ${t::class.simpleName}"; continue
+            }
+            val ok = result is ParseResult.Ok
+            if (ok != wantValid) {
+                val got = if (ok) "valid" else "invalid ${(result as ParseResult.Invalid).errors.take(2)}"
+                problems += "$file: expected ${if (wantValid) "valid" else "invalid"}, got $got"
+            }
+        }
+        if (problems.isNotEmpty()) fail("${problems.size} of ${manifest.size} fetch fixtures disagree:\n" + problems.joinToString("\n"))
     }
 }

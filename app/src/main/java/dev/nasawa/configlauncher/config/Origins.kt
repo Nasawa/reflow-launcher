@@ -78,7 +78,8 @@ object Origins {
             val i = s.lastIndexOf(':')
             if (i < 0) return null
             v4 = parseIpv4(s.substring(i + 1)) ?: return null
-            head = s.substring(0, i)
+            // "::192.0.2.1" must leave head "::", not a lone ":". A dotted quad is the last 32 bits.
+            head = if (i > 0 && s[i - 1] == ':') s.substring(0, i + 1) else s.substring(0, i)
         }
         val need = if (v4 != null) 6 else 8
         if (head.startsWith(":") && !head.startsWith("::")) return null

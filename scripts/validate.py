@@ -2773,14 +2773,16 @@ def infos(tree):
     return [THEME_INFO] if any(TitleBar.uses_theme(e) for e in styles) else []
 
 
-def ci_errors(tree):
+def ci_errors(tree, feature_level=None):
     """Stricter than the phone: #137 unknown capability kind, and #366 per-source skip faults (a phone warning
     that drops only that source). Writers of a new kind bump the feature level and set requires instead."""
+    if feature_level is None:
+        feature_level = FEATURE_LEVEL
     out = []
     for i, e in enumerate(tree.get("elements") or []):
         if not isinstance(e, dict):
             continue
-        s = skip(e)
+        s = skip(e, feature_level)
         if s and s[0] == "kind":
             j = next(j for j, c in enumerate(e["capabilities"]) if isinstance(c, dict) and c.get("kind") == s[1])
             out.append(f'elements[{i}].capabilities[{j}].kind: unknown capability "{s[1]}". '
@@ -2805,7 +2807,7 @@ def validate(raw, use_schema=True, ci=None, feature_level=None):
     errors = r.errors
     _too_large(tree, "", errors)
     if (use_schema if ci is None else ci) and not errors:
-        errors = ci_errors(tree)
+        errors = ci_errors(tree, feature_level)
     if use_schema and not errors:
         s = schema_errors(tree)
         errors = s or []
