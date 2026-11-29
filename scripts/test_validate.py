@@ -339,6 +339,52 @@ class CardFetch(unittest.TestCase):
             _, ci = V.validate(raw, use_schema=False, ci=True, feature_level=V.FL_FETCH)
             self.assertEqual([msg], ci, repr(value))
 
+    def test_every_under_one_minute_is_a_warning_with_pragmas_sentence_never_an_error(self):
+        # `warn_fetch_every_clamped` (#403). Same sentences and cases as CardFetchTest.everyUnderOneMinute...
+        base = {"id": "w-1", "type": "card", "requires": 7, "page": "home", "x": 0, "y": 0, "w": 4, "h": 3,
+                "capabilities": [{"kind": "net.fetch", "origins": ["https://ha.example.com"]}],
+                "layouts": {"1x1": [{"type": "text", "text": "hi"}]}}
+        under = lambda i: f"elements[0].data.sources[{i}].every: is under 1 minute, so it's set to 1 minute. Use 1 minute or longer."
+
+        def check(sources):
+            raw = json.dumps({"schemaVersion": 1, "pages": [{"id": "home", "items": []}], "elements": [dict(base, data={"sources": sources})]}).encode()
+            tree, errs = V.validate(raw, use_schema=False, ci=True, feature_level=V.FL_FETCH)
+            self.assertEqual([], errs)
+            return V.warnings(tree, feature_level=V.FL_FETCH)
+
+        s = lambda name, every=None, **kw: dict({"name": name, "url": f"https://ha.example.com/{name}"}, **({"every": every} if every else {}), **kw)
+        self.assertEqual([under(0)], check([s("a", "PT30S")]))
+        self.assertEqual([under(0)], check([s("a", "PT0S")]))
+        self.assertEqual([under(0)], check([s("a", "PT59S")]))
+        self.assertEqual([under(0)], check([s("a", "P0D")]))
+        self.assertEqual([under(1)], check([s("a", "PT1M"), s("b", "PT59S"), s("c", "PT1H")]))
+        for ok in ("PT1M", "PT60S", "PT5M", "PT1H", "P1D", "PT1M1S"):
+            self.assertEqual([], check([s("a", ok)]), ok)
+        self.assertEqual([], check([s("a")]))                     # no every: the default PT15M
+        # A source that is skipped (here a raw Authorization header and bearer auth) gets only its skip fault (a CI error), not this warning.
+        skipped = s("a", "PT30S", auth=[{"secret": "ha", "as": "bearer"}], headers={"authorization": "x"})
+        raw = json.dumps({"schemaVersion": 1, "pages": [{"id": "home", "items": []}],
+                          "elements": [dict(base, capabilities=[{"kind": "net.fetch", "origins": ["https://ha.example.com"], "secrets": ["ha"]}], data={"sources": [skipped]})]}).encode()
+        tree, errs = V.validate(raw, use_schema=False, ci=False, feature_level=V.FL_FETCH)
+        self.assertEqual([], V.warnings(tree, feature_level=V.FL_FETCH))
+        self.assertEqual(1, len(V.ci_errors(tree, feature_level=V.FL_FETCH)))
+
+    def test_cli_prints_the_every_clamp_as_a_warning_and_exits_zero(self):
+        import tempfile
+        card = {"id": "w-1", "type": "card", "requires": 7, "page": "home", "x": 0, "y": 0, "w": 4, "h": 3,
+                "capabilities": [{"kind": "net.fetch", "origins": ["https://ha.example.com"]}],
+                "data": {"sources": [{"name": "a", "url": "https://ha.example.com/a", "every": "PT30S"}]},
+                "layouts": {"1x1": [{"type": "text", "text": "hi"}]}}
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d) / "launcher.json"
+            p.write_text(json.dumps({"schemaVersion": 1, "grid": {"columns": 4, "rows": 12}, "pages": [{"id": "home", "items": []}], "elements": [card]}))
+            # The CLI's level is the shipped one (6), where a requires:7 card is skipped; run it at level 7 through the module.
+            code = ("import sys, pathlib; sys.path.insert(0, %r); import validate as V; V.FEATURE_LEVEL = V.FL_FETCH; sys.argv = ['validate.py', '--no-schema', %r]; V.main()" % (str(HERE), str(p)))
+            r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+            self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+            self.assertIn("warning: elements[0].data.sources[0].every: is under 1 minute, so it's set to 1 minute. Use 1 minute or longer.", r.stdout)
+            self.assertNotIn("invalid", r.stdout)
+
     def test_query_names_are_decoded_like_the_phone(self):
         q = V.Card._query_names
         self.assertEqual({"appid"}, q("https://ha.example.com/x?app%69d=1"))

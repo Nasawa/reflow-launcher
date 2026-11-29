@@ -135,6 +135,32 @@ class CardFetchTest {
         assertTrue(errors(doc(card("""[{"name":"Usage","url":"https://ha.example.com/x"}]""", secrets = null))).any { it.startsWith("elements[0].data.sources[0].name:") })
     }
 
+    // ---- `warn_fetch_every_clamped` (#403): a used source whose `every` is under a minute; a warning, never an error. Same sentences and cases as test_validate.py. ----
+
+    private fun under(i: Int) = "elements[0].data.sources[$i].every: is under 1 minute, so it's set to 1 minute. Use 1 minute or longer."
+    private fun s(name: String, every: String? = null, extra: String = "") =
+        """{"name":"$name","url":"https://ha.example.com/$name"${every?.let { ""","every":"$it"""" } ?: ""}$extra}"""
+
+    @Test fun anEveryUnderOneMinuteIsAWarningWithPragmasSentenceAndTheFileStillLoads() {
+        for (e in listOf("PT30S", "PT0S", "PT59S", "P0D")) assertEquals(e, listOf(under(0)), warnings(card("[${s("a", e)}]")))
+        assertEquals(listOf(under(1)), warnings(card("[${s("a", "PT1M")},${s("b", "PT59S")},${s("c", "PT1H")}]")))
+        for (e in listOf("PT1M", "PT60S", "PT5M", "PT1H", "P1D", "PT1M1S")) assertEquals(e, emptyList<String>(), warnings(card("[${s("a", e)}]")))
+        assertEquals("no every: the default", emptyList<String>(), warnings(card("[${s("a")}]")))
+        // The source is still used (it runs at one minute), so it stays in the plan.
+        assertEquals(listOf("a"), Card.usableSources(ok(doc(card("[${s("a", "PT30S")}]"))).elements!![0]).map { (it["name"] as JsonPrimitive).content })
+    }
+
+    @Test fun aSkippedSourceGetsOnlyItsSkipSentenceNotTheEveryOne() {
+        val c = card("""[${s("a", "PT30S", ""","auth":[{"secret":"ha","as":"bearer"}],"headers":{"authorization":"x"}""")}]""")
+        assertEquals(listOf("elements[0].data.sources[0]: Authorization is set more than once (auth[0] and headers), so this source was skipped. Keep one."), warnings(c))
+    }
+
+    @Test fun theDurationParserMatchesThePythonOne() {
+        assertEquals(30_000L, Card.durationMs("PT30S")); assertEquals(0L, Card.durationMs("PT0S")); assertEquals(0L, Card.durationMs("P0D"))
+        assertEquals(86_400_000L + 3_600_000 + 61_000, Card.durationMs("P1DT1H1M1S")); assertEquals(61_000L, Card.durationMs("PT1M1S"))
+        assertNull(Card.durationMs("P")); assertNull(Card.durationMs("PT")); assertNull(Card.durationMs("1M")); assertNull(Card.durationMs("PT1.5M"))
+    }
+
     // ---- skip rules: a warning, and only that source is dropped ----
 
     @Test fun bearerPlusARawAuthorizationHeaderSkipsOnlyThatSource() {

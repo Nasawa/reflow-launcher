@@ -659,8 +659,30 @@ object Card : Elements.ElementType {
     /** Load warnings for each source that is skipped (exact sentences in reflow-widgets.md §5). */
     fun sourceWarnings(o: JsonObject, path: String): List<String> =
         ((o["data"] as? JsonObject)?.get("sources") as? JsonArray).orEmpty().flatMapIndexed { i, e ->
-            (e as? JsonObject)?.let { skipWarnings(it, "$path.data.sources[$i]") }.orEmpty()
+            (e as? JsonObject)?.let { skipWarnings(it, "$path.data.sources[$i]") + everyClamped(it, "$path.data.sources[$i]") }.orEmpty()
         }
+
+    /** The smallest `every` a source runs at (§7); a smaller one is set to it, with [everyClamped]'s warning (`warn_fetch_every_clamped`). */
+    const val MIN_EVERY_MS = 60_000L
+
+    /** `warn_fetch_every_clamped` (Pragma's sentence): a source that is used but whose `every` is under one minute. A skipped source gets only its skip warning. */
+    private fun everyClamped(so: JsonObject, sp: String): List<String> {
+        if (skipWarnings(so, sp).isNotEmpty()) return emptyList()
+        val ms = ((so["every"] as? JsonPrimitive)?.takeIf { it.isString }?.content)?.let(::durationMs) ?: return emptyList()
+        return if (ms < MIN_EVERY_MS) listOf("$sp.every: is under 1 minute, so it's set to 1 minute. Use 1 minute or longer.") else emptyList()
+    }
+
+    /** A [DURATION] string (`PnDTnHnMnS`) in ms, or null when it isn't one. */
+    fun durationMs(s: String): Long? {
+        if (!DURATION.matches(s)) return null
+        var ms = 0L
+        Regex("([0-9]+)D").findAll(s.substringBefore('T')).forEach { ms += it.groupValues[1].toLong() * 86_400_000 }
+        Regex("([0-9]+)([HMS])").findAll(s.substringAfter('T', "")).forEach {
+            val n = it.groupValues[1].toLong()
+            ms += when (it.groupValues[2]) { "H" -> n * 3_600_000; "M" -> n * 60_000; else -> n * 1000 }
+        }
+        return ms
+    }
 
     private fun skipWarnings(so: JsonObject, sp: String): List<String> {
         val out = mutableListOf<String>()

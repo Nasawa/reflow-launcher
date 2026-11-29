@@ -4,6 +4,9 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.nasawa.configlauncher.ConfigLauncherApp
+import dev.nasawa.configlauncher.config.Elements
+import dev.nasawa.configlauncher.consent.Consent
+import dev.nasawa.configlauncher.fetch.SourcePlan
 import dev.nasawa.configlauncher.model.InstalledApp
 import dev.nasawa.configlauncher.model.Reconcile
 import dev.nasawa.configlauncher.model.ResolvedLayout
@@ -23,6 +26,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     val httpSecretPrompts = graph.httpSecretPrompts
     /** #300: hosted widgets (providers, tiles, status). */
     val widgets = graph.widgets
+    /** #369 RW-9: the refresh scheduler and the gates home feeds it. Both are inert below FL_FETCH (7). */
+    val refresh = graph.refresh
+    val refreshGates = dev.nasawa.configlauncher.fetch.RefreshGates(AndroidRefreshPlatform(app), refresh::setGates)
+
     private val installed = MutableStateFlow<List<InstalledApp>>(emptyList())
     val installedApps: StateFlow<List<InstalledApp>> = installed.asStateFlow()
     /** Home key pressed while home is already in front (MainActivity.onNewIntent): ux.md §1, §4.1. */
@@ -38,7 +45,24 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     /** Home start: the host wasn't listening while stopped, so provider changes may have been missed. */
     fun refreshWidgets() { viewModelScope.launch(Dispatchers.IO) { widgets.refresh() } }
 
+    /**
+     * #369: the file's sources for the scheduler (cards the phone allows to fetch), and its sentences into status.json. Reads the consent
+     * state again at each call, so home calls it on start; nothing is set up below FL_FETCH.
+     */
+    fun refreshSources() {
+        if (Elements.FEATURE_LEVEL < Elements.FL_FETCH) return
+        val allowed = store.engine.consentReport().filter { it.state == Consent.State.Allowed }.map { it.id }.toSet()
+        refresh.setSources(SourcePlan.sources(store.state.value.config) { it in allowed })
+    }
+
     init {
+        if (Elements.FEATURE_LEVEL >= Elements.FL_FETCH) {
+            store.engine.refetch = { id -> refresh.reload(id) }
+            viewModelScope.launch(Dispatchers.IO) { store.state.map { it.config }.distinctUntilChanged().collect { refreshSources() } }
+            viewModelScope.launch(Dispatchers.IO) { refresh.warnings.collect { store.engine.setFetchWarnings(it) } }
+            // A secret entered or an OK given: waiting sources look again.
+            viewModelScope.launch(Dispatchers.IO) { httpSecretPrompts.current.collect { if (it == null) refresh.unblock() } }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             installed.value = apps.load()
             // #309 review: providers refresh on every package event, not on the deduplicated list.

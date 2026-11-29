@@ -2497,6 +2497,35 @@ class Card:
                 if isinstance(nodes, list):
                     for i, n in enumerate(nodes):
                         walk(n, f"{path}.layouts.{k}[{i}]")
+        out.extend(Card.every_clamped_warnings(o, path))
+        return out
+
+    MIN_EVERY_MS = 60_000
+
+    @staticmethod
+    def duration_ms(s):
+        """A Card.DURATION string (PnDTnHnMnS) in ms, or None (Card.durationMs)."""
+        if not isinstance(s, str) or not Card.DURATION.match(s):
+            return None
+        day, _, rest = s[1:].partition("T")
+        ms = int(day[:-1]) * 86_400_000 if day else 0
+        for n, u in re.findall(r"([0-9]+)([HMS])", rest):
+            ms += int(n) * {"H": 3_600_000, "M": 60_000, "S": 1000}[u]
+        return ms
+
+    @staticmethod
+    def every_clamped_warnings(o, path):
+        """`warn_fetch_every_clamped`: a source that is used but whose `every` is under 1 minute (a WARNING, never an error; the phone uses 1 minute).
+        A skipped source gets only its skip fault. Same sentence as Card.kt `everyClamped`."""
+        data = o.get("data")
+        srcs = data.get("sources") if isinstance(data, dict) else None
+        out = []
+        for i, s in enumerate(srcs if isinstance(srcs, list) else []):
+            if not isinstance(s, dict) or Card._skip_warnings(s, ""):
+                continue
+            ms = Card.duration_ms(s.get("every"))
+            if ms is not None and ms < Card.MIN_EVERY_MS:
+                out.append(f"{path}.data.sources[{i}].every: is under 1 minute, so it's set to 1 minute. Use 1 minute or longer.")
         return out
 
     # ---- M2 source rules (section 5): a conflict skips only that source; the rest of the card and the file still load ----

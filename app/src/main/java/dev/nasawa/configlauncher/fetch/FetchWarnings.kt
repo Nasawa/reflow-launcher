@@ -78,6 +78,15 @@ object FetchWarnings {
         }
     }
 
+    // Pragma's final copy for the scheduler (#403). `$sourcePath` is `elements[N].data.sources[i]`; no sentence echoes a URL path, query, header or body.
+
+    /**
+     * The origin has had 60 fetches start in the last hour, so fetching from it pauses until the oldest one is more than an hour old. The 60 an hour
+     * is a rolling window (the last 3 600 000 ms), so the sentence says "in the last hour". (The load-time `every` warning is [dev.nasawa.configlauncher.config.Card].)
+     */
+    fun budgetReached(sourcePath: String, origin: String) =
+        """$sourcePath: "${shown(origin)}" was fetched 60 times in the last hour, so fetching from it pauses until the hour is up. Use a longer every on the sources that fetch from this site."""
+
     sealed interface Why {
         data class Status(val code: Int) : Why
         data object TooLarge : Why

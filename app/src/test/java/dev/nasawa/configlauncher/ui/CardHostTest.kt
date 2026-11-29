@@ -8,6 +8,7 @@ import dev.nasawa.configlauncher.R
 import dev.nasawa.configlauncher.card.CardSpec
 import dev.nasawa.configlauncher.config.Bindings
 import dev.nasawa.configlauncher.consent.ConsentStore
+import dev.nasawa.configlauncher.fetch.RefreshScheduler
 import dev.nasawa.configlauncher.store.ConfigEngine
 import dev.nasawa.configlauncher.store.LastGoodStore
 import dev.nasawa.configlauncher.store.LocalFileSource
@@ -185,6 +186,40 @@ class CardHostTest {
         r.clock[0] += 2_000
         r.host.reload("w-1")
         assertNull(r.host.view("w-1")!!.announce)
+    }
+
+    @Test fun reloadAlsoAsksTheFetchSchedulerWhenItIsLiveAndNeverWithoutTheCapability() {
+        // #369 RW-9: `ui.reload` refetches the card's sources through the engine's hook (null below FL_FETCH, so nothing happens at level 6).
+        val r = rig("https://status.example.com", "https://status.example.com/x")
+        val asked = mutableListOf<String>()
+        assertNull("not set at the shipped level", r.engine.refetch)
+        r.engine.refetch = { asked += it; RefreshScheduler.Reload.Started(1) }
+        r.clock[0] += 2_000
+        r.host.reload("w-1")
+        assertEquals(listOf("w-1"), asked)
+        val plain = rig("https://status.example.com", "https://status.example.com/x", caps = """{"kind":"data.file"},{"kind":"ui.openUrl"}""")
+        plain.engine.refetch = { asked += it; RefreshScheduler.Reload.Started(1) }
+        plain.host.reload("w-1")
+        assertEquals("a card with no ui.reload never asks", listOf("w-1"), asked)
+    }
+
+    @Test fun aRefusedRefetchSaysWhyInAPlainSnackbarWithPragmasWords() {
+        val r = rig("https://status.example.com", "https://status.example.com/x")
+        assertNull(r.host.snack)
+        val origin = dev.nasawa.configlauncher.config.Origins.ofUrl("https://status.example.com")!!
+        r.engine.refetch = { RefreshScheduler.Reload.TooSoon }
+        r.clock[0] += 2_000; r.host.reload("w-1")
+        assertEquals("Just refreshed. Try again in a few seconds.", r.host.snack)
+        assertEquals("Just refreshed. Try again in a few seconds.", ctx.getString(R.string.reload_too_soon))
+        r.host.clearSnack()
+        r.engine.refetch = { RefreshScheduler.Reload.AtCap(setOf(origin)) }
+        r.clock[0] += 2_000; r.host.reload("w-1")
+        assertEquals("Refresh limit reached for this hour. Try again later.", r.host.snack)
+        assertEquals("Refresh limit reached for this hour. Try again later.", ctx.getString(R.string.reload_hour_cap))
+        r.host.clearSnack()
+        for (ok in listOf(RefreshScheduler.Reload.Started(1), RefreshScheduler.Reload.NotVisible, RefreshScheduler.Reload.NothingToFetch)) {
+            r.engine.refetch = { ok }; r.clock[0] += 2_000; r.host.reload("w-1"); assertNull("$ok says nothing", r.host.snack)
+        }
     }
 
     // ---- #364 RW-5: ui.openDrawer
