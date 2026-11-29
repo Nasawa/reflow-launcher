@@ -55,6 +55,7 @@ object CardChrome {
      * timestamp there, else the time the answer finished. **An `asOf` from the answer is never later than the time the answer finished** (a clock set ahead can't make
      * data look newer than it is); an earlier one is honoured. The card shows the **oldest** of them and any file time, so it is stale as soon as any of its data is.
      * A failed fetch keeps the last good answer and its time, so it goes stale on its own clock; nothing here is reset by a reload.
+     * The data file's `updatedAt` is clamped the same way, to no later than the time the file was read ([fileReadAt]): a future one counts as the read time, a past one is honoured.
      * A source that has **never had a good answer** and whose attempt has failed ([FetchTimes.neverGood]) makes the card stale at once, with no as-of of its own.
      */
     data class Freshness(val asOf: Instant?, val stale: Boolean, val problem: Boolean)
@@ -68,9 +69,9 @@ object CardChrome {
         companion object { val None = FetchTimes() }
     }
 
-    fun freshness(spec: CardSpec.Spec, env: Bindings.Env, problem: Boolean, times: FetchTimes = FetchTimes.None): Freshness {
+    fun freshness(spec: CardSpec.Spec, env: Bindings.Env, problem: Boolean, times: FetchTimes = FetchTimes.None, fileReadAt: Instant? = null): Freshness {
         val path = spec.asOf?.let(Bindings::asOfPath) ?: "updatedAt"
-        val file = Bindings.asOf(env.data, path, env.zone)
+        val file = Bindings.asOf(env.data, path, env.zone)?.let { if (fileReadAt != null) minOf(it, fileReadAt) else it }
         val fetched = times.at.map { (name, finished) -> env.fetch[name]?.let { Bindings.asOf(it, path, env.zone) }?.let { minOf(it, finished) } ?: finished }
         val at = (listOfNotNull(file) + fetched).minOrNull()
         val stale = WidgetData.isStale(at?.toEpochMilli(), spec.staleAfterMs, env.now.toEpochMilli())

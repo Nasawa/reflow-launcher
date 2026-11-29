@@ -203,4 +203,26 @@ class CardFetchFreshnessTest {
             assertTrue("$every gave $ms", ms in 2 * min..60 * day)
         }
     }
+
+    // ---- the data file's updatedAt is clamped to its read time, like asOf is to the fetch time ----
+
+    @Test fun theDataFilesUpdatedAtIsNeverLaterThanWhenItWasReadAndAnEarlierOneIsHonoured() {
+        val spec = card("")
+        val read = Instant.parse("2026-11-28T08:50:00Z")
+        fun asOf(updatedAt: String, readAt: Instant? = read) = CardChrome.freshness(spec, case(t0, data = """{"updatedAt":"$updatedAt"}""").env, false, CardChrome.FetchTimes.None, readAt)
+        // a clock set ahead: the card says when the file was read
+        assertEquals(read, asOf("2026-11-28T11:00:00Z").asOf)
+        assertEquals(read, asOf("2026-11-28T08:50:00Z").asOf)                  // exactly the read time
+        assertEquals(Instant.parse("2026-11-28T08:10:00Z"), asOf("2026-11-28T08:10:00Z").asOf)       // an earlier one is honoured as is
+        assertEquals("a future updatedAt doesn't make the card fresh for longer than the read time", read, asOf("2099-01-01T00:00:00Z").asOf)
+        // no read time to clamp to (a caller that has none): as written
+        assertEquals(Instant.parse("2026-11-28T11:00:00Z"), asOf("2026-11-28T11:00:00Z", null).asOf)
+        // staleness follows the clamped time: read 20 minutes ago, a future updatedAt, the default 30 minutes with no source... still fresh; 31 minutes on, stale
+        val later = CardChrome.freshness(spec, case(t0.plusSeconds(31 * 60), data = """{"updatedAt":"2099-01-01T00:00:00Z"}""").env, false, CardChrome.FetchTimes.None, t0)
+        assertTrue(later.stale); assertEquals(t0, later.asOf)
+        // a fetched source's own time and the file's combine as before: the oldest of the clamped ones
+        val both = CardChrome.freshness(spec, case(t0, mapOf("usage" to """{"v":1}"""), mapOf("usage" to Instant.parse("2026-11-28T08:55:00Z")), data = """{"updatedAt":"2099-01-01T00:00:00Z"}""").env,
+            false, CardChrome.FetchTimes(mapOf("usage" to Instant.parse("2026-11-28T08:55:00Z"))), read)
+        assertEquals(read, both.asOf)
+    }
 }

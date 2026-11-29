@@ -107,7 +107,7 @@ class CardHost internal constructor(
     /** The card as it should draw now, or null when it isn't a card this launcher can parse. */
     fun view(id: String): CardView? {
         val s = spec(id) ?: return null
-        return CardView(s, env(id), snapshots[id]?.problem == true, id in reloading, announced?.takeIf { it.first == id }?.second, fetchTimes(id))
+        return CardView(s, env(id), snapshots[id]?.problem == true, id in reloading, announced?.takeIf { it.first == id }?.second, fetchTimes(id), snapshots[id]?.let { s -> (s.goodAt ?: s.readAt).let(Instant::ofEpochMilli) })
     }
 
     /** The name the long-press sheet and TalkBack use: the card's title, or its element id. */
@@ -116,7 +116,7 @@ class CardHost internal constructor(
     /** `as of 08:38` under the sheet title, or null when the data has no `updatedAt`. */
     fun asOf(id: String): String? {
         val v = view(id) ?: return null
-        val f = CardChrome.freshness(v.spec, v.env, v.problem, v.fetch)
+        val f = CardChrome.freshness(v.spec, v.env, v.problem, v.fetch, v.fileReadAt)
         return f.asOf?.let { context.getString(R.string.card_as_of, CardChrome.clock(it, v.env)) }
     }
 

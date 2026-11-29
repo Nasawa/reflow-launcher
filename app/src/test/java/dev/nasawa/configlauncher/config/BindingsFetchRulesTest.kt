@@ -113,4 +113,21 @@ class BindingsFetchRulesTest {
         for (t in listOf("https://s.example/a—b", "https://s.example/—", "https://s.example/{data:p}—")) assertFalse(t, Bindings.expandUrl(t, e).missing)
         assertTrue("an unparseable template is no value", Bindings.expandUrl("https://s.example/{data:", e).missing)
     }
+
+    @Test fun aTokenIsTheWholeUrlOnlyWhenTheTemplateIsExactlyThatOneToken() {
+        val e = env(data = obj("rest" to "evil.example/path?q=1", "host" to "evil.example", "u" to "https://s.example/a?b=c"))
+        // `https://{data:rest}`: a token after a literal is a partial one, so its `/` and `?` are encoded and it can't become another site's path
+        assertEquals("https://evil.example%2Fpath%3Fq%3D1", Bindings.expandUrl("https://{data:rest}", e).text)
+        // a host token: encoded, the dot is unreserved and stays
+        assertEquals("https://evil.example/p", Bindings.expandUrl("https://{data:host}/p", e).text)
+        assertEquals("https://a%2Fb.example/p", Bindings.expandUrl("https://{data:h2}/p", env(data = obj("h2" to "a/b.example"))).text)
+        // a token at the start or the end of a longer template is partial too, and so is a token with any literal text next to it
+        assertEquals("https%3A%2F%2Fs.example%2Fa%3Fb%3Dc/tail", Bindings.expandUrl("{data:u}/tail", e).text)
+        assertEquals("xhttps%3A%2F%2Fs.example%2Fa%3Fb%3Dc", Bindings.expandUrl("x{data:u}", e).text)
+        assertEquals("https://x.example/https%3A%2F%2Fs.example%2Fa%3Fb%3Dc", Bindings.expandUrl("https://x.example/{data:u}", e).text)
+        // two tokens, even with no literal between them: neither is the whole template
+        assertEquals("https%3A%2F%2Fs.example%2Fa%3Fb%3Dchttps%3A%2F%2Fs.example%2Fa%3Fb%3Dc", Bindings.expandUrl("{data:u}{data:u}", e).text)
+        // exactly one token: raw
+        assertEquals("https://s.example/a?b=c", Bindings.expandUrl("{data:u}", e).text)
+    }
 }

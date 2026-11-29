@@ -173,4 +173,18 @@ class CardLinksTest {
         // more than one dot is not a host
         assertEquals(Warn.Host, (tpl("https://status.example.com../x", "{}") as Decision.Refused).warn)
     }
+
+    @Test fun onlyAnExactlyOneTokenTemplateIsTakenRawAsAWholeUrl() {
+        // `https://{data:rest}`: the value's `/` is encoded, so it is one host label, not a host plus a path
+        val rest = tpl("https://{data:rest}", """{"rest":"status.example.com/admin"}""")
+        assertEquals(Warn.Host, (rest as Decision.Refused).warn)             // `status.example.com%2Fadmin` isn't a host
+        // a host token: the dot stays, the name is judged like any other host
+        assertEquals(Decision.Open("https://status.example.com/p"), tpl("https://{data:host}/p", """{"host":"status.example.com"}"""))
+        val other = tpl("https://{data:host}/p", """{"host":"evil.example"}""") as Decision.Confirm
+        assertEquals("evil.example", other.host)
+        // a value that tries to bring its own userinfo or path into the host position can't
+        assertEquals(Warn.Host, (tpl("https://{data:host}/p", """{"host":"x@evil.example"}""") as Decision.Refused).warn)
+        // exactly one token: the answer's own URL, raw
+        assertEquals(Decision.Open("https://status.example.com/a?b=c"), tpl("{data:u}", """{"u":"https://status.example.com/a?b=c"}"""))
+    }
 }

@@ -328,4 +328,11 @@ class CardHostTest {
             assertEquals("level $level: the view carries them", t, h.view("w-1")!!.fetch)
         }
     }
+
+    @Test fun theViewCarriesWhenTheFileWasReadSoItsUpdatedAtCanBeClamped() {
+        val r = rig("https://status.example.com", "https://status.example.com/x")
+        val snap = r.host.snapshots.getValue("w-1")
+        assertEquals(Instant.ofEpochMilli(snap.goodAt ?: snap.readAt), r.host.view("w-1")!!.fileReadAt)
+        assertNull("a card with no file read has nothing to clamp to", r.host.view("w-2"))
+    }
 }

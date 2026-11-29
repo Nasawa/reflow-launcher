@@ -551,6 +551,28 @@ class RefreshSchedulerTest {
         assertSame(snaps, w.sched.snapshots.value); assertSame(at, w.sched.fetchedAt.value)
     }
 
+    @Test fun reEnteringASecretKeepsTheLastGoodAnswerBecauseOnlyTheDeclarationIsCompared() {
+        // The identity is the auth DECLARATION (secret ref, how, header or query name). A secret's value is never in a SourceRequest, so replacing it can't change the identity.
+        val auth = { listOf(dev.nasawa.configlauncher.secrets.AuthPlacement.Auth("ha", "header", "X-Token"), dev.nasawa.configlauncher.secrets.AuthPlacement.Auth("k", "query", "key")) }
+        val base = source(every = 15 * min).let { edited(it, auth = auth(), headers = mapOf("Accept" to "application/json")) }
+        val w = World(); w.sched.setSources(listOf(base)); w.open(); w.ok(0)
+        val snaps = w.sched.snapshots.value; val at = w.sched.fetchedAt.value
+        // the user re-enters (or replaces) the secret: home calls unblock(); nothing is dropped and nothing is fetched early
+        w.sched.unblock()
+        assertSame(snaps, w.sched.snapshots.value); assertSame(at, w.sched.fetchedAt.value); assertEquals(1, w.calls.size)
+        // and a file reload that rebuilds the very same declaration, as new objects, keeps it too
+        w.sched.setSources(listOf(edited(source(every = 15 * min), auth = auth(), headers = mapOf("Accept" to "application/json"))))
+        assertSame(snaps, w.sched.snapshots.value); assertSame(at, w.sched.fetchedAt.value)
+        // a different declaration does drop it: another secret ref, another header name, another way
+        for ((name, a) in mapOf("secret ref" to listOf(dev.nasawa.configlauncher.secrets.AuthPlacement.Auth("ha2", "header", "X-Token"), auth()[1]),
+            "header name" to listOf(dev.nasawa.configlauncher.secrets.AuthPlacement.Auth("ha", "header", "X-Other"), auth()[1]),
+            "how" to listOf(dev.nasawa.configlauncher.secrets.AuthPlacement.Auth("ha", "bearer"), auth()[1]))) {
+            val x = World(); x.sched.setSources(listOf(base)); x.open(); x.ok(0)
+            x.sched.setSources(listOf(edited(source(every = 15 * min), auth = a, headers = mapOf("Accept" to "application/json"))))
+            assertTrue(name, x.sched.snapshots.value.isEmpty() && x.sched.fetchedAt.value.isEmpty())
+        }
+    }
+
     @Test fun theNeverGoodMarkAndAnOldAnswerBothResetWhenTheIdentityChanges() {
         val base = source(every = 15 * min); val w = World(); w.sched.setSources(listOf(base)); w.open(); w.fail(0)
         assertFalse(w.sched.neverGood.value.isEmpty())
