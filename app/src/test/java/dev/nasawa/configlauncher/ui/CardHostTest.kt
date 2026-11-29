@@ -187,6 +187,21 @@ class CardHostTest {
         assertNull(r.host.view("w-1")!!.announce)
     }
 
+    @Test fun reloadAlsoAsksTheFetchSchedulerWhenItIsLiveAndNeverWithoutTheCapability() {
+        // #369 RW-9: `ui.reload` refetches the card's sources through the engine's hook (null below FL_FETCH, so nothing happens at level 6).
+        val r = rig("https://status.example.com", "https://status.example.com/x")
+        val asked = mutableListOf<String>()
+        assertNull("not set at the shipped level", r.engine.refetch)
+        r.engine.refetch = { asked += it }
+        r.clock[0] += 2_000
+        r.host.reload("w-1")
+        assertEquals(listOf("w-1"), asked)
+        val plain = rig("https://status.example.com", "https://status.example.com/x", caps = """{"kind":"data.file"},{"kind":"ui.openUrl"}""")
+        plain.engine.refetch = { asked += it }
+        plain.host.reload("w-1")
+        assertEquals("a card with no ui.reload never asks", listOf("w-1"), asked)
+    }
+
     // ---- #364 RW-5: ui.openDrawer
 
     @Test fun openDrawerTapAsksTheHomeScreenForTheDrawerWithItsKeyboardFlagAndNothingElse() {

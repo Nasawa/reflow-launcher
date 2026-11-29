@@ -463,6 +463,16 @@ fun HomeScreen(vm: HomeViewModel) {
     }
     // #328: after a turn, the cell under a resting finger is on the new page.
     LaunchedEffect(pager) { androidx.compose.runtime.snapshotFlow { pager.settledPage }.collect { drag.refreshTarget() } }
+    // #369 RW-9: what the fetch scheduler needs to know. Home started is the lifecycle; the page is the one that has settled; covered is the drawer or any sheet.
+    androidx.lifecycle.compose.LifecycleStartEffect(vm) {
+        vm.refreshGates.start(); vm.refreshSources()
+        onStopOrDispose { vm.refreshGates.stop() }
+    }
+    LaunchedEffect(pager.settledPage, pages) { vm.refreshGates.setPage(pages.getOrNull(pager.settledPage)?.id) }
+    val httpPromptShowing = vm.httpSecretPrompts.current.collectAsStateWithLifecycle().value != null
+    val covered = drawerOpen || widgetSheet != null || hostedSheet != null || drawerSheet != null || hiddenSheet || titleBarSheet || pageList || warningsOpen || reviewOpen ||
+        consentOpen != null || sheetFor != null || menuOpen || homeMenu || pickerOpen || detailFor != null || httpPromptShowing
+    LaunchedEffect(covered) { vm.refreshGates.setCovered(covered) }
     // `+ Page` pages exist only in edit mode: whatever ends it (or a recreate that starts outside it) drops the unwritten ones.
     LaunchedEffect(editing) { if (!editing) vm.store.drafts.value = emptyList() }
     LaunchedEffect(pages, addedPage) {

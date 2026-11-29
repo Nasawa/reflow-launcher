@@ -1,0 +1,49 @@
+package dev.nasawa.configlauncher.fetch
+
+import dev.nasawa.configlauncher.config.Card
+import dev.nasawa.configlauncher.config.Elements
+import dev.nasawa.configlauncher.config.Origins
+import dev.nasawa.configlauncher.model.LauncherConfig
+import dev.nasawa.configlauncher.secrets.AuthPlacement
+import dev.nasawa.configlauncher.widgetdata.WidgetData
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+/**
+ * The sources of the loaded file that [RefreshScheduler] runs (#369 RW-9): every usable `data.sources[]` ([Card.usableSources]; a source with
+ * a §5 skip rule is not here) of every card this launcher shows, for a card [allowed] to fetch. A card's [SourceFetcher.SourceRequest.approvedOrigins]
+ * are its `net.fetch` capability's origins; RW-10's consent UI narrows that to what the user approved. Pure: no clock, no network.
+ */
+object SourcePlan {
+    private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    fun sources(config: LauncherConfig, featureLevel: Int = Elements.FEATURE_LEVEL, allowed: (elementId: String) -> Boolean = { true }): List<RefreshScheduler.Source> {
+        if (featureLevel < Elements.FL_FETCH) return emptyList()
+        val out = ArrayList<RefreshScheduler.Source>()
+        config.elements.orEmpty().forEachIndexed { n, e ->
+            if (Elements.typeOf(e, featureLevel) != Card) return@forEachIndexed
+            val id = e.str("id") ?: return@forEachIndexed
+            val page = e.str("page") ?: return@forEachIndexed
+            if (!allowed(id)) return@forEachIndexed
+            val origins = (e["capabilities"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.filter { it.str("kind") == "net.fetch" }
+                .flatMap { (it["origins"] as? JsonArray).orEmpty() }.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.let(Origins::ofUrl) }.toSet()
+            val all = ((e["data"] as? JsonObject)?.get("sources") as? JsonArray).orEmpty()
+            val usable = Card.usableSources(e)
+            all.forEachIndexed { i, s ->
+                val so = s as? JsonObject ?: return@forEachIndexed
+                if (so !in usable) return@forEachIndexed
+                val name = so.str("name") ?: return@forEachIndexed
+                val url = so.str("url") ?: return@forEachIndexed
+                val every = so.str("every")?.let(WidgetData::durationMs) ?: RefreshScheduler.DEFAULT_EVERY_MS
+                val headers = (so["headers"] as? JsonObject).orEmpty().mapNotNull { (k, v) -> (v as? JsonPrimitive)?.takeIf { it.isString }?.content?.let { k to it } }.toMap()
+                val auth = (so["auth"] as? JsonArray).orEmpty().mapNotNull { a ->
+                    (a as? JsonObject)?.let { AuthPlacement.Auth(it.str("secret") ?: return@mapNotNull null, it.str("as") ?: return@mapNotNull null, it.str("name")) }
+                }
+                val req = SourceFetcher.SourceRequest(n, id, e.str("title")?.takeIf { it.isNotBlank() } ?: id, i, url, headers, auth, origins)
+                out += RefreshScheduler.Source(name, page, every, "elements[$n].data.sources[$i]", req)
+            }
+        }
+        return out
+    }
+}

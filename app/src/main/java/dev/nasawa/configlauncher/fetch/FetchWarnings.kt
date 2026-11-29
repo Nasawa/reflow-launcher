@@ -78,6 +78,15 @@ object FetchWarnings {
         }
     }
 
+    // PLACEHOLDER copy for the scheduler (#369 RW-9): no wording in the spec yet, Pragma owns it. Each starts with the source path and echoes no URL path, query, header or body.
+
+    /** A source's `every` is under the one-minute floor and was raised to it (§7: "clamped with a load warning, not an error"). PLACEHOLDER. */
+    fun everyRaised(sourcePath: String) = "$sourcePath: every is shorter than 1 minute, so it was raised to 1 minute."
+
+    /** The origin is at 60 requests in the last hour, so the source waits for the hour to move on (§7). PLACEHOLDER. */
+    fun budgetReached(sourcePath: String, origin: String) =
+        """$sourcePath: "${shown(origin)}" has reached 60 requests in the last hour, so this source waits before it fetches again."""
+
     sealed interface Why {
         data class Status(val code: Int) : Why
         data object TooLarge : Why

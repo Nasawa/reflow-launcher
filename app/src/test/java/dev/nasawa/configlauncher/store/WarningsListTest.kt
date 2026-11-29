@@ -86,6 +86,25 @@ class WarningsListTest {
         assertEquals(before, assertSame(dir, e))
     }
 
+    @Test fun theFetchSchedulersSentencesAreListedOnceAndClearWhenTheyDo() = runBlocking {
+        // #369 RW-9: the scheduler's sentences (a failed fetch, a waiting secret, an every raised to the floor, the hourly cap) go through the
+        // engine like the title-bar one: in status.json and on the phone list once each, and gone when the scheduler says so.
+        val dir = tmp.newFolder()
+        val src = LocalFileSource(dir); src.file.writeText(launcher())
+        val e = ConfigEngine(src, LastGoodStore(tmp.newFolder()), 0, consent = ConsentStore(tmp.newFolder()))
+        e.poll(force = true)
+        val before = assertSame(dir, e)
+        val lines = listOf("elements[0].data.sources[0]: every is shorter than 1 minute, so it was raised to 1 minute.", "elements[0].data.sources[1]: down (test)")
+        e.setFetchWarnings(lines)
+        val with = assertSame(dir, e)
+        assertEquals(before.size + 2, with.size); lines.forEach { l -> assertEquals(1, with.count { it == l }) }
+        assertEquals("the scheduler's lines keep their order", lines, with.filter { it in lines })
+        e.setFetchWarnings(lines)
+        assertEquals("the same lines again change nothing", with, assertSame(dir, e))
+        e.setFetchWarnings(emptyList())
+        assertEquals(before, assertSame(dir, e))
+    }
+
     @Test fun folderSwitchClearsTheList() = runBlocking {
         // #171 (Grace #168 L1): switching to a folder with no launcher.json yet leaves no warnings from the old one.
         val dir = tmp.newFolder()

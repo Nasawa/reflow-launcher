@@ -746,7 +746,7 @@ class ConfigEngine(
     }
 
     private fun phoneWarnings(): List<String> =
-        phoneTheme?.let { (dark, colors) -> statusConfig?.let { c -> Elements.phoneWarnings(c, dark) { colors[it] } + dev.nasawa.configlauncher.card.CardContrast.warnings(c, dark) { colors[it] } } }.orEmpty() + listOfNotNull(titleBarFit)
+        phoneTheme?.let { (dark, colors) -> statusConfig?.let { c -> Elements.phoneWarnings(c, dark) { colors[it] } + dev.nasawa.configlauncher.card.CardContrast.warnings(c, dark) { colors[it] } } }.orEmpty() + listOfNotNull(titleBarFit) + fetchWarnings
 
     private var titleBarFit: String? = null
 
@@ -766,6 +766,21 @@ class ConfigEngine(
     suspend fun setTitleBarFit(warning: String?) = mutex.withLock {
         if (titleBarFit == warning) return@withLock
         titleBarFit = warning
+        emitStatus()
+    }
+
+    private var fetchWarnings: List<String> = emptyList()
+
+    /** `ui.reload` also refetches the card's sources (#369 RW-9): set by home when the fetch scheduler is live; null below FL_FETCH. */
+    @Volatile var refetch: ((String) -> Unit)? = null
+
+    /**
+     * #369 RW-9: the refresh scheduler's sentences (a failed fetch, a waiting or rejected secret, an `every` raised to the floor, a source held
+     * by the hourly cap), phone-only like the title-bar one. status.json is rewritten silently, only when they change.
+     */
+    suspend fun setFetchWarnings(lines: List<String>) = mutex.withLock {
+        if (fetchWarnings == lines) return@withLock
+        fetchWarnings = lines
         emitStatus()
     }
 

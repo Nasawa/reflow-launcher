@@ -35,10 +35,20 @@ class ConfigLauncherApp : Application() {
      * #368 RW-8: the fetch runtime, for the scheduler (RW-9). Built at the default feature level, so it is inert (nothing is
      * resolved, connected, prompted for or sent) until #370 raises `FEATURE_LEVEL` to 7. No runtime flag.
      */
-    val fetcher by lazy {
-        dev.nasawa.configlauncher.fetch.SourceFetcher(
-            dev.nasawa.configlauncher.fetch.FetchClients { dev.nasawa.configlauncher.fetch.FetchClient() },
-            secrets, httpSecretAcks, httpSecretPrompts,
+    val fetchClients by lazy { dev.nasawa.configlauncher.fetch.FetchClients { dev.nasawa.configlauncher.fetch.FetchClient() } }
+    val fetcher by lazy { dev.nasawa.configlauncher.fetch.SourceFetcher(fetchClients, secrets, httpSecretAcks, httpSecretPrompts) }
+    /**
+     * #369 RW-9: when each source fetches (foreground only, no alarm, job, worker or service). A fetch runs on a pool thread, the one wake-up
+     * is a coroutine delay in this process, and the clock is `elapsedRealtime`. Inert at the default feature level, so at level 6 it sets
+     * no timer and starts no thread; home feeds it [dev.nasawa.configlauncher.fetch.RefreshGates] and the file's sources.
+     */
+    val refresh by lazy {
+        val pool by lazy { java.util.concurrent.Executors.newCachedThreadPool { r -> Thread(r, "reflow-fetch").apply { isDaemon = true } } }
+        dev.nasawa.configlauncher.fetch.RefreshScheduler(
+            starter = { req, done -> pool.execute { done(fetcher.fetch(req)) } },
+            timer = { delayMs, task -> val job = scope.launch(kotlinx.coroutines.Dispatchers.Default) { kotlinx.coroutines.delay(delayMs); task.run() }; { job.cancel() } },
+            clock = android.os.SystemClock::elapsedRealtime,
+            clients = fetchClients,
         )
     }
     /** #300: providers, tiles and status for hosted widgets. */

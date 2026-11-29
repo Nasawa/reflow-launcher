@@ -54,7 +54,12 @@ object WidgetData {
     /** `data.staleAfter` (`PnDTnHnMnS`, the [Card.DURATION] subset) in ms, or [DEFAULT_STALE_MS]. */
     fun staleAfterMs(card: JsonObject): Long {
         val s = ((card["data"] as? JsonObject)?.get("staleAfter") as? JsonPrimitive)?.content ?: return DEFAULT_STALE_MS
-        if (!Card.DURATION.matches(s)) return DEFAULT_STALE_MS
+        return durationMs(s) ?: DEFAULT_STALE_MS
+    }
+
+    /** A [Card.DURATION] string in ms, or null when it isn't one. */
+    fun durationMs(s: String): Long? {
+        if (!Card.DURATION.matches(s)) return null
         var ms = 0L
         Regex("([0-9]+)([DHMS])").findAll(s.substringBefore('T')).forEach { ms += it.groupValues[1].toLong() * 86_400_000 }
         Regex("([0-9]+)([HMS])").findAll(s.substringAfter('T', "")).forEach {

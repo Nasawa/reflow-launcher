@@ -160,6 +160,7 @@ class CardHost internal constructor(
     fun reload(id: String) {
         if (id in reloading || !canReload(id)) return
         reloading = reloading + id
+        engine.refetch?.invoke(id)   // #369: the card's `net.fetch` sources too, when the scheduler is live (null below FL_FETCH)
         scope.launch {
             val started = System.nanoTime()
             val r = engine.reloadWidget(id)
