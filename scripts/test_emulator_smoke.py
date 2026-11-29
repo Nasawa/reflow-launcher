@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Tests for scripts/emulator-smoke.sh's adb retry and failure labels (#391), with a fake `adb` on PATH.
+"""Tests for scripts/emulator-smoke.sh's adb retry, readiness wait and failure labels (#391), with a fake `adb` on PATH.
 
-No emulator, no real clock: SMOKE_SLEEP=0 and the retry's own 3 s pause is the only wait (kept short by
-a fake `sleep`).
+No emulator, no real clock: a fake `sleep` returns at once.
 """
 import os
 import shutil
@@ -17,22 +16,38 @@ from pkg import PKG
 SCRIPTS = Path(__file__).resolve().parent
 
 FAKE_ADB = r'''#!/usr/bin/env bash
-# Fake adb. FAIL_ON="<pattern>" makes calls whose args contain the pattern exit FAIL_CODE (default 255)
-# the first FAIL_TIMES times (default 1; "always" = never recover).
+# Fake adb. State lives in $FAKE_DIR. Knobs (env):
+#   FAIL_ON="<text>"  a call whose args contain it exits FAIL_CODE (default 255) the first FAIL_TIMES times
+#                     (default 1; "always" = never recovers). The diagnostic `logcat -d -t 400` is never failed.
+#   FAIL_STDOUT=<file> printed before a failing exit (a partial logcat)
+#   GET_STATE=<text>  what `get-state` says (default device)
+#   BOOT_POLLS=n      `getprop sys.boot_completed` says 0 for the first n polls
+#   PM_MISSING=n|always  `pm path` finds nothing for the first n calls ("always": never)
+#   PM_DROPPED=1      `pm path` finds nothing until a second `install` (the package was dropped; a reinstall brings it back)
 echo "adb $*" >> "$FAKE_DIR/calls.txt"
 args="$*"
-if [ -n "${FAIL_ON:-}" ] && [[ "$args" == *"$FAIL_ON"* ]]; then
+bump() { n=$(cat "$FAKE_DIR/$1" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_DIR/$1"; echo "$n"; }
+if [ -n "${FAIL_ON:-}" ] && [[ "$args" == *"$FAIL_ON"* ]] && [[ "$args" != *"-t 400"* ]]; then
   n=$(cat "$FAKE_DIR/fails.txt" 2>/dev/null || echo 0)
   if [ "${FAIL_TIMES:-1}" = always ] || [ "$n" -lt "${FAIL_TIMES:-1}" ]; then
     echo $((n + 1)) > "$FAKE_DIR/fails.txt"
+    [ -n "${FAIL_STDOUT:-}" ] && cat "$FAIL_STDOUT"
     exit "${FAIL_CODE:-255}"
   fi
 fi
 case "$args" in
-  "get-state") echo device ;;
-  install*) echo "Performing Streamed Install"; echo "Success" ;;
+  "get-state") echo "${GET_STATE:-device}" ;;
+  "wait-for-device") ;;
+  install*) bump installs.txt > /dev/null; echo "Performing Streamed Install"; echo "Success" ;;
+  *"getprop sys.boot_completed"*)
+    n=$(bump boots.txt); if [ "$n" -lt "${BOOT_POLLS:-0}" ]; then echo 0; else echo 1; fi ;;
+  *"pm path"*)
+    n=$(bump pms.txt); inst=$(cat "$FAKE_DIR/installs.txt" 2>/dev/null || echo 0)
+    if [ "${PM_DROPPED:-0}" = 1 ] && [ "$inst" -lt 2 ]; then exit 1; fi
+    if [ "${PM_MISSING:-0}" = always ] || { [ "${PM_MISSING:-0}" != 0 ] && [ "$PM_MISSING" -gt 0 ] 2>/dev/null && [ "$n" -lt "$PM_MISSING" ]; }; then exit 1; fi
+    echo "package:/data/app/x/base.apk" ;;
   *"am start"*) echo "Status: ok"; echo "TotalTime: 321"; echo "WaitTime: 340" ;;
-  "logcat -d") cat "$FAKE_DIR/logcat.txt" ;;
+  "logcat -d"*) cat "$FAKE_DIR/logcat.txt" ;;
   *"run-as"*"cat files/config"*) echo '{"x":"{data:monitors.summary}"}' ;;
   *"ps -A"*) echo "u0_a1 1 1 1 1 S PKG_HERE" | sed "s/PKG_HERE/$PKG/" ;;
 esac
@@ -131,6 +146,97 @@ class EmulatorSmoke(unittest.TestCase):
         r = self.run_smoke()
         self.assertEqual(1, r.returncode, r.stdout + r.stderr)
         self.assertIn("TEST FAILURE: process not running", r.stderr)
+
+
+    # ---- #391 follow-up: crash vs drop, pm readiness, seed pull ----
+
+    def test_a_crash_after_one_drop_and_a_recovery_is_still_a_test_failure(self):
+        # logcat drops once (INFRA, retried), the retry works, and its output holds a crash: that is the verdict.
+        (self.fake / "logcat.txt").write_text("E/AndroidRuntime: FATAL EXCEPTION: main\n")
+        r = self.run_smoke(FAIL_ON="logcat -d", FAIL_TIMES="1")
+        self.assertEqual(1, r.returncode, r.stdout + r.stderr)
+        self.assertIn("INFRA: 'adb logcat -d' exited 255 (try 1 of 3)", r.stderr)
+        self.assertIn("TEST FAILURE: crash or ANR", r.stderr)
+        self.assertEqual(2, self.calls().count("adb logcat -d"))
+
+    def test_a_crash_in_the_output_of_a_failed_logcat_try_is_a_test_failure_and_not_retried(self):
+        partial = self.fake / "partial.txt"
+        partial.write_text("E/AndroidRuntime: FATAL EXCEPTION: main\n")
+        for text in ("E/AndroidRuntime: FATAL EXCEPTION: main\n", f"E/ActivityManager: ANR in {PKG}\n",
+                     "W/System: java.util.regex.PatternSyntaxException: Illegal repetition\n"):
+            with self.subTest(text=text):
+                shutil.rmtree(self.fake); self.fake.mkdir()
+                (self.fake / "logcat.txt").write_text("I/ok\n")
+                partial.write_text(text)
+                r = self.run_smoke(FAIL_ON="logcat -d", FAIL_TIMES="always", FAIL_STDOUT=str(partial))
+                self.assertEqual(1, r.returncode, r.stdout + r.stderr)
+                self.assertIn("TEST FAILURE: crash or ANR (found in smoke/logcat.txt after adb exited 255)", r.stderr)
+                self.assertEqual(1, self.calls().count("adb logcat -d"))
+
+    def test_a_failed_logcat_try_without_a_crash_is_still_infra(self):
+        partial = self.fake / "partial.txt"
+        partial.write_text("I/ActivityManager: half a log\n")
+        r = self.run_smoke(FAIL_ON="logcat -d", FAIL_TIMES="always", FAIL_STDOUT=str(partial))
+        self.assertEqual(255, r.returncode, r.stdout + r.stderr)
+        self.assertNotIn("TEST FAILURE", r.stderr)
+
+    def test_a_device_log_is_kept_for_every_infra_line(self):
+        self.run_smoke(FAIL_ON="logcat -d", FAIL_TIMES="1")
+        self.assertTrue((self.tmp / "smoke" / "infra-1.logcat.txt").exists())
+
+    def test_every_wait_on_adb_is_bounded(self):
+        src = (SCRIPTS / "emulator-smoke.sh").read_text()
+        for line in src.splitlines():
+            code = line.split("#", 1)[0]
+            if "wait-for-device" in code or "get-state" in code:
+                self.assertIn("timeout 30", code, line)
+
+    def test_cold_start_waits_for_the_package_manager_without_reinstalling(self):
+        # system_server is still scanning packages: `pm path` finds nothing for a few calls, then answers.
+        r = self.run_smoke(PM_MISSING="4", BOOT_POLLS="2")
+        self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+        self.assertEqual(1, sum(c.startswith("adb install") for c in self.calls()))
+        self.assertNotIn("reinstalling", r.stderr)
+        calls = self.calls()
+        first_start = next(i for i, c in enumerate(calls) if "am start" in c)
+        self.assertTrue(any("pm path" in c for c in calls[:first_start]))   # asked before the first start
+
+    def test_a_dropped_package_is_reinstalled_and_reseeded_before_the_start(self):
+        # The #391 log: "Activity class {...} does not exist" for a package the device no longer knew.
+        r = self.run_smoke(PM_DROPPED="1", SMOKE_READY_TRIES="4")
+        self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+        self.assertIn("is not known to the package manager", r.stderr)
+        calls = self.calls()
+        self.assertEqual(2, sum(c.startswith("adb install") for c in calls))
+        self.assertEqual(4, sum(c.startswith("adb push") for c in calls))   # the seed went on twice
+        self.assertLess(max(i for i, c in enumerate(calls) if c.startswith("adb install")),
+                        min(i for i, c in enumerate(calls) if "am start" in c))
+
+    def test_a_package_that_never_comes_back_is_infra_not_a_test_failure(self):
+        r = self.run_smoke(PM_MISSING="always", SMOKE_READY_TRIES="2")
+        self.assertNotEqual(0, r.returncode)
+        self.assertIn("still not known to the package manager", r.stderr)
+        self.assertNotIn("TEST FAILURE", r.stderr)
+        self.assertEqual([], [c for c in self.calls() if "am start" in c])
+
+    def test_losing_adb_while_reading_the_seed_back_is_infra(self):
+        r = self.run_smoke(FAIL_ON="cat files/config", FAIL_TIMES="always", GET_STATE="offline")
+        self.assertEqual(255, r.returncode, r.stdout + r.stderr)
+        self.assertIn("INFRA: lost adb while reading the seeded card config back (exit 255)", r.stderr)
+        self.assertNotIn("TEST FAILURE", r.stderr)
+
+    def test_a_seed_that_is_really_missing_is_a_test_failure(self):
+        # adb answers, the device is up, and the file is not there: `run-as cat` exits 1.
+        r = self.run_smoke(FAIL_ON="cat files/config", FAIL_TIMES="always", FAIL_CODE="1")
+        self.assertEqual(1, r.returncode, r.stdout + r.stderr)
+        self.assertIn("TEST FAILURE: seeded card config missing on device", r.stderr)
+
+    def test_a_seed_that_is_there_but_wrong_is_a_test_failure(self):
+        bad = (self.tmp / "bin" / "adb")
+        bad.write_text(FAKE_ADB.replace("{data:monitors.summary}", "nothing"))
+        r = self.run_smoke()
+        self.assertEqual(1, r.returncode, r.stdout + r.stderr)
+        self.assertIn("TEST FAILURE: seeded card config missing on device", r.stderr)
 
 
 if __name__ == "__main__":
