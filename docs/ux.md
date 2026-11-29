@@ -2367,10 +2367,10 @@ field and the bare `ui.openUrl` are confirmed by Archimedes in [#146](https://gi
 | `import_body` | `A file in your config folder wants to add these secrets to this phone. The values stay on the phone, and the file will be deleted.` | — | R · M2 | Intro |
 | `import_row` | `%1$s · %2$s` | 1 = secret name, 2 = origin | R · M2 | A new entry |
 | `import_row_replace` | `Already on this phone. Importing will replace it.` | — | R · M2 | Secondary line under an entry whose name and origin both match a stored secret |
-| `import_row_rebind` | `Already on this phone for %1$s. Importing will replace it and use it for %2$s.` | 1 = old origin, 2 = new origin | R · M2 | Secondary line under an entry whose name matches a stored secret but whose origin has changed |
+| `import_row_other_origin` | `A secret with this name is on this phone for %1$s. That one stays, and importing adds this one for %2$s.` | 1 = existing origin, 2 = new origin | R · M2 | Secondary line under an entry whose name matches a stored secret for a different origin (formerly `import_row_rebind`); the old-origin record is kept |
 | `import_row_a11y` | `%1$s, %2$s` | 1 = secret name, 2 = origin | A · M2 | TalkBack for a new row |
 | `import_row_replace_a11y` | `%1$s, %2$s, already on this phone, will be replaced` | 1 = secret name, 2 = origin | A · M2 | TalkBack for a same-origin replace row |
-| `import_row_rebind_a11y` | `Already on this phone for %1$s. Importing will replace it and use it for %2$s.` | 1 = old origin, 2 = new origin | A · M2 | TalkBack for a rebind row; read as written |
+| `import_row_other_origin_a11y` | `%1$s, %2$s, will be added. The one for %3$s stays.` | 1 = secret name, 2 = new origin, 3 = existing origin | A · M2 | TalkBack for an other-origin row (formerly `import_row_rebind_a11y`) |
 | `import_footnote` | `If this folder is synced, a copy of the file may still exist elsewhere.` | — | R · M2 | Footnote |
 | `import_ok` | `Import and delete file` | — | R · M2 | Primary button |
 | `import_delete` | `Delete file without importing` | — | R · M2 | Secondary button |
