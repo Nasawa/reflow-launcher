@@ -284,10 +284,10 @@ Honest holes in "local files + opt-in URL fetch + per-widget manifest":
 | 2 | `appWidget` host + tap-to-bind | **5** (3 is retired, never used; native-widgets.md §2.1, #298) |
 | 3 | `card` + local `data.file` + consent UX (§17) | 4 |
 | 4 | Richer primitives if needed (parity with Outer Shell) | 4 |
-| 5 | `net.fetch` + Keystore + INTERNET permission | next free level in merge order (`FL_FETCH` in reflow-widgets.md; `appWidget` took 5, and `windowOverrides` takes its own symbolic level) |
+| 5 | `net.fetch` + Keystore + INTERNET permission | **7** (`FL_FETCH`, assigned in #388; `FEATURE_LEVEL` reaches 7 in the final RW-10 PR, #370; reflow-widgets.md §3 C9). `appWidget` took 5, `FL_CARDS_READOUT` is 6, and `windowOverrides` takes the next unassigned number |
 | 6 | Optional path pins, private-origin allow, phone.* | later |
 
-**Hard gates:** Stage 0 before any skip of grid elements (met). Consent tile before any `card` renders data. Local data before fetch (**Q-C2 decided:** ship stage 3 local-data-only first; fetch is a later release). Feature levels are fixed in merge order (native-widgets.md §2.1): `appWidget` took **5** (#298), `windowOverrides` (#186) and `net.fetch` take the next free numbers in merge order when they land, named `FL_WINDOW_OVERRIDES` and `FL_FETCH` (reflow-widgets.md C9); none is reserved.
+**Hard gates:** Stage 0 before any skip of grid elements (met). Consent tile before any `card` renders data. Local data before fetch (**Q-C2 decided:** ship stage 3 local-data-only first; fetch is a later release). Feature levels are fixed in merge order (native-widgets.md §2.1): `appWidget` took **5** (#298), `FL_CARDS_READOUT` is **6** (#360) and `net.fetch` is **7** (`FL_FETCH`, #388), and `windowOverrides` (#186, `FL_WINDOW_OVERRIDES`) takes the next unassigned number when it lands (reflow-widgets.md C9). An unassigned number is never reserved.
 
 ## 10. Open questions
 
