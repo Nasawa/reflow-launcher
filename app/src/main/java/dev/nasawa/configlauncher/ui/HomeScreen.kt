@@ -995,6 +995,9 @@ fun HomeScreen(vm: HomeViewModel) {
                 onDelete = { vm.store.launch { kotlinx.coroutines.withContext(io) { vm.secretImport.deleteUnreadable() } } },
                 onNotNow = { vm.secretImport.notNow() })
         }
+        // #368: nothing asks for this below feature level 7 (the fetch runtime is inert), so it can't appear before #370.
+        val httpPrompt by vm.httpSecretPrompts.current.collectAsStateWithLifecycle()
+        httpPrompt?.let { p -> HttpSecretSheet(p, onSend = vm.httpSecretPrompts::send, onCancel = vm.httpSecretPrompts::cancel) }
         cards.linkAsk?.let { ask -> LinkConfirmSheet(ask, onOpen = { always -> cards.confirmOpen(ask, always) }, onCancel = cards::cancelOpen) }
         widgetSheet?.let { w ->
             // #362: a live card's sheet is titled with its title (else its id) and captions `as of 08:38`; `Reload` when it declares ui.reload.

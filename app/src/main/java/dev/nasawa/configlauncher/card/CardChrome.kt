@@ -20,11 +20,11 @@ object CardChrome {
     }
 
     /**
-     * Whether `header: false` is honoured: only on a card that opens no links. A pending or changed approval forces the
+     * Whether `header: false` is honoured: only on a card that opens no links and fetches nothing. A pending or changed approval forces the
      * header on too, but a card that is waiting for approval is not drawn at all, so the renderer never sees that case.
-     * (`net.fetch` joins the rule with #368.)
+     * A `net.fetch` card joins the rule (#368, reflow-widgets.md §4.5): it may need your OK, so the header is shown.
      */
-    fun honoursHeaderFalse(spec: CardSpec.Spec): Boolean = !spec.hasOpenUrl
+    fun honoursHeaderFalse(spec: CardSpec.Spec): Boolean = !spec.hasOpenUrl && !spec.hasNetFetch
 
     fun headerShown(spec: CardSpec.Spec): Boolean = spec.headerKey || !honoursHeaderFalse(spec)
 

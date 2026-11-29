@@ -101,7 +101,7 @@ fun SecretImportUnreadableSheet(onDelete: () -> Unit, onNotNow: () -> Unit) {
 
 /** Once the requester is attached, a frame at a time (a timed delay fails in touch mode, #380). */
 @Composable
-private fun FocusNotNow(f: FocusRequester) {
+internal fun FocusNotNow(f: FocusRequester) {
     LaunchedEffect(Unit) {
         // The sheet's content joins the tree a frame or two after this runs, and requesting focus before the button is attached throws, so retry per frame.
         repeat(20) {

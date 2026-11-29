@@ -2376,8 +2376,15 @@ class Card:
         return any(isinstance(c, dict) and c.get("kind") == "ui.openUrl" for c in caps)
 
     @staticmethod
+    def has_net_fetch(o):
+        caps = o.get("capabilities")
+        if not isinstance(caps, list):
+            return False
+        return any(isinstance(c, dict) and c.get("kind") == "net.fetch" for c in caps)
+
+    @staticmethod
     def honors_header_false(o):
-        return o.get("header") is False and not Card.has_open_url(o)
+        return o.get("header") is False and not Card.has_open_url(o) and not Card.has_net_fetch(o)
 
     @staticmethod
     def override(r, o, path):
@@ -2391,7 +2398,7 @@ class Card:
     def load_warnings(o, path, files=None):
         out = []
         header_false = o.get("header") is False
-        if header_false and Card.has_open_url(o):
+        if header_false and (Card.has_open_url(o) or Card.has_net_fetch(o)):
             out.append(f'{path}.header: false is ignored because this card opens links or needs your OK, so the header is shown.')
         if header_false and o.get("surface") == "none":
             out.append(f'{path}.surface: "none" can\'t be used with header: false, so the default card surface was used.')

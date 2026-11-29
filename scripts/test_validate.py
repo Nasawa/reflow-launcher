@@ -606,6 +606,22 @@ class CardReadout(unittest.TestCase):
         self.assertEqual([], errs)
         self.assertEqual(['elements[0].header: false is ignored because this card opens links or needs your OK, so the header is shown.'], V.warnings(tree))
 
+    def test_header_false_net_fetch_warning(self):
+        # #368 RW-8: a net.fetch card shows its header, the same sentence as ui.openUrl; Kotlin's Card.honorsHeaderFalse agrees.
+        card = {"id": "w-1", "type": "card", "requires": 7, "page": "home", "x": 0, "y": 1, "w": 2, "h": 2,
+                "header": False, "capabilities": [{"kind": "net.fetch", "origins": ["https://ha.example.com"]}],
+                "layouts": {"1x1": [{"type": "text", "text": "hi"}]}}
+        tree, errs = V.validate(self._raw(card), use_schema=False, feature_level=V.FL_FETCH)
+        self.assertEqual([], errs)
+        self.assertEqual(['elements[0].header: false is ignored because this card opens links or needs your OK, so the header is shown.'],
+                         V.warnings(tree, feature_level=V.FL_FETCH))
+        self.assertFalse(V.Card.honors_header_false(tree["elements"][0]))
+        file_only = dict(card, requires=6, capabilities=[{"kind": "data.file"}])
+        tree, errs = V.validate(self._raw(file_only), use_schema=False)
+        self.assertEqual([], errs)
+        self.assertEqual([], V.warnings(tree))
+        self.assertTrue(V.Card.honors_header_false(tree["elements"][0]))
+
     def test_header_false_surface_none_warning(self):
         card = {"id": "w-1", "type": "card", "requires": 6, "page": "home", "x": 0, "y": 1, "w": 2, "h": 2,
                 "header": False, "surface": "none", "layouts": {"1x1": [{"type": "text", "text": "hi"}]}}
