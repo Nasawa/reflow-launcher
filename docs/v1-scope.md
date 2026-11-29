@@ -80,6 +80,7 @@ This scope is based on main `d37afdb` (6 commits after the `v0.0.1-dev9` tag at 
 - **Schema hosting is done.** `https://reflowlauncher.com/schema/launcher-config.v1.schema.json` now returns 200, and it's byte-for-byte the same as main's schema (SHA-256 `669d1197…e725`, checked 2026-11-10). From now on, any schema change (for example #91) has to be re-uploaded there, so that goes on the release checklist.
 - **No store listing for 1.0.** 1.0 ships on GitHub Releases only. F-Droid and then Play come later (decision 5), and neither blocks 1.0.
 - **No privacy policy needed for 1.0.** The app's manifest declares **no** permissions, and in particular no `INTERNET`. INTERNET only comes with `net.fetch` in stage 5 (dynamic-widgets.md Q-C1). Nothing leaves the phone except through the user's own sync folder. A two-line privacy note in the README would be cheap and nice, but it's optional.
+  **Update:** from feature level 7 (M2), the manifest declares `INTERNET`, fetches go only to origins the user approved, and a README privacy note is required before that release.
 
 ## Known gaps in 1.0
 
