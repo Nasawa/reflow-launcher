@@ -163,23 +163,23 @@ class CardFetchTest {
         assertEquals(listOf("elements[0].data.sources[0].headers: a source can set at most 8 headers, so this source was skipped. Keep 8 or fewer."),
             warnings(card(src(""","headers":${headers(9)}"""), secrets = null)))
         assertEquals(emptyList<String>(), warnings(card(src(""","headers":{"X-Big":"${"a".repeat(1024)}"}"""), secrets = null)))
-        assertEquals(listOf("elements[0].data.sources[0].headers[\"X-Big\"]: the value is longer than 1 KB, so this source was skipped."),
+        assertEquals(listOf("elements[0].data.sources[0].headers[\"X-Big\"]: the value is longer than 1 KB, so this source was skipped. Shorten it to 1 KB or less."),
             warnings(card(src(""","headers":{"X-Big":"${"a".repeat(1025)}"}"""), secrets = null)))
         // The cap is UTF-8 bytes, not characters: 512 two-byte characters fit, 513 do not.
         assertEquals(emptyList<String>(), warnings(card(src(""","headers":{"X-Name":"${"é".repeat(512)}"}"""), secrets = null)))
-        assertEquals(listOf("elements[0].data.sources[0].headers[\"X-Name\"]: the value is longer than 1 KB, so this source was skipped."),
+        assertEquals(listOf("elements[0].data.sources[0].headers[\"X-Name\"]: the value is longer than 1 KB, so this source was skipped. Shorten it to 1 KB or less."),
             warnings(card(src(""","headers":{"X-Name":"${"é".repeat(513)}"}"""), secrets = null)))
     }
 
     @Test fun aTemplateOrSecretReferenceInAHeaderValueSkipsTheSource() {
-        val msg = "elements[0].data.sources[0].headers[\"X-Example\"]: a header value must be fixed text. Secrets go in auth, not in headers, so this source was skipped."
+        val msg = "elements[0].data.sources[0].headers[\"X-Example\"]: the value uses a template or secret, so this source was skipped. Use fixed text here, and put secrets in auth."
         for (v in listOf("{data:x}", "{fetch:x.y}", "a {b} c", "\${secret:ha}", "{secret:ha}", "\${secret:ha"))
             assertEquals(v, listOf(msg), warnings(card(src(""","headers":{"X-Example":"${v.replace("\\", "\\\\")}"}"""))))
         assertEquals(emptyList<String>(), warnings(card(src(""","headers":{"X-Example":"application/json"}"""), secrets = null)))
     }
 
     @Test fun aControlCharacterInAHeaderValueSkipsTheSource() {
-        val msg = "elements[0].data.sources[0].headers[\"X-Example\"]: a header value can't contain line breaks or other control characters, so this source was skipped."
+        val msg = "elements[0].data.sources[0].headers[\"X-Example\"]: the value contains a line break or other control character, so this source was skipped. Remove it."
         // JSON text (escaped): U+0000–U+001F (tab included) and U+007F are skip class, like the other header-value faults.
         for (jsonVal in listOf("a\\r\\nX-Evil: 1", "a\\t1", "a\\u00011", "a\\u007F1")) {
             val c = card(src(""","headers":{"X-Example":"$jsonVal"}"""), secrets = null)
@@ -264,7 +264,7 @@ class CardFetchTest {
     @Test fun aPercentEncodedSecretRefIsRefusedInUrlHeadersAndTaps() {
         val enc = listOf("%24%7Bsecret:ha", "%24%7bsecret:ha", "\$%7Bsecret:ha", "%24{secret:ha")
         val urlMsg = "elements[0].data.sources[0].url: the url must be a fixed address. Secrets go in auth, not in the url."
-        val hdrMsg = "elements[0].data.sources[0].headers[\"X-Example\"]: a header value must be fixed text. Secrets go in auth, not in headers, so this source was skipped."
+        val hdrMsg = "elements[0].data.sources[0].headers[\"X-Example\"]: the value uses a template or secret, so this source was skipped. Use fixed text here, and put secrets in auth."
         val tapMsg = "elements[0].layouts.1x1[0].tap.url: a link can't use a secret."
         for (ref in enc) {
             assertEquals(ref, listOf(urlMsg), errors(doc(card(src(url = "https://ha.example.com/x?k=$ref")))))

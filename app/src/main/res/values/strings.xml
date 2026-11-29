@@ -412,4 +412,27 @@
     <string name="hosted_a11y_plain">%1$s, widget</string>
     <string name="hosted_size_cue_a11y">, size may be wrong</string>
     <string name="hosted_size_cue_sheet">Size may be wrong for this widget. See Warnings.</string>
+    <!-- #366 RW-7 secret entry (reflow-widgets.md §6.1, Pragma's exact copy). Arguments are listed per string. -->
+    <string name="secret_enter_title">Enter \"%1$s\"</string>
+    <!-- %1$s = origin, %2$s = card title -->
+    <string name="secret_enter_for">For %1$s, used by \"%2$s\".</string>
+    <string name="secret_enter_missing">\"%1$s\" needs this secret on this phone before it can update.</string>
+    <!-- %1$s = origin, %2$s = secret name -->
+    <string name="secret_enter_rejected">%1$s rejected \"%2$s\". Enter a new value to try again.</string>
+    <string name="secret_field_label">Value for \"%1$s\"</string>
+    <string name="secret_save">Save</string>
+    <string name="secret_not_now">Not now</string>
+    <!-- TalkBack only. -->
+    <string name="secret_enter_a11y">Enter %1$s, for %2$s</string>
+    <string name="secret_field_a11y">Value for %1$s, password field, hidden</string>
+    <!-- #366: not in the spec, minimal wording, for Pragma. -->
+    <string name="secret_save_failed">Couldn\'t save \"%1$s\". Try again.</string>
+    <string name="secret_value_empty">Enter a value. Spaces alone don\'t count.</string>
+    <string name="secret_value_control">This value has a line break or another hidden character. Remove it and try again.</string>
+    <string name="secret_value_too_long">This value is longer than 4 KB. Use 4 KB or less.</string>
+    <string name="secret_forget_title">Forget \"%1$s\" for %2$s?</string>
+    <string name="secret_forget_body">The value is deleted from this phone. Widgets that use it stop updating until you enter it again.</string>
+    <string name="secret_forget_confirm">Forget</string>
+    <string name="secret_forget_cancel">Cancel</string>
+    <string name="secret_forget_a11y">Forget secret %1$s for %2$s</string>
 </resources>

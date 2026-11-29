@@ -2534,11 +2534,11 @@ class Card:
                 if not _is_str(v):
                     continue
                 if len(v.encode("utf-8", "surrogatepass")) > Card.MAX_HEADER_BYTES:
-                    out.append(f'{sp}.headers["{k}"]: the value is longer than 1 KB, so this source was skipped.')
+                    out.append(f'{sp}.headers["{k}"]: the value is longer than 1 KB, so this source was skipped. Shorten it to 1 KB or less.')
                 if Card._has_template(v):
-                    out.append(f'{sp}.headers["{k}"]: a header value must be fixed text. Secrets go in auth, not in headers, so this source was skipped.')
+                    out.append(f'{sp}.headers["{k}"]: the value uses a template or secret, so this source was skipped. Use fixed text here, and put secrets in auth.')
                 if any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in v):
-                    out.append(f'{sp}.headers["{k}"]: a header value can\'t contain line breaks or other control characters, so this source was skipped.')
+                    out.append(f'{sp}.headers["{k}"]: the value contains a line break or other control character, so this source was skipped. Remove it.')
         # Header names (bearer is Authorization) are compared case-insensitively across auth[] and headers; query names across auth[].
         header_sites, query_sites = {}, {}
         auth = so.get("auth") if isinstance(so.get("auth"), list) else []

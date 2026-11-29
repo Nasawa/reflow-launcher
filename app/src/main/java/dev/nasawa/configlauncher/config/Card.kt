@@ -666,9 +666,9 @@ object Card : Elements.ElementType {
             if (headers.size > MAX_HEADERS) out += "$sp.headers: a source can set at most $MAX_HEADERS headers, so this source was skipped. Keep $MAX_HEADERS or fewer."
             for ((k, v) in headers) {
                 val s = (v as? JsonPrimitive)?.takeIf { it.isString }?.content ?: continue
-                if (s.toByteArray(Charsets.UTF_8).size > MAX_HEADER_BYTES) out += "$sp.headers[\"$k\"]: the value is longer than 1 KB, so this source was skipped."
-                if (hasTemplate(s)) out += "$sp.headers[\"$k\"]: a header value must be fixed text. Secrets go in auth, not in headers, so this source was skipped."
-                if (s.any { it.code < 0x20 || it.code == 0x7f }) out += "$sp.headers[\"$k\"]: a header value can't contain line breaks or other control characters, so this source was skipped."
+                if (s.toByteArray(Charsets.UTF_8).size > MAX_HEADER_BYTES) out += "$sp.headers[\"$k\"]: the value is longer than 1 KB, so this source was skipped. Shorten it to 1 KB or less."
+                if (hasTemplate(s)) out += "$sp.headers[\"$k\"]: the value uses a template or secret, so this source was skipped. Use fixed text here, and put secrets in auth."
+                if (s.any { it.code < 0x20 || it.code == 0x7f }) out += "$sp.headers[\"$k\"]: the value contains a line break or other control character, so this source was skipped. Remove it."
             }
         }
         // Header names (bearer is Authorization) are compared case-insensitively across auth[] and headers; query names across auth[].
