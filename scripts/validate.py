@@ -19,7 +19,8 @@ keys (sorted), LF, trailing newline, UTF-8 without BOM; the deprecated `unsorted
 Item order and unspecified keys like `grid` are kept as written; only a phone edit changes those.
 Stdlib only, plus optional `jsonschema`.
 """
-import argparse, json, math, pathlib, re, sys
+import argparse, ipaddress, json, math, pathlib, re, sys
+from urllib.parse import unquote_plus
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
@@ -37,11 +38,79 @@ CATEGORIES = {"game", "audio", "video", "image", "social", "news", "maps", "prod
 MAX_ELEMENTS = 32
 MAX_OVERRIDES = 32
 FL_CARDS_READOUT = 6       # Elements.kt: M1 readout keys on card (#360 RW-1)
-FEATURE_LEVEL = FL_CARDS_READOUT  # 1 = #79 container, 2 = title bar, 3 = retired, 4 = card, 5 = appWidget (#298), 6 = FL_CARDS_READOUT
+FL_FETCH = 7               # Elements.kt: M2 keys on card: net.fetch, data.sources, auth, headers (#366 RW-7 schema step)
+FEATURE_LEVEL = FL_CARDS_READOUT  # advertised level; stays at 6 until fetch can run. FL_FETCH (7) is assigned; tests may pass it to skip/warnings/validate
 ELEMENT_TYPES = {}         # known element types, name -> class (Elements.types); filled below the classes
 PLACEMENT = ("page", "x", "y", "w", "h")
 TYPE = re.compile(r"^[a-zA-Z][a-zA-Z0-9]{0,31}$")
 SCHEMA = pathlib.Path(__file__).resolve().parent.parent / "schema" / "launcher-config.v1.schema.json"
+
+
+_ORIGIN_HEAD = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*)://([^/?#]*)(.*)", re.DOTALL)
+_ORIGIN_LABEL = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+_ORIGIN_IPV6 = re.compile(r"\[[0-9a-f:.]{2,45}]")
+_ORIGIN_PORT = re.compile(r"[0-9]{1,5}")
+
+
+def _origin_build(scheme, authority):
+    """Origins.kt build(): lowercase scheme and host, IDN to punycode, default port explicit, no userinfo. None if not an http(s) origin."""
+    scheme = scheme.lower()
+    if scheme not in ("http", "https") or not authority or "@" in authority or "\\" in authority:
+        return None
+    if authority.startswith("["):
+        close = authority.find("]")
+        if close < 0:
+            return None
+        host, tail = authority[:close + 1].lower(), authority[close + 1:]
+        if tail and not tail.startswith(":"):
+            return None
+        port_text = tail[1:] if tail else None
+        if "%" in host:
+            return None
+        try:
+            host = "[" + ipaddress.IPv6Address(host[1:-1]).compressed + "]"
+        except ValueError:
+            return None
+    else:
+        raw_host, colon, rest = authority.partition(":")
+        port_text = rest if colon else None
+        if not raw_host:
+            return None
+        if all(ord(ch) < 128 for ch in raw_host):
+            host = raw_host.lower()
+        else:
+            try:
+                host = raw_host.encode("idna").decode("ascii").lower()
+            except UnicodeError:
+                return None
+        if not host or len(host) > 253 or not all(_ORIGIN_LABEL.fullmatch(lab) for lab in host.split(".")):
+            return None
+    if port_text is None:
+        port = 443 if scheme == "https" else 80
+    else:
+        if not _ORIGIN_PORT.fullmatch(port_text) or not 1 <= int(port_text) <= 65535:
+            return None
+        port = int(port_text)
+    return f"{scheme}://{host}:{port}"
+
+
+def canonical_origin(s):
+    """Origins.canonical: an `origins[]` entry (`scheme://host[:port]`, optionally one trailing slash), else None."""
+    m = _ORIGIN_HEAD.fullmatch(s)
+    if m is None or m.group(3) not in ("", "/"):
+        return None
+    return _origin_build(m.group(1), m.group(2))
+
+
+def origin_of_url(url):
+    """Origins.ofUrl: the canonical origin of a request URL (it may have a path and a query), else None."""
+    m = _ORIGIN_HEAD.fullmatch(url)
+    if m is None:
+        return None
+    rest = m.group(3)
+    if rest and rest[0] not in "/?#":
+        return None
+    return _origin_build(m.group(1), m.group(2))
 
 
 class Num(str):
@@ -214,7 +283,8 @@ def _cps(s):
 
 
 class Run:
-    def __init__(self):
+    def __init__(self, feature_level=None):
+        self.feature_level = FEATURE_LEVEL if feature_level is None else feature_level
         self.errors, self.ids, self.items, self.columns, self.rows = [], {}, 0, 4, 5
         self.page_cells = {}   # page id -> {(x, y): path}, for grid-placed elements (#79 Stage 1)
         self.singles = {}      # type -> path of the first shown element (one titleBar per file)
@@ -249,7 +319,7 @@ class Run:
             self.err(f"{path}.{k}", f"longer than {mx or MAX_STRING} characters")
         if _cps(s) < mn:
             self.err(f"{path}.{k}", "must not be empty")
-        if rx is not None and not rx.match(s):
+        if rx is not None and not rx.fullmatch(s):
             self.err(f"{path}.{k}", f'"{s}" is not valid')
         return s
 
@@ -340,7 +410,7 @@ class Run:
         t = self.str(o, "type", path, rx=TYPE)
         self.int(o, "requires", path, 1)
         self.placement(o, path)
-        if t is None or skip(o) is not None or t not in ELEMENT_TYPES:
+        if t is None or skip(o, self.feature_level) is not None or t not in ELEMENT_TYPES:
             return
         kind = ELEMENT_TYPES[t]
         if kind.SINGLE:
@@ -1577,7 +1647,15 @@ class Card:
     """Card.kt (#137 S3-A + #360 RW-1): dashboard card schema, M1 readout keys at FL_CARDS_READOUT."""
     LEVEL, SINGLE = 4, False
     KEYS = ("id", "type", "requires", "page", "x", "y", "w", "h", "minSpan", "title", "author", "source", "surface", "header", "summary", "layers", "capabilities", "data", "layouts")
-    KINDS = {"data.file": (), "ui.reload": (), "ui.openApp": ("packages",), "ui.openUrl": (), "ui.openDrawer": ()}
+    KINDS = {"data.file": (), "ui.reload": (), "ui.openApp": ("packages",), "ui.openUrl": (), "ui.openDrawer": (), "net.fetch": ("origins", "secrets")}
+    # Capability fields that may be left out: `secrets` on net.fetch. Every other field of a kind is required.
+    KIND_OPTIONAL = {"net.fetch": ("secrets",)}
+    SOURCE_KEYS = ("name", "url", "every", "auth", "headers")
+    AUTH_KEYS = ("secret", "as", "name")
+    AUTH_AS = ("bearer", "header", "query")
+    # reflow-widgets.md section 5: reserved and hop-by-hop request headers, compared case-insensitively (Proxy-* too).
+    # Authorization is allowed: `as: bearer` sends it.
+    RESERVED_HEADERS = ("host", "content-length", "cookie", "cookie2", "origin", "connection", "keep-alive", "te", "trailer", "transfer-encoding", "upgrade", "referer")
     TAP_KINDS = {"ui.openUrl": ("url",), "ui.openApp": ("package",), "ui.reload": (), "ui.openDrawer": ("keyboard",)}
     # Tap fields that may be left out (#364: `keyboard` on ui.openDrawer, true when absent).
     TAP_OPTIONAL = {"ui.openDrawer": ("keyboard",)}
@@ -1604,8 +1682,13 @@ class Card:
     URL = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*)://([^/?#]*)")
     FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.(png|jpg|jpeg|webp)$")
     HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
-    SECRET_REF = re.compile(r"\$\{secret:|\{secret:")
+    SECRET_REF = re.compile(r"\$\{secret:|\{secret:|(?:\$|%24)(?:\{|%7[Bb])secret:")
     TOKEN = re.compile(r"\{(data|fetch):[^}]*}")
+    SECRET_NAME = re.compile(r"[a-z][a-z0-9-]{0,31}")
+    SOURCE_NAME = re.compile(r"[a-z][a-z0-9]{0,15}")
+    HEADER_NAME = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,39}")
+    QUERY_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,39}")
+    MAX_SOURCES, MAX_AUTH, MAX_HEADERS, MAX_HEADER_BYTES = 6, 4, 8, 1024
     MIN_REQUIRES, MAX_CAPABILITIES, MAX_TARGETS, MAX_LAYOUTS = 4, 8, 8, 3
     MAX_CHILDREN, MAX_DEPTH, MAX_NODES, MAX_TEXT, MAX_URL = 12, 4, 48, 200, 2048
     MAX_SUMMARY, MAX_LAYERS, MAX_FILE, MAX_THRESHOLDS, MAX_SEGMENTS = 120, 4, 80, 5, 20
@@ -1690,6 +1773,8 @@ class Card:
             r.err(f"{path}.requires", f"a card needs feature level {Card.MIN_REQUIRES} or higher")
         elif isinstance(q, Num) and q.is_int() and int(q) < FL_CARDS_READOUT and Card.uses_readout_keys(o):
             r.err(f"{path}.requires", f"a card that uses readout keys needs feature level {FL_CARDS_READOUT} or higher")
+        elif isinstance(q, Num) and q.is_int() and int(q) < FL_FETCH and Card.uses_fetch_keys(o):
+            r.err(f"{path}.requires", f"a card that uses net.fetch or data.sources needs feature level {FL_FETCH} or higher")
         if "minSpan" in o:
             m = r.obj(o["minSpan"], f"{path}.minSpan")
             if m is not None:
@@ -1717,13 +1802,14 @@ class Card:
         if "data" in o:
             d = r.obj(o["data"], f"{path}.data")
             if d is not None:
-                r.keys(d, f"{path}.data", {"staleAfter", "asOf"}, [], x_keys=False)
+                r.keys(d, f"{path}.data", {"staleAfter", "asOf", "sources"}, [], x_keys=False)
                 r.str(d, "staleAfter", f"{path}.data", mx=32, rx=Card.DURATION)
                 asof = r.str(d, "asOf", f"{path}.data", mx=64, mn=1)
                 if asof is not None:
                     msg = Bindings.check_as_of(asof, f"{path}.data.asOf")
                     if msg:
                         r.err("", msg)
+                Card.sources(r, d, f"{path}.data", caps)
         if "layouts" in o:
             ls = r.obj(o["layouts"], f"{path}.layouts")
             if ls is not None:
@@ -1858,7 +1944,7 @@ class Card:
 
     @staticmethod
     def capabilities(r, o, path):
-        kinds, packages = set(), set()
+        kinds, packages, origins, secrets = set(), set(), {}, {}
         for i, e in enumerate(r.arr(o, "capabilities", path, mx=Card.MAX_CAPABILITIES) or []):
             cp = f"{path}.capabilities[{i}]"
             co = r.obj(e, cp)
@@ -1872,7 +1958,7 @@ class Card:
             if kind not in Card.KINDS:
                 continue
             fields = Card.KINDS[kind]
-            r.keys(co, cp, {"kind", *fields}, list(fields), x_keys=False)
+            r.keys(co, cp, {"kind", *fields}, [f for f in fields if f not in Card.KIND_OPTIONAL.get(kind, ())], x_keys=False)
             if kind in kinds:
                 r.err(f"{cp}.kind", f'"{kind}" is listed twice')
             kinds.add(kind)
@@ -1883,7 +1969,120 @@ class Card:
                     r.err(f"{cp}.packages[{j}]", f'"{pk}" is listed twice')
                 else:
                     packages.add(pk)
-        return kinds, packages
+            if kind == "net.fetch":
+                Card.net_fetch(r, co, cp, origins, secrets)
+        return kinds, packages, set(origins), set(secrets)
+
+    @staticmethod
+    def net_fetch(r, co, cp, origins, secrets):
+        """`net.fetch` (section 5, 6.1): `origins` (canonical, no path or userinfo) and the optional `secrets` names."""
+        for j, e in enumerate(r.arr(co, "origins", cp, mx=Card.MAX_TARGETS, mn=1) or []):
+            canon = canonical_origin(e) if _is_str(e) else None
+            if canon is None:
+                r.err(f"{cp}.origins[{j}]", "must be an http or https origin like https://ha.example.com, with no path or login")
+            elif canon in origins:
+                r.err(f"{cp}.origins[{j}]", f'"{e}" is listed twice')
+            else:
+                origins[canon] = True
+        for j, e in enumerate(r.arr(co, "secrets", cp, mx=Card.MAX_TARGETS) or []):
+            if not Card._full(Card.SECRET_NAME, e):
+                r.err(f"{cp}.secrets[{j}]", "must be a secret name: lowercase letters, digits and hyphens, starting with a letter, up to 32 characters")
+            elif e in secrets:
+                r.err(f"{cp}.secrets[{j}]", f'"{e}" is listed twice')
+            else:
+                secrets[e] = True
+
+    @staticmethod
+    def sources(r, d, path, caps):
+        """`data.sources` (section 5): 1 to 6 fixed URLs under the card's `net.fetch` origins. The per-source skips are source_warnings."""
+        arr = r.arr(d, "sources", path, mx=Card.MAX_SOURCES, mn=1)
+        if arr is None:
+            return
+        kinds, _packages, origins, secrets = caps
+        if "net.fetch" not in kinds:
+            r.err(f"{path}.sources", "needs a net.fetch capability that lists the origin of each url")
+        names = set()
+        for i, e in enumerate(arr):
+            sp = f"{path}.sources[{i}]"
+            so = r.obj(e, sp)
+            if so is None:
+                continue
+            r.keys(so, sp, set(Card.SOURCE_KEYS), ["name", "url"], x_keys=False)
+            n = r.str(so, "name", sp, mx=16)
+            if n is not None and not Card._full(Card.SOURCE_NAME, n):
+                r.err(f"{sp}.name", "must be a source name: lowercase letters and digits, starting with a letter, up to 16 characters")
+            elif n is not None:
+                if n in names:
+                    r.err(f"{sp}.name", f'duplicate source name "{n}"')
+                names.add(n)
+            u = r.str(so, "url", sp, mx=Card.MAX_URL, mn=1)
+            if u is not None:
+                Card.source_url(r, u, f"{sp}.url", kinds, origins)
+            r.str(so, "every", sp, mx=32, rx=Card.DURATION)
+            for j, a in enumerate(r.arr(so, "auth", sp, mx=Card.MAX_AUTH) or []):
+                Card.auth(r, a, f"{sp}.auth[{j}]", secrets)
+            if "headers" in so:
+                h = r.obj(so["headers"], f"{sp}.headers")
+                if h is not None:
+                    Card.headers(r, h, f"{sp}.headers")
+
+    @staticmethod
+    def source_url(r, url, path, kinds, origins):
+        if "{" in url or "}" in url or Card.SECRET_REF.search(url):
+            r.err(path, "the url must be a fixed address. Secrets go in auth, not in the url.")
+            return
+        origin = origin_of_url(url)
+        if origin is None:
+            r.err(path, "must be an http or https address with a host and no login")
+        elif origins and origin not in origins:
+            r.err(path, "its origin isn't one of this card's net.fetch origins")
+
+    @staticmethod
+    def reserved_header(name):
+        low = name.lower()
+        return low in Card.RESERVED_HEADERS or low.startswith("proxy-")
+
+    @staticmethod
+    def auth(r, a, ap, secrets):
+        ao = r.obj(a, ap)
+        if ao is None:
+            return
+        r.keys(ao, ap, set(Card.AUTH_KEYS), ["secret", "as"], x_keys=False)
+        secret = r.str(ao, "secret", ap, mx=32)
+        if secret is not None and not Card._full(Card.SECRET_NAME, secret):
+            r.err(f"{ap}.secret", "must be a secret name: lowercase letters, digits and hyphens, starting with a letter, up to 32 characters")
+        elif secret is not None and secret not in secrets:
+            r.err(ap, f'secret "{secret}" isn\'t listed in the net.fetch capability\'s secrets.')
+        how = r.str(ao, "as", ap)
+        if how is not None and how not in Card.AUTH_AS:
+            r.err(f"{ap}.as", "must be bearer, header or query")
+            return
+        name = r.str(ao, "name", ap, mx=40)
+        if how == "bearer":
+            if "name" in ao:
+                r.err(f"{ap}.name", "isn't allowed with bearer")
+        elif how in ("header", "query"):
+            if name is None:
+                if "name" not in ao:
+                    r.err(ap, 'missing required "name"')
+            elif how == "header":
+                if not Card._full(Card.HEADER_NAME, name):
+                    r.err(f"{ap}.name", "must be a header name: letters, digits and hyphens, starting with a letter, up to 40 characters")
+                elif Card.reserved_header(name):
+                    r.err(ap, f'header name "{name}" isn\'t allowed.')
+            elif not Card._full(Card.QUERY_NAME, name):
+                r.err(f"{ap}.name", "must be a query parameter name: letters, digits, underscores and hyphens, starting with a letter, up to 40 characters")
+
+    @staticmethod
+    def headers(r, h, hp):
+        for k, v in h.items():
+            kp = f'{hp}["{k}"]'
+            if not Card._full(Card.HEADER_NAME, k):
+                r.err(kp, "must be a header name: letters, digits and hyphens, starting with a letter, up to 40 characters")
+            elif Card.reserved_header(k):
+                r.err(kp, f'header name "{k}" isn\'t allowed.')
+            if not _is_str(v):
+                r.err(kp, "must be a string")
 
     @staticmethod
     def layouts(r, ls, path, caps):
@@ -2047,7 +2246,7 @@ class Card:
 
     @staticmethod
     def tap(r, e, tp, caps):
-        kinds, packages = caps
+        kinds, packages = caps[0], caps[1]
         o = r.obj(e, tp)
         if o is None:
             return
@@ -2119,6 +2318,14 @@ class Card:
         if "@" in m.group(2):
             return "must not contain user info"
         return None
+
+    @staticmethod
+    def uses_fetch_keys(o):
+        data = o.get("data")
+        if isinstance(data, dict) and "sources" in data:
+            return True
+        caps = o.get("capabilities")
+        return isinstance(caps, list) and any(isinstance(c, dict) and c.get("kind") == "net.fetch" for c in caps)
 
     @staticmethod
     def empty_not_drawn(resolved):
@@ -2285,6 +2492,88 @@ class Card:
                         walk(n, f"{path}.layouts.{k}[{i}]")
         return out
 
+    # ---- M2 source rules (section 5): a conflict skips only that source; the rest of the card and the file still load ----
+
+    @staticmethod
+    def usable_sources(o):
+        """The `data.sources[]` this launcher uses: every source without a section 5 skip rule. Order is the file's."""
+        data = o.get("data")
+        srcs = data.get("sources") if isinstance(data, dict) else None
+        return [s for s in (srcs if isinstance(srcs, list) else []) if isinstance(s, dict) and not Card._skip_warnings(s, "")]
+
+    @staticmethod
+    def source_warnings(o, path):
+        data = o.get("data")
+        srcs = data.get("sources") if isinstance(data, dict) else None
+        out = []
+        for i, s in enumerate(srcs if isinstance(srcs, list) else []):
+            if isinstance(s, dict):
+                out.extend(Card._skip_warnings(s, f"{path}.data.sources[{i}]"))
+        return out
+
+    @staticmethod
+    def _has_template(s):
+        i = s.find("{")
+        return (i >= 0 and s.find("}", i + 1) >= 0) or Card.SECRET_REF.search(s) is not None
+
+    @staticmethod
+    def _query_names(url):
+        q = url.split("#", 1)[0].partition("?")[2]
+        if not q:
+            return set()
+        return {unquote_plus(part.partition("=")[0]).lower() for part in q.split("&") if part}
+
+    @staticmethod
+    def _skip_warnings(so, sp):
+        out = []
+        headers = so.get("headers") if isinstance(so.get("headers"), dict) else None
+        if headers is not None:
+            if len(headers) > Card.MAX_HEADERS:
+                out.append(f"{sp}.headers: a source can set at most {Card.MAX_HEADERS} headers, so this source was skipped. Keep {Card.MAX_HEADERS} or fewer.")
+            for k, v in headers.items():
+                if not _is_str(v):
+                    continue
+                if len(v.encode("utf-8", "surrogatepass")) > Card.MAX_HEADER_BYTES:
+                    out.append(f'{sp}.headers["{k}"]: the value is longer than 1 KB, so this source was skipped.')
+                if Card._has_template(v):
+                    out.append(f'{sp}.headers["{k}"]: a header value must be fixed text. Secrets go in auth, not in headers, so this source was skipped.')
+                if any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in v):
+                    out.append(f'{sp}.headers["{k}"]: a header value can\'t contain line breaks or other control characters, so this source was skipped.')
+        # Header names (bearer is Authorization) are compared case-insensitively across auth[] and headers; query names across auth[].
+        header_sites, query_sites = {}, {}
+        auth = so.get("auth") if isinstance(so.get("auth"), list) else []
+        for j, a in enumerate(auth):
+            if not isinstance(a, dict):
+                continue
+            how = a.get("as") if _is_str(a.get("as")) else None
+            name = a.get("name") if _is_str(a.get("name")) else None
+            if how == "bearer":
+                header_sites.setdefault("authorization", []).append(("Authorization", f"auth[{j}]"))
+            elif how == "header" and name is not None:
+                header_sites.setdefault(name.lower(), []).append((name, f"auth[{j}]"))
+            elif how == "query" and name is not None:
+                query_sites.setdefault(name.lower(), []).append((name, f"auth[{j}]"))
+        raw = {}
+        for k in (headers or {}):
+            raw.setdefault(k.lower(), []).append(k)
+        for lower, keys in raw.items():
+            sites = header_sites.setdefault(lower, [])
+            # Two spellings of one name inside headers name themselves; a single one is just "headers".
+            for k in keys:
+                sites.append((k, f'headers["{k}"]' if len(keys) > 1 else "headers"))
+        for sites in [*header_sites.values(), *query_sites.values()]:
+            if len(sites) > 1:
+                out.append(f"{sp}: {sites[0][0]} is set more than once ({sites[0][1]} and {sites[1][1]}), so this source was skipped. Keep one.")
+        url = so.get("url")
+        url_query = Card._query_names(url) if _is_str(url) else set()
+        for j, a in enumerate(auth):
+            if not isinstance(a, dict):
+                continue
+            name = a.get("name") if _is_str(a.get("name")) else None
+            if a.get("as") == "query" and name is not None and name.lower() in url_query:
+                out.append(f'{sp}.auth[{j}]: query name "{name}" is already in the url, so the source wasn\'t used.')
+        return out
+
     @staticmethod
     def image_bad_warning(path, file_name, used_default=False):
         result = "the default picture was used" if used_default else "the layer was skipped"
@@ -2422,10 +2711,12 @@ def _requires(o):
     return int(v) if isinstance(v, Num) and v.is_int() else None
 
 
-def skip(o):
-    """Elements.skip: ("level", n) when requires > FEATURE_LEVEL, ("type", t) for an unknown type, else None."""
+def skip(o, feature_level=None):
+    """Elements.skip: ("level", n) when requires > feature_level, ("type", t) for an unknown type, else None."""
+    if feature_level is None:
+        feature_level = FEATURE_LEVEL
     r = _requires(o)
-    if r is not None and r > FEATURE_LEVEL:
+    if r is not None and r > feature_level:
         return ("level", r)
     t = o.get("type")
     if not _is_str(t):
@@ -2436,13 +2727,15 @@ def skip(o):
     return ("kind", k) if k is not None else None
 
 
-def warnings(tree):
+def warnings(tree, feature_level=None):
     """Elements.warnings (ux.md §15.1): never reject the file; the phone puts them in status.json `warnings`."""
+    if feature_level is None:
+        feature_level = FEATURE_LEVEL
     out, els = [], tree.get("elements") or []
     for i, e in enumerate(els):
-        s = skip(e)
+        s = skip(e, feature_level)
         if s and s[0] == "level":
-            out.append(f"elements[{i}] needs feature level {s[1]}, but this Reflow Launcher supports up to {FEATURE_LEVEL}, "
+            out.append(f"elements[{i}] needs feature level {s[1]}, but this Reflow Launcher supports up to {feature_level}, "
                        "so it was skipped. It stays in the file. Update the app to show it.")
         elif s and s[0] == "kind":
             out.append(f'elements[{i}]: capability kind "{s[1]}" isn\'t supported by this Reflow Launcher, so the widget was skipped. '
@@ -2452,7 +2745,7 @@ def warnings(tree):
         elif e.get("type") in ELEMENT_TYPES:
             out.extend(ELEMENT_TYPES[e["type"]].warnings(e, f"elements[{i}]"))
     ids = {e["id"] for e in els if _is_str(e.get("id"))}
-    by_id = {e["id"]: e for e in els if isinstance(e, dict) and not skip(e) and _is_str(e.get("id"))}
+    by_id = {e["id"]: e for e in els if isinstance(e, dict) and not skip(e, feature_level) and _is_str(e.get("id"))}
     for j, p in enumerate(tree["pages"]):
         for k, v in (p.get("overrides") or {}).items():
             if k not in ids:
@@ -2480,31 +2773,41 @@ def infos(tree):
     return [THEME_INFO] if any(TitleBar.uses_theme(e) for e in styles) else []
 
 
-def ci_errors(tree):
-    """#137: the phone skips a card whose capability kind it doesn't know (a warning); CI calls it an error so agents
-    catch typos. Writers of a new kind bump the feature level and set requires instead."""
+def ci_errors(tree, feature_level=None):
+    """Stricter than the phone: #137 unknown capability kind, and #366 per-source skip faults (a phone warning
+    that drops only that source). Writers of a new kind bump the feature level and set requires instead."""
+    if feature_level is None:
+        feature_level = FEATURE_LEVEL
     out = []
     for i, e in enumerate(tree.get("elements") or []):
-        s = skip(e) if isinstance(e, dict) else None
+        if not isinstance(e, dict):
+            continue
+        s = skip(e, feature_level)
         if s and s[0] == "kind":
             j = next(j for j, c in enumerate(e["capabilities"]) if isinstance(c, dict) and c.get("kind") == s[1])
             out.append(f'elements[{i}].capabilities[{j}].kind: unknown capability "{s[1]}". '
                        "Use " + ", ".join(Card.KINDS) + ".")
+        elif s is None and e.get("type") == "card":
+            # Skip-class source faults: the phone warns and drops the source; CI fails with the same sentence.
+            out.extend(Card.source_warnings(e, f"elements[{i}]"))
     return out
 
 
-def validate(raw, use_schema=True, ci=None):
+def validate(raw, use_schema=True, ci=None, feature_level=None):
     """Returns (tree or None, errors). Semantic (phone) errors first, then schema-only findings. [ci] (default: with
-    the schema) adds the checks that are stricter than the phone (ci_errors)."""
+    the schema) adds the checks that are stricter than the phone (ci_errors). [feature_level] defaults to FEATURE_LEVEL
+    (6); pass FL_FETCH to apply the net.fetch / data.sources rules."""
+    if feature_level is None:
+        feature_level = FEATURE_LEVEL
     tree, errors = parse(raw)
     if errors:
         return tree, errors
-    r = Run()
+    r = Run(feature_level)
     r.root(tree)
     errors = r.errors
     _too_large(tree, "", errors)
     if (use_schema if ci is None else ci) and not errors:
-        errors = ci_errors(tree)
+        errors = ci_errors(tree, feature_level)
     if use_schema and not errors:
         s = schema_errors(tree)
         errors = s or []

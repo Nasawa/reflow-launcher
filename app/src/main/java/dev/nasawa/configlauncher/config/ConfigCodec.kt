@@ -20,7 +20,8 @@ object ConfigCodec {
 
     const val MAX_BYTES = Limits.MAX_BYTES
 
-    fun decode(bytes: ByteArray): ParseResult = decode(bytes, strictTokens = true)
+    fun decode(bytes: ByteArray, featureLevel: Int = Elements.FEATURE_LEVEL): ParseResult =
+        decode(bytes, strictTokens = true, featureLevel = featureLevel)
 
     /**
      * #120: the app's own last-good copy, read at cold start. Builds before #120 accepted bare tokens such as
@@ -31,16 +32,17 @@ object ConfigCodec {
      */
     fun decodeLastGood(bytes: ByteArray): ParseResult = decode(bytes, strictTokens = false)
 
-    private fun decode(bytes: ByteArray, strictTokens: Boolean): ParseResult {
+    private fun decode(bytes: ByteArray, strictTokens: Boolean, featureLevel: Int = Elements.FEATURE_LEVEL): ParseResult {
         if (bytes.size > MAX_BYTES) return ParseResult.Invalid(listOf("file is larger than ${MAX_BYTES / 1024 / 1024} MiB"))
         var text = JsonPreScan.decodeUtf8(bytes) ?: return ParseResult.Invalid(listOf("not valid UTF-8"))
         if (text.startsWith("\uFEFF")) text = text.substring(1)
-        return decode(text, strictTokens)
+        return decode(text, strictTokens, featureLevel)
     }
 
-    fun decode(text: String): ParseResult = decode(text, strictTokens = true)
+    fun decode(text: String, featureLevel: Int = Elements.FEATURE_LEVEL): ParseResult =
+        decode(text, strictTokens = true, featureLevel = featureLevel)
 
-    private fun decode(text: String, strictTokens: Boolean): ParseResult {
+    private fun decode(text: String, strictTokens: Boolean, featureLevel: Int = Elements.FEATURE_LEVEL): ParseResult {
         // A git merge left conflict markers in the file: say so instead of a generic syntax error.
         GitMarkers.firstLine(text)?.let {
             return ParseResult.Invalid(listOf("not valid JSON: git merge conflict markers (line $it); finish the merge in git"))
@@ -51,7 +53,7 @@ object ConfigCodec {
         }
         val migrated = Migrations.migrate(tree)
         migrated.error?.let { return ParseResult.Invalid(listOf(it)) }
-        val errors = Validator.validate(migrated.tree)
+        val errors = Validator.validate(migrated.tree, featureLevel)
         if (errors.isNotEmpty()) return ParseResult.Invalid(errors)
         return ParseResult.Ok(toModel(migrated.tree.jsonObject))
     }

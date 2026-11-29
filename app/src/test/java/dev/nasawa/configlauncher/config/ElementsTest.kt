@@ -25,9 +25,11 @@ class ElementsTest {
     private val app = AppItem("b", "p.b")
 
     @Test fun featureLevelSixKnowsTheTitleBarCardsAppWidgetsAndReadoutKeys() {
-        // #360: level 3 is retired, cards are level 4, appWidget is level 5, readout keys are FL_CARDS_READOUT (6).
+        // #360, #366: advertised FEATURE_LEVEL stays at FL_CARDS_READOUT (6); FL_FETCH (7) is assigned, but a release does not advertise 7 yet.
         assertEquals(6, Elements.FEATURE_LEVEL)
         assertEquals(6, Elements.FL_CARDS_READOUT)
+        assertEquals(7, Elements.FL_FETCH)
+        assertEquals(Elements.FL_CARDS_READOUT, Elements.FEATURE_LEVEL)
         assertEquals(setOf("titleBar", "card", "appWidget"), Elements.types.keys)
         assertEquals(listOf(2, 4, 5), Elements.types.values.map { it.level })
     }
