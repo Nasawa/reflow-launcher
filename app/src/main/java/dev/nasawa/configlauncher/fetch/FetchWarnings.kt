@@ -39,32 +39,48 @@ object FetchWarnings {
 
     fun tooManyRedirects(sourcePath: String) = "$sourcePath: the request was redirected too many times, so the fetch was stopped."
 
-    /** PLACEHOLDER (Pragma): a name or address that resolved to a cloud-metadata address, on http or https. */
-    fun metadata(sourcePath: String, origin: String) = """$sourcePath: "${shown(origin)}" is a reserved address, so it can't be used."""
+    // Pragma's final copy (#398). `$sourcePath` is `elements[N].data.sources[0]`; the origin is shown like [publicAddress]. No sentence echoes a path, query, header or body.
 
-    /** PLACEHOLDER (Pragma): a redirect to an origin this widget isn't approved for. */
+    /** A name or address that is a cloud-metadata address, on http or https. */
+    fun metadata(sourcePath: String, origin: String) =
+        """$sourcePath: "${shown(origin)}" points to a cloud metadata address, which Reflow never contacts, so nothing was sent. Use a different host."""
+
+    /** A redirect to an origin this widget isn't approved for. */
     fun unapprovedHop(sourcePath: String, origin: String) =
-        """$sourcePath: a redirect to "${shown(origin)}/…" went to an origin this widget isn't approved for, so the fetch was stopped."""
+        """$sourcePath: the server redirected to "${shown(origin)}/…", which isn't approved for this widget, so the redirect wasn't followed. Approve that site for the widget, or point the source at its new address."""
 
-    /** PLACEHOLDER (Pragma): the source's own origin isn't approved for this widget, so nothing was sent. */
-    fun unapproved(sourcePath: String, origin: String) = """$sourcePath: "${shown(origin)}" isn't approved for this widget, so it wasn't contacted."""
+    /** The source's own origin isn't approved for this widget. */
+    fun unapproved(sourcePath: String, origin: String) =
+        """$sourcePath: "${shown(origin)}" isn't approved for this widget, so nothing was sent. Approve that site for the widget, or remove this source."""
 
-    /** PLACEHOLDER (Pragma): the secure connection failed (a certificate Android doesn't trust is never accepted silently). */
-    fun tlsFailed(sourcePath: String, origin: String) = "$sourcePath: couldn't make a secure connection to ${shown(origin)}, so the last good data is kept."
+    /** The secure connection failed (a certificate Android doesn't trust is never accepted silently). */
+    fun tlsFailed(sourcePath: String, origin: String) =
+        """$sourcePath: couldn't connect securely to "${shown(origin)}", so the last good data is kept. Check that the site's certificate is valid and trusted by Android."""
 
-    /** PLACEHOLDER (Pragma): a redirect with no usable address. */
-    fun badRedirect(sourcePath: String) = "$sourcePath: the redirect didn't go to a usable address, so the fetch was stopped."
+    /** A redirect with no usable address. */
+    fun badRedirect(sourcePath: String) =
+        "$sourcePath: the server sent a redirect without a usable address, so it wasn't followed. Check the source address."
 
-    /** PLACEHOLDER (Pragma): the answer came but can't be used. [why] is one of [Why]. Last-good data is kept. */
-    fun failed(sourcePath: String, origin: String, why: String) =
-        "$sourcePath: the answer from ${shown(origin)} couldn't be used ($why), so the last good data is kept."
+    /** The answer came (or the request couldn't go) but can't be used; one sentence per [Why]. Last-good data is kept where the sentence says so. */
+    fun failed(sourcePath: String, origin: String, why: Why): String {
+        val o = shown(origin)
+        return when (why) {
+            is Why.Status -> """$sourcePath: "$o" answered with HTTP ${why.code}, so the last good data is kept. Check the source address and that the server is working."""
+            Why.TooLarge -> """$sourcePath: the answer from "$o" was over 128 KB, so the last good data is kept. Use an endpoint that returns less data."""
+            Why.NotJson -> """$sourcePath: the answer from "$o" wasn't JSON with an object or array at the top, so the last good data is kept. Point the source at a JSON endpoint."""
+            Why.Unsupported -> """$sourcePath: the answer from "$o" wasn't plain UTF-8 JSON, so the last good data is kept. Use an endpoint that returns uncompressed UTF-8 JSON."""
+            Why.BadRequest -> """$sourcePath: the request to "$o" couldn't be built, so nothing was sent. Check the source address and its header values."""
+            Why.Timeout -> """$sourcePath: "$o" didn't answer within 10 seconds, so the last good data is kept. Check that the server is running and reachable."""
+        }
+    }
 
-    object Why {
-        fun status(code: Int) = "HTTP $code"
-        const val TOO_LARGE = "it was over 128 KB"
-        const val NOT_JSON = "it wasn't JSON with an object or array at the top"
-        const val UNSUPPORTED = "it used a format Reflow doesn't read"
-        const val BAD_REQUEST = "the request couldn't be sent"
-        const val TIMEOUT = "it took longer than 10 seconds"
+    sealed interface Why {
+        data class Status(val code: Int) : Why
+        data object TooLarge : Why
+        data object NotJson : Why
+        /** [Reply.Malformed]: anything in the answer's HTTP framing or encoding the client won't read (see its doc). */
+        data object Unsupported : Why
+        data object BadRequest : Why
+        data object Timeout : Why
     }
 }

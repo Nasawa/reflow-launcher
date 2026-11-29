@@ -72,30 +72,62 @@ class SourceFetcherTest {
             val u = "http://ha.lan:${s.port}$p"
             val r = fetcher().fetch(req(u))
             assertTrue("$p $r", r is Outcome.Failed && r.why == Failure.BadAnswer)
-            assertEquals(FetchWarnings.failed(src, o(u), FetchWarnings.Why.NOT_JSON), (r as Outcome.Failed).warning)
+            assertEquals(FetchWarnings.failed(src, o(u), FetchWarnings.Why.NotJson), (r as Outcome.Failed).warning)
         }
     }
 
     @Test fun aTooLargeAnswerAndAStatusAreFailuresWithTheirOwnReason() {
         val s = server { q -> if (q.target == "/big") TestServer.response(200, ByteArray(FetchClient.MAX_BODY + 1)) else TestServer.response(503, "x", reason = "Busy") }
         val big = "http://ha.lan:${s.port}/big"; val st = "http://ha.lan:${s.port}/st"
-        assertEquals(FetchWarnings.failed(src, o(big), FetchWarnings.Why.TOO_LARGE), (fetcher().fetch(req(big)) as Outcome.Failed).warning)
+        assertEquals(FetchWarnings.failed(src, o(big), FetchWarnings.Why.TooLarge), (fetcher().fetch(req(big)) as Outcome.Failed).warning)
         val r = fetcher().fetch(req(st)) as Outcome.Failed
-        assertEquals(Failure.BadAnswer, r.why); assertEquals(FetchWarnings.failed(src, o(st), "HTTP 503"), r.warning)
+        assertEquals(Failure.BadAnswer, r.why); assertEquals(FetchWarnings.failed(src, o(st), FetchWarnings.Why.Status(503)), r.warning)
     }
 
     // ---- the exact sentences ----
+
+    @Test fun pragmasFinalCopyIsPinnedWordForWord() {
+        val p = "elements[2].data.sources[0]"; val o = "http://ha.lan:8123"; val s = "https://ha.example.com:443"
+        assertEquals("""$p: "http://ha.lan:8123" points to a cloud metadata address, which Reflow never contacts, so nothing was sent. Use a different host.""", FetchWarnings.metadata(p, o))
+        assertEquals("""$p: "https://ha.example.com" points to a cloud metadata address, which Reflow never contacts, so nothing was sent. Use a different host.""", FetchWarnings.metadata(p, s))
+        assertEquals("""$p: "http://ha.lan:8123" isn't approved for this widget, so nothing was sent. Approve that site for the widget, or remove this source.""", FetchWarnings.unapproved(p, o))
+        assertEquals("""$p: the server redirected to "http://ha.lan:8123/…", which isn't approved for this widget, so the redirect wasn't followed. Approve that site for the widget, or point the source at its new address.""", FetchWarnings.unapprovedHop(p, o))
+        assertEquals("""$p: couldn't connect securely to "https://ha.example.com", so the last good data is kept. Check that the site's certificate is valid and trusted by Android.""", FetchWarnings.tlsFailed(p, s))
+        assertEquals("$p: the server sent a redirect without a usable address, so it wasn't followed. Check the source address.", FetchWarnings.badRedirect(p))
+        assertEquals("""$p: "https://ha.example.com" answered with HTTP 404, so the last good data is kept. Check the source address and that the server is working.""", FetchWarnings.failed(p, s, FetchWarnings.Why.Status(404)))
+        assertEquals("""$p: the answer from "https://ha.example.com" was over 128 KB, so the last good data is kept. Use an endpoint that returns less data.""", FetchWarnings.failed(p, s, FetchWarnings.Why.TooLarge))
+        assertEquals("""$p: the answer from "https://ha.example.com" wasn't JSON with an object or array at the top, so the last good data is kept. Point the source at a JSON endpoint.""", FetchWarnings.failed(p, s, FetchWarnings.Why.NotJson))
+        assertEquals("""$p: the answer from "https://ha.example.com" wasn't plain UTF-8 JSON, so the last good data is kept. Use an endpoint that returns uncompressed UTF-8 JSON.""", FetchWarnings.failed(p, s, FetchWarnings.Why.Unsupported))
+        assertEquals("""$p: the request to "https://ha.example.com" couldn't be built, so nothing was sent. Check the source address and its header values.""", FetchWarnings.failed(p, s, FetchWarnings.Why.BadRequest))
+        assertEquals("""$p: "https://ha.example.com" didn't answer within 10 seconds, so the last good data is kept. Check that the server is running and reachable.""", FetchWarnings.failed(p, s, FetchWarnings.Why.Timeout))
+    }
+
+    @Test fun noSentenceEchoesAPathQueryHeaderOrBody() {
+        val p = "elements[2].data.sources[0]"; val o = "https://ha.example.com:443"
+        val all = listOf(FetchWarnings.metadata(p, o), FetchWarnings.unapproved(p, o), FetchWarnings.unapprovedHop(p, o), FetchWarnings.tlsFailed(p, o), FetchWarnings.badRedirect(p),
+            FetchWarnings.publicAddress(p, o, true), FetchWarnings.resolvedPublic(p, o, true), FetchWarnings.unreachable(p, o)) +
+            listOf(FetchWarnings.Why.Status(500), FetchWarnings.Why.TooLarge, FetchWarnings.Why.NotJson, FetchWarnings.Why.Unsupported, FetchWarnings.Why.BadRequest, FetchWarnings.Why.Timeout).map { FetchWarnings.failed(p, o, it) }
+        for (w in all) { assertFalse(w, "/api" in w || "?" in w || "Authorization" in w || "Bearer" in w) }
+    }
+
+    @Test fun anAnswerWithAContentEncodingGivesThePlainUtf8JsonSentence() {
+        val s = server { TestServer.response(200, "xx", mapOf("Content-Encoding" to "gzip")) }
+        val u = "http://ha.lan:${s.port}/secret/path?k=v"
+        val r = fetcher().fetch(req(u)) as Outcome.Failed
+        assertEquals(FetchWarnings.failed(src, o(u), FetchWarnings.Why.Unsupported), r.warning)
+        assertFalse(r.warning, "secret" in r.warning || "k=v" in r.warning)
+    }
 
     @Test fun theWarningsAreTheSpecsExactSentences() {
         assertEquals("""elements[3]: widget "agent" needs the secret "ha" on this phone.""", FetchWarnings.secretMissing("elements[3]", "agent", "ha"))
         assertEquals("""elements[3]: widget "agent" has a rejected secret "ha" on this phone. Open it to enter a new one.""", FetchWarnings.secretRejected("elements[3]", "agent", "ha"))
         assertEquals("""elements[3]: widget "agent" is waiting for your OK to send ha unencrypted on your network.""", FetchWarnings.waitingForOk("elements[3]", "agent", "ha"))
-        assertEquals("""elements[2].data.sources[0]: "http://example.com" is a public address, so http isn't allowed there. Use https, or a host on your own network.""",
-            FetchWarnings.publicAddress("elements[2].data.sources[0]", "http://example.com:80", hop = false))
-        assertEquals("""elements[2].data.sources[0]: "http://ha.lan" resolved to a public address, so http isn't allowed there. Use https, or a host on your own network.""",
-            FetchWarnings.resolvedPublic("elements[2].data.sources[0]", "http://ha.lan:80", hop = false))
-        assertEquals("""elements[2].data.sources[0]: a redirect to "http://example.com/…" is a public address, so http isn't allowed there. Use https, or a host on your own network.""",
-            FetchWarnings.publicAddress("elements[2].data.sources[0]", "http://example.com:80", hop = true))
+        assertEquals("""elements[2].data.sources[0]: "http://203.0.113.5" is a public address, so http isn't allowed there. Use https, or a host on your own network.""",
+            FetchWarnings.publicAddress("elements[2].data.sources[0]", "http://203.0.113.5:80", hop = false))
+        assertEquals("""elements[2].data.sources[0]: "http://example.com" resolved to a public address, so http isn't allowed there. Use https, or a host on your own network.""",
+            FetchWarnings.resolvedPublic("elements[2].data.sources[0]", "http://example.com:80", hop = false))
+        assertEquals("""elements[2].data.sources[0]: a redirect to "http://203.0.113.5/…" is a public address, so http isn't allowed there. Use https, or a host on your own network.""",
+            FetchWarnings.publicAddress("elements[2].data.sources[0]", "http://203.0.113.5:80", hop = true))
         assertEquals("""elements[2].data.sources[0]: "http://ha.lan/…" resolved to a public address, so http isn't allowed there. Use https, or a host on your own network.""",
             FetchWarnings.resolvedPublic("elements[2].data.sources[0]", "http://ha.lan:80", hop = true))
         assertEquals("elements[2].data.sources[0]: a redirect from https to http was refused, so the widget didn't follow it.", FetchWarnings.httpsToHttp("elements[2].data.sources[0]"))
@@ -105,19 +137,20 @@ class SourceFetcherTest {
     }
 
     @Test fun aLiteralPublicHttpAddressIsRefusedBeforeAnySecretIsReadOrAsked() {
-        val u = "http://93.184.216.34/x"
+        val u = "http://203.0.113.5/x"
         secrets.put("ha", o(u), marker)
         val r = fetcher().fetch(req(u, bearer)) as Outcome.Failed
         assertEquals(Failure.Refused, r.why)
-        assertEquals("""$src: "http://93.184.216.34" is a public address, so http isn't allowed there. Use https, or a host on your own network.""", r.warning)
+        assertEquals("""$src: "http://203.0.113.5" is a public address, so http isn't allowed there. Use https, or a host on your own network.""", r.warning)
         assertNull(prompts.current.value); assertTrue(dns.calls.isEmpty()); assertTrue(conn.asked.isEmpty())
     }
 
     @Test fun anHttpNameThatResolvesPublicSaysSoAndNeverConnects() {
-        dns.set("ha.lan", "93.184.216.34")
-        val r = fetcher().fetch(req("http://ha.lan/x")) as Outcome.Failed
+        // The spec's own example name: a name is never refused before it is resolved (no list of public names); it is refused at connect time.
+        dns.set("example.com", "93.184.216.34")
+        val r = fetcher().fetch(req("http://example.com/x")) as Outcome.Failed
         assertEquals(Failure.Refused, r.why)
-        assertEquals("""$src: "http://ha.lan" resolved to a public address, so http isn't allowed there. Use https, or a host on your own network.""", r.warning)
+        assertEquals("""$src: "http://example.com" resolved to a public address, so http isn't allowed there. Use https, or a host on your own network.""", r.warning)
         assertTrue(conn.asked.isEmpty())
     }
 
@@ -319,7 +352,7 @@ class SourceFetcherTest {
         val base = "http://ha.lan:${s.port}"
         secrets.put("ha", o(base), marker)
         val r = fetcher().fetch(req("$base/x")) as Outcome.Failed
-        assertEquals(FetchWarnings.failed(src, o(base), "HTTP 401"), r.warning); assertFalse(secrets.isRejected("ha", o(base)))
+        assertEquals(FetchWarnings.failed(src, o(base), FetchWarnings.Why.Status(401)), r.warning); assertFalse(secrets.isRejected("ha", o(base)))
     }
 
     @Test fun aSecretIsReattachedOnASameOriginHopAndDroppedOnAnotherApprovedOrigin() {

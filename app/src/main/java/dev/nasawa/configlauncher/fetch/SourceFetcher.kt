@@ -64,7 +64,7 @@ class SourceFetcher(
         if (featureLevel < Elements.FL_FETCH) return Outcome.Inert
         val elementPath = "elements[${r.elementIndex}]"
         val path = "$elementPath.data.sources[${r.sourceIndex}]"
-        val origin = Origins.ofUrl(r.url) ?: return Outcome.Failed(Failure.BadRequest, FetchWarnings.failed(path, "", FetchWarnings.Why.BAD_REQUEST))
+        val origin = Origins.ofUrl(r.url) ?: return Outcome.Failed(Failure.BadRequest, FetchWarnings.failed(path, "", FetchWarnings.Why.BadRequest))
         if (origin !in r.approvedOrigins) return Outcome.Failed(Failure.Unapproved, FetchWarnings.unapproved(path, origin))
         val http = origin.startsWith("http://")
         // A literal public address over http is refused before any secret is read or acknowledged.
@@ -79,7 +79,7 @@ class SourceFetcher(
             is AuthPlacement.Placed.Ok -> p
             is AuthPlacement.Placed.NeedsSecret -> return Outcome.Wait(Waiting.SecretMissing, FetchWarnings.secretMissing(elementPath, r.widget, p.name))
             is AuthPlacement.Placed.Rejected -> return Outcome.Wait(Waiting.SecretRejected, FetchWarnings.secretRejected(elementPath, r.widget, p.name))
-            AuthPlacement.Placed.Refused -> return Outcome.Failed(Failure.BadRequest, FetchWarnings.failed(path, origin, FetchWarnings.Why.BAD_REQUEST))
+            AuthPlacement.Placed.Refused -> return Outcome.Failed(Failure.BadRequest, FetchWarnings.failed(path, origin, FetchWarnings.Why.BadRequest))
         }
         val names = r.auth.map { it.secret }.distinct()
         if (http) names.firstOrNull { !acks.isAcknowledged(it, origin) }?.let { name ->
@@ -94,19 +94,19 @@ class SourceFetcher(
         }
         return when (reply) {
             is Reply.Ok -> parse(reply.body)?.let { Outcome.Data(it, reply.body, first.logUrl) }
-                ?: Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, origin, FetchWarnings.Why.NOT_JSON))
+                ?: Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, origin, FetchWarnings.Why.NotJson))
             is Reply.Status ->
                 if ((reply.code == 401 || reply.code == 403) && reply.carriedSecret && names.isNotEmpty()) {
                     names.forEach { secrets.markRejected(it, origin) }
                     Outcome.Rejected(names, FetchWarnings.secretRejected(elementPath, r.widget, names.first()))
-                } else Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, origin, FetchWarnings.Why.status(reply.code)))
+                } else Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, origin, FetchWarnings.Why.Status(reply.code)))
             is Reply.Refused -> Outcome.Failed(Failure.Refused, refused(path, reply))
             is Reply.Unreachable -> Outcome.Failed(Failure.Unreachable, FetchWarnings.unreachable(path, reply.origin.ifEmpty { origin }))
             is Reply.TlsFailed -> Outcome.Failed(Failure.Tls, FetchWarnings.tlsFailed(path, reply.origin))
-            is Reply.TooLarge -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, reply.origin, FetchWarnings.Why.TOO_LARGE))
-            is Reply.Malformed -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, reply.origin, FetchWarnings.Why.UNSUPPORTED))
-            is Reply.TimedOut -> Outcome.Failed(Failure.TimedOut, FetchWarnings.failed(path, reply.origin, FetchWarnings.Why.TIMEOUT))
-            is Reply.BadRequest -> Outcome.Failed(Failure.BadRequest, FetchWarnings.failed(path, reply.origin.ifEmpty { origin }, FetchWarnings.Why.BAD_REQUEST))
+            is Reply.TooLarge -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, reply.origin, FetchWarnings.Why.TooLarge))
+            is Reply.Malformed -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, reply.origin, FetchWarnings.Why.Unsupported))
+            is Reply.TimedOut -> Outcome.Failed(Failure.TimedOut, FetchWarnings.failed(path, reply.origin, FetchWarnings.Why.Timeout))
+            is Reply.BadRequest -> Outcome.Failed(Failure.BadRequest, FetchWarnings.failed(path, reply.origin.ifEmpty { origin }, FetchWarnings.Why.BadRequest))
             Reply.Cancelled -> Outcome.Cancelled
             Reply.Inert -> Outcome.Inert
         }
