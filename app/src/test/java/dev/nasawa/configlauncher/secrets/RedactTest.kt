@@ -65,6 +65,21 @@ class RedactTest {
             assertEquals(raw, "[unreadable address]", Redact.url(raw))
     }
 
+    @Test fun theFallbackKeepsABracketedIpv6HostAndRefusesABadOne() {
+        // A '/' inside the userinfo makes java.net.URI refuse the address, so these go through the fallback host check.
+        assertEquals("https://[::1]:8080/p", Redact.url("https://user:tok/x@[::1]:8080/p?k=v"))
+        assertEquals("https://[2001:db8::1]/p", Redact.url("https://u:tok/x@[2001:db8::1]/p"))
+        assertEquals("[unreadable address]", Redact.url("https://user:tok/x@[::1]:SECRET9x/p"))    // a non-numeric port
+        assertEquals("[unreadable address]", Redact.url("https://user:tok/x@[SECRET9x]/p"))         // not an IPv6 literal
+    }
+
+    @Test fun thePercentSignIsNotAHostCharacterInTheFallback() {
+        for (raw in listOf("https://SEC%52ET9x", "https://SEC%52ET9x/p", "https://user:tok/x@SEC%52ET9x/p")) {
+            val out = Redact.url(raw)
+            assertEquals(raw, "[unreadable address]", out)
+        }
+    }
+
     @Test fun userinfoBeforeAnAtIsStillCutWhateverItHolds() {
         val s = "SECRET9x"
         for (raw in listOf("https://user:$s@ha.example.com/x", "https://user:@ha.example.com/x", "https://a:b:$s@ha.example.com/x",

@@ -227,6 +227,20 @@ class SecretStoreTest {
         assertFalse(store.isRejected("ha", ha))
     }
 
+    @Test fun markRejectedOnADeadRecordDoesNothing() {
+        store.put("ha", ha, marker)
+        val before = files().single().readBytes()
+        val v = store.version.value
+        cipher.failOpen = true
+        assertFalse(store.markRejected("ha", ha))                    // as has() and isRejected(): a record that can't open is missing
+        assertFalse(store.markRejected("zz", ha))
+        assertArrayEquals(before, files().single().readBytes())      // not rewritten
+        assertEquals(v, store.version.value)                          // no change announced
+        cipher.failOpen = false
+        assertFalse(store.isRejected("ha", ha))                       // the flag was never set
+        assertTrue(store.markRejected("ha", ha)); assertTrue(store.isRejected("ha", ha))
+    }
+
     @Test fun aRecordUnderTheWrongKeyIsNotListedEither() {
         store.put("ha", ha, marker)
         val f = files().single()

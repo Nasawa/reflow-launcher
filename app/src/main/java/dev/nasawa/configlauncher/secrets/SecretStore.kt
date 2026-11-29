@@ -98,10 +98,10 @@ class SecretStore(private val dir: File, internal val cipher: SecretCipher) {
     /** Whether the stored value was refused by the origin (a 401 or 403) and is waiting for a re-enter. False when there is none, or it is dead. */
     @Synchronized fun isRejected(name: String, origin: String): Boolean = ref(name, origin)?.let { live(it)?.rejected } == true
 
-    /** Marks the stored value `rejected` and keeps it (§6.3). False when there is no readable record. */
+    /** Marks the stored value `rejected` and keeps it (§6.3). False, and nothing written, when there is no record that opens (a dead one reads as missing, as [has] does). */
     @Synchronized fun markRejected(name: String, origin: String): Boolean {
         val ref = ref(name, origin) ?: return false
-        val h = header(ref) ?: return false
+        val h = live(ref) ?: return false
         if (h.rejected) return true
         val bytes = h.bytes.copyOf().also { it[FLAGS_AT] = (it[FLAGS_AT].toInt() or REJECTED).toByte() }
         return writeBytes(ref, bytes).also { if (it) _version.update { v -> v + 1 } }
