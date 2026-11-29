@@ -834,10 +834,14 @@ class ConfigEngine(
     }
 
     /** The bindings a template `src` resolves against: the card's data (the ambient values only matter to the renderer). */
-    private fun pictureEnv(id: String) = dev.nasawa.configlauncher.config.Bindings.Env(
+    internal fun pictureEnv(id: String) = dev.nasawa.configlauncher.config.Bindings.Env(
         now = java.time.Instant.ofEpochMilli(clock()), zone = java.time.ZoneOffset.UTC, locale = java.util.Locale.ROOT, is24Hour = true,
         data = widgetReader.snapshots()[id]?.data?.root,
+        fetch = dev.nasawa.configlauncher.config.Bindings.fetchEnv(fetched()[id], dev.nasawa.configlauncher.config.Elements.FL_FETCH),
     )
+
+    /** #369 RW-9b: the fetch scheduler's last good answers (element id → source name → JSON), for `{fetch:…}` in a picture `src`. Empty (the default) until home sets it, and home sets it only at FL_FETCH or above, so a shipped level 6 never binds a fetch answer. */
+    @Volatile var fetched: () -> Map<String, Map<String, kotlinx.serialization.json.JsonElement>> = { emptyMap() }
 
     /**
      * #363: read one listed picture of card [id] for the renderer (call off the main thread). Checked for size, format

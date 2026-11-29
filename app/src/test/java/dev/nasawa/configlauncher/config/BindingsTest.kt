@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -193,6 +194,59 @@ class BindingsTest {
         assertEquals(Bindings.MISSING, text("{fetch:usage.state}"))
         val snap = Json.parseToJsonElement("""{"state":79.4}""").jsonObject
         assertEquals("79.4", text("{fetch:usage.state}", env(fetch = mapOf("usage" to snap))))
+    }
+
+    // ---- #369 RW-9b: {fetch:source.path} against the scheduler's last good answers, by the same rules as {data:…} (reflow-widgets.md §4.3) ----
+
+    private fun answers(vararg pairs: Pair<String, String>) = pairs.associate { (k, v) -> k to Json.parseToJsonElement(v) }
+    private fun fetchEnv(vararg pairs: Pair<String, String>, level: Int = Elements.FL_FETCH) = env(fetch = Bindings.fetchEnv(answers(*pairs), level))
+
+    @Test fun fetchEnvIsEmptyBelowLevelSevenAndTheShippedDefaultIsInert() {
+        val a = answers("usage" to """{"state":"idle"}""")
+        assertEquals(emptyMap<String, JsonObject>(), Bindings.fetchEnv(a, Elements.FL_CARDS_READOUT))
+        assertEquals(emptyMap<String, JsonObject>(), Bindings.fetchEnv(a))                  // FEATURE_LEVEL is 6
+        assertEquals(setOf("usage"), Bindings.fetchEnv(a, Elements.FL_FETCH).keys)
+        assertEquals(Bindings.MISSING, text("{fetch:usage.state}", env(fetch = Bindings.fetchEnv(a))))
+        assertEquals(emptyMap<String, JsonObject>(), Bindings.fetchEnv(null, Elements.FL_FETCH))
+    }
+
+    @Test fun beforeTheFirstFetchEveryTokenIsAMissingPathAndTheDefaultApplies() {
+        val none = fetchEnv()
+        assertEquals(Bindings.MISSING, text("{fetch:usage.state}", none))
+        assertEquals("unknown", text("{fetch:usage.state|default:unknown}", none))
+        assertEquals(Bindings.MISSING, text("{fetch:usage.state|round:1}", none))
+        assertTrue(value("{fetch:usage.state}", none).let { !it.empty && it.number == null })
+    }
+
+    @Test fun pathsReachObjectsAndIndexesAndEveryOtherShapeIsMissing() {
+        val e = fetchEnv("usage" to """{"state":"idle","attributes":{"ctx":79.43,"list":[{"n":"a"},{"n":"b"}],"on":true,"off":false},"gone":null,"blank":"","obj":{"x":1},"arr":[1,2]}""")
+        assertEquals("idle", text("{fetch:usage.state}", e))
+        assertEquals("79", text("{fetch:usage.attributes.ctx|round}", e))
+        assertEquals("79.4", text("{fetch:usage.attributes.ctx|round:1}", e))
+        assertEquals("b", text("{fetch:usage.attributes.list[1].n}", e))
+        assertEquals("true", text("{fetch:usage.attributes.on}", e)); assertEquals("false", text("{fetch:usage.attributes.off}", e))
+        // null, a missing key, an index past the end, an object and an array are all a missing path.
+        for (p in listOf("gone", "nope", "attributes.list[9].n", "obj", "arr", "attributes.ctx.deeper", "state.deeper")) assertEquals(p, Bindings.MISSING, text("{fetch:usage.$p}", e))
+        assertEquals("fallback", text("{fetch:usage.gone|default:fallback}", e)); assertEquals("fallback", text("{fetch:usage.obj|default:fallback}", e))
+        assertEquals("idle", text("{fetch:usage.state|default:fallback}", e))
+        // the empty string is not drawn, and the default does not replace it.
+        assertTrue(value("{fetch:usage.blank}", e).empty); assertTrue(value("{fetch:usage.blank|default:x}", e).empty)
+        // a source that never answered is missing even when another has.
+        assertEquals(Bindings.MISSING, text("{fetch:other.state}", e))
+    }
+
+    @Test fun twoSourcesOfOneCardAreIndependentAndAnArrayAnswerIsNotAddressable() {
+        val e = fetchEnv("a" to """{"v":1}""", "b" to """{"v":2}""", "list" to """[{"v":3}]""")
+        assertEquals("1 2", text("{fetch:a.v} {fetch:b.v}", e))
+        assertEquals(setOf("a", "b"), e.fetch.keys)
+        // The §4.3 grammar starts every path with a key, so no token reaches into an array root.
+        assertEquals(Bindings.MISSING, text("{fetch:list.v}", e)); assertEquals(Bindings.MISSING, text("{fetch:list.[0].v}", e))
+        assertNotNull(Bindings.check("{fetch:list.[0].v}", "elements[0].text"))
+    }
+
+    @Test fun aFetchTokenAndADataTokenDoNotCollide() {
+        val e = env(data = """{"state":"from-file"}""", fetch = Bindings.fetchEnv(answers("usage" to """{"state":"from-fetch"}"""), Elements.FL_FETCH))
+        assertEquals("from-file / from-fetch", text("{data:state} / {fetch:usage.state}", e))
     }
 
     @Test fun pictureSrcRejectsFormattersAndAmbientTokens() {

@@ -41,7 +41,10 @@ object Bindings {
         val locale: Locale,
         val is24Hour: Boolean,
         val data: JsonObject? = null,
-        /** Source id → snapshot. Empty in M1; `{fetch:…}` then evaluates as a missing path. */
+        /**
+         * Source name → the source's last good answer (an object root; see [fetchEnv]). Empty before the first fetch and below FL_FETCH, and `{fetch:…}`
+         * then evaluates as a missing path (`—`, or the `default`), the same as a missing `{data:…}` path.
+         */
         val fetch: Map<String, JsonObject> = emptyMap(),
         val batteryPercent: Int? = null,
         val charging: Boolean = false,
@@ -379,7 +382,7 @@ object Bindings {
                 }
             }
             Kind.Fetch -> {
-                // M1: parse-only. A snapshot in [Env.fetch] is honoured when present so tests can pin the grammar.
+                // The source's last good answer, from the scheduler (RW-9b), by the same rules as {data:…}: missing or null is `—` (or the default), "" is not drawn.
                 when (val s = scalar(env.fetch[tok.source], tok.path!!)) {
                     null -> missing = true
                     is Scalar.Empty -> empty = true
@@ -470,6 +473,15 @@ object Bindings {
         data class Num(val n: Double, override val text: String) : Scalar
         data object Empty : Scalar { override val text = "" }
     }
+
+    /**
+     * #369 RW-9b: the [Env.fetch] of one card from the scheduler's snapshots of it (source name → last good answer). **Inert below
+     * [Elements.FL_FETCH]**: empty. A source whose answer isn't an object (a JSON array at the top) isn't addressable: the §4.3 path grammar
+     * starts every path with a key, so `{fetch:src.…}` into it is a missing path (`—`).
+     */
+    fun fetchEnv(snapshots: Map<String, JsonElement>?, featureLevel: Int = Elements.FEATURE_LEVEL): Map<String, JsonObject> =
+        if (featureLevel < Elements.FL_FETCH || snapshots == null) emptyMap()
+        else snapshots.mapNotNull { (k, v) -> (v as? JsonObject)?.let { k to it } }.toMap()
 
     /** Missing, JSON null, or a structured value is null. An empty string is [Scalar.Empty] (not drawn), not `—`. */
     fun scalar(root: JsonObject?, path: String): Scalar? {

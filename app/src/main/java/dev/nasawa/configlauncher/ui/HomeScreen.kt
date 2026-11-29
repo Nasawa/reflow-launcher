@@ -114,7 +114,7 @@ fun HomeScreen(vm: HomeViewModel) {
     val consentReport = remember(ui.load.config, consentVersion) { consent?.report(ui.load.config).orEmpty() }
     fun consentTiles(pageId: String) = ConsentUi.tiles(ui.load.config, consentReport, pageId)
     // #362 RW-2: live card renderer state (data, clock tick, link taps, reload).
-    val cards = rememberCardHost(vm.store.engine, consent, ui.load.config)
+    val cards = rememberCardHost(vm.store.engine, consent, ui.load.config, fetched = vm.refresh.snapshots)
     // #364 `ui.openDrawer`: a card's tap opens the drawer; its `keyboard` (true unless the file says false) beats the menu setting for this one open.
     var drawerKeyboard by remember { mutableStateOf<Boolean?>(null) }
     cards.openDrawer = { keyboard -> drawerKeyboard = keyboard; drawerOpen = true }

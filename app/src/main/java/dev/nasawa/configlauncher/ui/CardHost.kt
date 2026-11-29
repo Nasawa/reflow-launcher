@@ -64,11 +64,15 @@ class CardHost internal constructor(
     /** At least this long between starting a reload and showing its result (ux.md §17.14: 400 ms, none with reduced motion). */
     private val minReloadMs: Long = 400,
     private val reducedMotion: () -> Boolean = { false },
+    /** Below [dev.nasawa.configlauncher.config.Elements.FL_FETCH] the fetched answers are never bound. Tests build at 7. */
+    private val featureLevel: Int = dev.nasawa.configlauncher.config.Elements.FEATURE_LEVEL,
     private val startActivity: (Intent) -> Boolean = { i -> runCatching { context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess },
 ) {
     // State, so a tile that reads them redraws when the file, the data, the tick or the ambient values change.
     var config by mutableStateOf(LauncherConfig(pages = emptyList()))
     var snapshots by mutableStateOf<Map<String, WidgetDataReader.Snapshot>>(emptyMap())
+    /** #369 RW-9b: the scheduler's last good answers (element id → source name → JSON). State, so a card with a `{fetch:…}` token redraws when one changes. */
+    var fetched by mutableStateOf<Map<String, Map<String, kotlinx.serialization.json.JsonElement>>>(emptyMap())
     var now by mutableStateOf(Instant.EPOCH)
     var ambient by mutableStateOf(CardAmbient(true, null, false, false, false, null))
 
@@ -88,7 +92,7 @@ class CardHost internal constructor(
 
     fun env(id: String): Bindings.Env = Bindings.Env(
         now = now, zone = ambient.zone, locale = ambient.locale, is24Hour = ambient.is24Hour,
-        data = snapshots[id]?.data?.root, batteryPercent = ambient.batteryPercent, charging = ambient.charging, full = ambient.full, plugged = ambient.plugged, nextAlarm = ambient.nextAlarm,
+        data = snapshots[id]?.data?.root, fetch = Bindings.fetchEnv(fetched[id], featureLevel), batteryPercent = ambient.batteryPercent, charging = ambient.charging, full = ambient.full, plugged = ambient.plugged, nextAlarm = ambient.nextAlarm,
     )
 
     /** The card as it should draw now, or null when it isn't a card this launcher can parse. */
@@ -200,6 +204,8 @@ internal fun reloadHoldMs(reducedMotion: Boolean, minReloadMs: Long = 400L): Lon
 fun rememberCardHost(
     engine: ConfigEngine, consent: ConsentStore?, config: LauncherConfig,
     pictures: CardPictures? = null, clock: () -> Instant = Instant::now,
+    /** #369 RW-9b: the fetch scheduler's snapshots (null in a test that has none). */
+    fetched: kotlinx.coroutines.flow.StateFlow<Map<String, Map<String, kotlinx.serialization.json.JsonElement>>>? = null,
 ): CardHost {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
@@ -217,6 +223,8 @@ fun rememberCardHost(
     val host = remember(engine, consent, shown) { CardHost(ctx, scope, engine, consent, pictures = shown, reducedMotion = { ReducedMotion.on(ctx) }) }
     host.config = config
     host.snapshots = data
+    val fetchedNow = fetched?.collectAsStateWithLifecycle()?.value
+    if (fetchedNow != null) host.fetched = fetchedNow
     // Reading `tick` makes every tick a new `now`.
     @Suppress("UNUSED_EXPRESSION") tick
     host.now = remember(tick, data, config) { clock() }

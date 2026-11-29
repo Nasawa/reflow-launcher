@@ -259,4 +259,48 @@ class CardHostTest {
         val e = r.host.env("w-1")
         assertEquals(14, e.batteryPercent); assertTrue(e.charging); assertFalse(e.full); assertTrue(e.plugged)
     }
+
+    // ---- #369 RW-9b: the fetched answers reach the card's bindings, a link tap and a picture src, at level 7 only ----
+
+    private val answers = mapOf("w-1" to mapOf("usage" to Json.parseToJsonElement("""{"url":"https://status.example.com/from-fetch","ctx":79.4,"list":[1]}""")))
+
+    private fun at(r: Rig, level: Int) = CardHost(ctx, CoroutineScope(Dispatchers.Unconfined), r.engine, r.consent, minReloadMs = 0, featureLevel = level, startActivity = { r.opened += it; true }).also {
+        it.config = r.host.config; it.snapshots = r.host.snapshots; it.now = r.host.now; it.fetched = answers
+    }
+
+    @Test fun theFetchedAnswersAreBoundAtLevelSevenAndEmptyAtTheShippedLevel() {
+        val r = rig("https://status.example.com", "https://status.example.com/x")
+        val seven = at(r, dev.nasawa.configlauncher.config.Elements.FL_FETCH)
+        assertEquals(setOf("usage"), seven.env("w-1").fetch.keys)
+        assertEquals("79", Bindings.expand("{fetch:usage.ctx|round}", seven.env("w-1")).text)
+        assertEquals("a card with no answer yet is a missing path", Bindings.MISSING, Bindings.expand("{fetch:usage.ctx}", seven.env("w-2")).text)
+        // an array answer is held by the scheduler but is not addressable
+        val shipped = at(r, dev.nasawa.configlauncher.config.Elements.FEATURE_LEVEL)
+        assertTrue(shipped.env("w-1").fetch.isEmpty())
+        assertEquals(Bindings.MISSING, Bindings.expand("{fetch:usage.ctx}", shipped.env("w-1")).text)
+    }
+
+    @Test fun aLinkTemplateWithAFetchTokenResolvesAtTapTimeFromTheLatestAnswer() {
+        val r = rig("https://status.example.com", "https://status.example.com/x")
+        val h = at(r, dev.nasawa.configlauncher.config.Elements.FL_FETCH)
+        h.tap("w-1", CardSpec.Tap.OpenUrl("{fetch:usage.url}"), path)
+        assertEquals(listOf("https://status.example.com/from-fetch"), r.opened.map { it.data.toString() })
+        // the answer changes; the next tap follows it (nothing is cached with the card)
+        h.fetched = mapOf("w-1" to mapOf("usage" to Json.parseToJsonElement("""{"url":"https://status.example.com/newer"}""")))
+        h.tap("w-1", CardSpec.Tap.OpenUrl("{fetch:usage.url}"), path)
+        assertEquals("https://status.example.com/newer", r.opened.last().data.toString())
+        // a missing answer is an empty link: the empty snackbar and nothing opens
+        h.fetched = emptyMap(); r.opened.clear()
+        h.tap("w-1", CardSpec.Tap.OpenUrl("{fetch:usage.url}"), path)
+        assertTrue(r.opened.isEmpty())
+    }
+
+    @Test fun aPictureSrcSeesTheAnswersOnlyWhenHomeHasProvidedThem() {
+        val r = rig("https://status.example.com", "https://status.example.com/x")
+        assertTrue("the default is inert", r.engine.pictureEnv("w-1").fetch.isEmpty())
+        r.engine.fetched = { answers }
+        assertEquals(setOf("usage"), r.engine.pictureEnv("w-1").fetch.keys)
+        assertTrue(r.engine.pictureEnv("w-2").fetch.isEmpty())
+    }
+
 }

@@ -58,6 +58,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     init {
         if (Elements.FEATURE_LEVEL >= Elements.FL_FETCH) {
             store.engine.refetch = { id -> refresh.reload(id) }
+            store.engine.fetched = { refresh.snapshots.value }
             viewModelScope.launch(Dispatchers.IO) { store.state.map { it.config }.distinctUntilChanged().collect { refreshSources() } }
             viewModelScope.launch(Dispatchers.IO) { refresh.warnings.collect { store.engine.setFetchWarnings(it) } }
             // A secret entered or an OK given: waiting sources look again.
