@@ -9,6 +9,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
+import dev.nasawa.configlauncher.card.CardChrome
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.nasawa.configlauncher.config.ConfigCodec
@@ -54,7 +55,7 @@ class CardFetchRenderTest {
          "data":{"sources":[{"name":"usage","url":"https://ha.example/usage","every":"PT5M"}]},
          "layouts":{"1x1":[{"type":"text","text":"Used {fetch:usage.ctx|round}"},{"type":"text","text":"{fetch:usage.note|default:none}"}]}}]}"""
 
-    private class Clock { var now = 1_000_000L; val calls = mutableListOf<Pair<SourceRequest, (Outcome) -> Unit>>() }
+    private class Clock { var now = Instant.parse("2026-10-19T15:00:00Z").toEpochMilli(); val calls = mutableListOf<Pair<SourceRequest, (Outcome) -> Unit>>() }
 
     /** The tile's text is one merged node whose description is every drawn line, so a line is found as part of it. */
     private fun see(s: String) = rule.onNode(hasContentDescription(s, substring = true)).assertExists()
@@ -62,18 +63,22 @@ class CardFetchRenderTest {
 
     private fun body(s: String): Outcome = Json.parseToJsonElement(s).jsonObject.let { Outcome.Data(it, s.toByteArray(), "https://ha.example/usage") }
 
+    private lateinit var host: CardHost
+
     private fun launch(level: Int): Pair<RefreshScheduler, Clock> {
         val c = Clock()
-        val sched = RefreshScheduler({ req, done -> c.calls += req to done }, { _, _ -> {} }, { c.now }, featureLevel = level)
+        val sched = RefreshScheduler({ req, done -> c.calls += req to done }, { _, _ -> {} }, { c.now }, featureLevel = level, wall = { c.now })
         sched.setSources(listOf(RefreshSchedulerTest.source("usage", id = "w-1", origin = "https://ha.example", every = 5 * 60_000L)))
         sched.setGates(RefreshSchedulerTest.OPEN)
         val engine = ConfigEngine(LocalFileSource(tmp.newFolder()), LastGoodStore(tmp.newFolder()), 0)
-        val host = CardHost(ApplicationProvider.getApplicationContext(), CoroutineScope(Dispatchers.Unconfined), engine, null, minReloadMs = 0, featureLevel = level)
+        host = CardHost(ApplicationProvider.getApplicationContext(), CoroutineScope(Dispatchers.Unconfined), engine, null, minReloadMs = 0, featureLevel = level)
         host.config = (ConfigCodec.decode(raw, featureLevel = Elements.FL_FETCH) as ParseResult.Ok).config
-        host.now = Instant.parse("2026-10-19T15:00:00Z")
+        host.now = Instant.ofEpochMilli(c.now)
         rule.setContent {
             val snaps by sched.snapshots.collectAsState()
-            host.fetched = snaps   // what rememberCardHost does with the scheduler's flow
+            host.fetched = snaps   // what rememberCardHost does with the scheduler's flows
+            val times by sched.fetchedAt.collectAsState()
+            host.fetchedAt = times
             HomeThemed(false) { Box(Modifier.size(320.dp, 240.dp)) { host.view("w-1")?.let { CardTile(it, 80f, Modifier.size(320.dp, 240.dp)) } } }
         }
         rule.waitForIdle()
@@ -113,6 +118,37 @@ class CardFetchRenderTest {
         c.calls[2].second(Outcome.Failed(Failure.Unreachable, "elements[0].data.sources[0]: down")); rule.waitForIdle()
         see("Used 56"); see("two")
         assertEquals(listOf("elements[0].data.sources[0]: down"), sched.warnings.value)
+    }
+
+    private fun asOfText(at: Instant) = ctx.getString(dev.nasawa.configlauncher.R.string.card_as_of, CardChrome.clock(at, host.env("w-1")))
+    private val ctx get() = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private fun at(min: Long) = rule.runOnIdle { host.now = Instant.ofEpochMilli(host.now.toEpochMilli() + min * 60_000) }.also { rule.waitForIdle() }
+
+    @Test fun asOfIsTheFetchTimeAndTheCardGoesStaleAfterTwiceEveryWithFakeTime() {
+        val (_, c) = launch(Elements.FL_FETCH)
+        val fetched = Instant.ofEpochMilli(c.now)
+        c.calls[0].second(body("""{"ctx":10.2,"note":"one"}""")); rule.waitForIdle()
+        assertEquals(asOfText(fetched), host.asOf("w-1")); see("Used 10"); gone("stale")
+        // the default staleAfter is 2 x PT5M = 10 minutes; nothing else happens, only time
+        at(10); gone("stale")
+        at(1); see("stale, as of")
+        assertEquals(asOfText(fetched), host.asOf("w-1"))
+    }
+
+    @Test fun aFailureKeepsTheLastGoodDataWithItsOriginalAsOfAndItGoesStaleThenANewAnswerFreshensIt() {
+        val (sched, c) = launch(Elements.FL_FETCH)
+        val first = Instant.ofEpochMilli(c.now)
+        c.calls[0].second(body("""{"ctx":10.2,"note":"one"}""")); rule.waitForIdle()
+        at(6); c.now += 6 * 60_000L
+        assertEquals(RefreshScheduler.Reload.Started(1), sched.reload("w-1"))
+        c.calls[1].second(Outcome.Failed(Failure.Unreachable, "elements[0].data.sources[0]: down")); rule.waitForIdle()
+        see("Used 10"); see("one"); gone("stale")                          // 6 minutes: the failure changed nothing
+        assertEquals(asOfText(first), host.asOf("w-1"))
+        at(5); c.now += 5 * 60_000L                                         // 11 minutes since the good answer
+        see("Used 10"); see("stale, as of"); assertEquals("still the original as of", asOfText(first), host.asOf("w-1"))
+        assertEquals(RefreshScheduler.Reload.Started(1), sched.reload("w-1"))
+        c.calls[2].second(body("""{"ctx":10.2,"note":"one"}""")); rule.waitForIdle()   // the same body again: fresh, though nothing was redrawn
+        gone("stale"); assertEquals(asOfText(Instant.ofEpochMilli(c.now)), host.asOf("w-1"))
     }
 
     @Test fun belowLevelSevenNothingIsBoundAndTheShippedLevelStaysMissing() {

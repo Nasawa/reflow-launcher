@@ -385,6 +385,63 @@ class RefreshSchedulerTest {
         w.advance(2 * min); w.ok(2); assertTrue(w.sched.warnings.value.isEmpty())
     }
 
+    // ---- #369 RW-9b: when each answer finished (the `as of` fallback), and nothing kept across a restart ----
+
+    private fun times(w: World) = w.sched.fetchedAt.value["w1"].orEmpty()
+
+    @Test fun everyGoodAnswerRecordsWhenItFinishedAnIdenticalBodyTooAndAFailureKeepsTheOldTime() {
+        val w = World(); w.sched.setSources(listOf(source(every = min))); w.open()
+        assertTrue("nothing before the first answer", w.sched.fetchedAt.value.isEmpty())
+        w.advance(5_000); w.ok(0, """{"v":1}""")
+        assertEquals(mapOf("usage" to 1_005_000L), times(w))
+        val snaps = w.sched.snapshots.value
+        w.advance(min); w.ok(1, """{"v":1}""")                      // the same body: no new snapshot, but the source is fresh again
+        assertSame(snaps, w.sched.snapshots.value)
+        assertEquals("the time moved though the body did not", w.now, times(w).getValue("usage"))
+        val good = times(w).getValue("usage")
+        w.advance(min); w.fail(2)
+        assertEquals("a failure leaves the last good time alone", good, times(w).getValue("usage"))
+        w.advance(10 * min); w.ok(3, """{"v":2}""")
+        assertEquals(w.now, times(w).getValue("usage"))
+    }
+
+    @Test fun theTimeIsPerSourceAndGoesWithARemovedSource() {
+        val w = World(); w.sched.setSources(listOf(source("a"), source("b", origin = "https://other.example"))); w.open()
+        w.ok(0); w.advance(1_000); w.ok(1)
+        assertEquals(setOf("a", "b"), times(w).keys)
+        assertTrue(times(w).getValue("b") > times(w).getValue("a"))
+        w.sched.setSources(listOf(source("a")))
+        assertEquals(setOf("a"), times(w).keys)
+        w.sched.setSources(emptyList())
+        assertTrue(w.sched.fetchedAt.value.isEmpty())
+    }
+
+    @Test fun belowLevelSevenNoTimeIsRecorded() {
+        val w = World(level = 6); w.sched.setSources(listOf(source())); w.open()
+        assertTrue(w.calls.isEmpty()); assertTrue(w.sched.fetchedAt.value.isEmpty())
+    }
+
+    @Test fun afterARestartTheCacheIsEmptyAndTheFirstGlanceFetchesAtOnce() {
+        // The last good answers live in memory only (authenticated data never goes to disk). A new process is a new scheduler: nothing to show, so it fetches the moment home is open.
+        val before = World(); before.sched.setSources(listOf(source("a"), source("b", origin = "https://other.example"))); before.open(); before.ok(0); before.ok(1)
+        assertFalse(before.sched.snapshots.value.isEmpty())
+        val after = World().also { it.now = before.now + 3 * hour }
+        after.sched.setSources(listOf(source("a"), source("b", origin = "https://other.example")))
+        assertTrue("empty cache", after.sched.snapshots.value.isEmpty() && after.sched.fetchedAt.value.isEmpty())
+        assertTrue("no timer and no fetch before home is open", after.calls.isEmpty() && after.live.isEmpty())
+        val glance = after.now
+        after.open()
+        assertEquals("one fetch per source at once, with no wait for a tick or jitter", listOf(glance, glance), after.calls.map { it.at })
+        after.ok(0); after.ok(1)
+        assertEquals(setOf("usage".let { "a" }, "b"), after.sched.snapshots.value.getValue("w1").keys)
+    }
+
+    @Test fun theSchedulerWritesNothingToDisk() {
+        val src = java.io.File(System.getProperty("repoRoot")!!, "app/src/main/java/dev/nasawa/configlauncher/fetch/RefreshScheduler.kt").readLines().map { it.substringBefore("//") }
+            .filterNot { it.trimStart().startsWith("*") || it.trimStart().startsWith("/**") }.joinToString("\n")
+        for (w in listOf("java.io", "java.nio", "File(", "filesDir", "cacheDir", "SharedPreferences", "DataStore", "openFileOutput", "writeText", "writeBytes", "FileOutputStream", "Room", "SQLite")) assertFalse("RefreshScheduler must not use $w", src.contains(w))
+    }
+
     @Test fun aSourceThatWasEditedStartsOverAndOneThatWasNotKeepsItsTimerAndAnswer() {
         val w = World(); w.sched.setSources(listOf(source("a"), source("b", id = "w2", n = 1, origin = "https://other.example"))); w.open(); w.ok(0); w.ok(1)
         w.advance(5 * min)

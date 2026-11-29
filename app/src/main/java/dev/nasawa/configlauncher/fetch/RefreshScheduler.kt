@@ -39,6 +39,8 @@ class RefreshScheduler(
     private val clients: FetchClients? = null,
     private val random: () -> Double = Math::random,
     private val featureLevel: Int = Elements.FEATURE_LEVEL,
+    /** Wall-clock ms, only to say when an answer arrived (`as of`, §7 `staleAfter`). [clock] is monotonic and can't be shown to a person. Tests pass the same fake. */
+    private val wall: () -> Long = clock,
 ) {
     /** Starts one source's fetch off the caller's thread and calls [done] exactly once with the outcome (from any thread). */
     fun interface Starter { fun start(r: SourceRequest, done: (Outcome) -> Unit) }
@@ -105,6 +107,13 @@ class RefreshScheduler(
     private val _snapshots = MutableStateFlow<Map<String, Map<String, JsonElement>>>(emptyMap())
     /** element id -> source name -> the last good answer. It changes only when an answer's body differs from the last one (no recompose for an identical answer). */
     val snapshots: StateFlow<Map<String, Map<String, JsonElement>>> = _snapshots
+    private val _fetchedAt = MutableStateFlow<Map<String, Map<String, Long>>>(emptyMap())
+    /**
+     * element id -> source name -> the wall-clock ms the last good answer finished (RW-9b: the `as of` fallback when `data.asOf` isn't in the answer, C4/§7). It moves on
+     * **every** good answer, an identical body included, so a value that never changes doesn't go stale while its source keeps answering; a failure leaves it alone,
+     * so the last good answer goes stale with its own time. In memory only: nothing here is written to disk, so after a restart it starts empty and the first glance fetches.
+     */
+    val fetchedAt: StateFlow<Map<String, Map<String, Long>>> = _fetchedAt
     private val _warnings = MutableStateFlow<List<String>>(emptyList())
     /** The sentences for status.json `warnings`: the every clamp, a waiting or rejected secret, a failed fetch, a source held by the hourly cap. Empty once they clear. */
     val warnings: StateFlow<List<String>> = _warnings
@@ -246,6 +255,7 @@ class RefreshScheduler(
                     val same = st.lastBody?.contentEquals(outcome.body) == true
                     st.lastBody = outcome.body
                     if (!same) _snapshots.value = _snapshots.value + (src.elementId to (_snapshots.value[src.elementId].orEmpty() + (src.name to outcome.json)))
+                    _fetchedAt.value = _fetchedAt.value + (src.elementId to (_fetchedAt.value[src.elementId].orEmpty() + (src.name to wall())))
                     st.due = now + jitter(base)
                 }
                 is Outcome.Wait -> { refund(src.origin); st.waiting = true; st.warnings = listOf(outcome.warning) }
@@ -278,6 +288,9 @@ class RefreshScheduler(
         val now = _snapshots.value
         val kept = now.mapNotNull { (id, m) -> m.filterKeys { n -> live.any { it.elementId == id && it.name == n } }.takeIf { it.isNotEmpty() }?.let { id to it } }.toMap()
         if (kept != now) _snapshots.value = kept
+        val times = _fetchedAt.value
+        val keptTimes = times.mapNotNull { (id, m) -> m.filterKeys { n -> live.any { it.elementId == id && it.name == n } }.takeIf { it.isNotEmpty() }?.let { id to it } }.toMap()
+        if (keptTimes != times) _fetchedAt.value = keptTimes
     }
 
     private fun publishWarnings() {

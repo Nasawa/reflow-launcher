@@ -46,6 +46,8 @@ object Bindings {
          * then evaluates as a missing path (`—`, or the `default`), the same as a missing `{data:…}` path.
          */
         val fetch: Map<String, JsonObject> = emptyMap(),
+        /** Source name -> when its last good answer finished (RW-9b), for every source that has one, an array answer included. The `as of` fallback of §7. */
+        val fetchedAt: Map<String, Instant> = emptyMap(),
         val batteryPercent: Int? = null,
         val charging: Boolean = false,
         val full: Boolean = false,
@@ -482,6 +484,10 @@ object Bindings {
     fun fetchEnv(snapshots: Map<String, JsonElement>?, featureLevel: Int = Elements.FEATURE_LEVEL): Map<String, JsonObject> =
         if (featureLevel < Elements.FL_FETCH || snapshots == null) emptyMap()
         else snapshots.mapNotNull { (k, v) -> (v as? JsonObject)?.let { k to it } }.toMap()
+
+    /** The [Env.fetchedAt] of one card from the scheduler's wall-clock times (source name -> ms). Empty below [Elements.FL_FETCH], like [fetchEnv]. */
+    fun fetchedAtEnv(times: Map<String, Long>?, featureLevel: Int = Elements.FEATURE_LEVEL): Map<String, Instant> =
+        if (featureLevel < Elements.FL_FETCH || times == null) emptyMap() else times.mapValues { Instant.ofEpochMilli(it.value) }
 
     /** Missing, JSON null, or a structured value is null. An empty string is [Scalar.Empty] (not drawn), not `—`. */
     fun scalar(root: JsonObject?, path: String): Scalar? {

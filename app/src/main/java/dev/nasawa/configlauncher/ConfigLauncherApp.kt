@@ -49,6 +49,7 @@ class ConfigLauncherApp : Application() {
             timer = { delayMs, task -> val job = scope.launch(kotlinx.coroutines.Dispatchers.Default) { kotlinx.coroutines.delay(delayMs); task.run() }; { job.cancel() } },
             clock = android.os.SystemClock::elapsedRealtime,
             clients = fetchClients,
+            wall = System::currentTimeMillis,
         )
     }
     /** #300: providers, tiles and status for hosted widgets. */

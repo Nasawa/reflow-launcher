@@ -48,11 +48,20 @@ object CardChrome {
             if (spec.headerKey && spec.h > 1 && headerFits) Surface.None else Surface.Auto
     }
 
-    /** Stale means: the data says when it was written and `staleAfter` has passed, or the file is missing or unreadable. */
+    /**
+     * Stale means: the data says when it was written and `staleAfter` has passed, or the file is missing or unreadable.
+     *
+     * RW-9b (§5 C4, §7): a card with fetched sources adds one time per source that has answered: `data.asOf` (default `updatedAt`) read from that answer when it has a
+     * timestamp there, else the time the answer finished. The card shows the **oldest** of them and any file time, so it is stale as soon as any of its data is.
+     * A failed fetch keeps the last good answer and its time, so it goes stale on its own clock; nothing here is reset by a reload.
+     */
     data class Freshness(val asOf: Instant?, val stale: Boolean, val problem: Boolean)
 
     fun freshness(spec: CardSpec.Spec, env: Bindings.Env, problem: Boolean): Freshness {
-        val at = Bindings.asOf(env.data, spec.asOf?.let(Bindings::asOfPath) ?: "updatedAt", env.zone)
+        val path = spec.asOf?.let(Bindings::asOfPath) ?: "updatedAt"
+        val file = Bindings.asOf(env.data, path, env.zone)
+        val fetched = env.fetchedAt.map { (name, fetchedTime) -> env.fetch[name]?.let { Bindings.asOf(it, path, env.zone) } ?: fetchedTime }
+        val at = (listOfNotNull(file) + fetched).minOrNull()
         val stale = WidgetData.isStale(at?.toEpochMilli(), spec.staleAfterMs, env.now.toEpochMilli())
         return Freshness(at, stale || problem, problem)
     }

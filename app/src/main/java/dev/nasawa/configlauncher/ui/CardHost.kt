@@ -73,6 +73,8 @@ class CardHost internal constructor(
     var snapshots by mutableStateOf<Map<String, WidgetDataReader.Snapshot>>(emptyMap())
     /** #369 RW-9b: the scheduler's last good answers (element id → source name → JSON). State, so a card with a `{fetch:…}` token redraws when one changes. */
     var fetched by mutableStateOf<Map<String, Map<String, kotlinx.serialization.json.JsonElement>>>(emptyMap())
+    /** #369 RW-9b: when each source's last good answer finished (element id -> source name -> wall-clock ms), the `as of` fallback. */
+    var fetchedAt by mutableStateOf<Map<String, Map<String, Long>>>(emptyMap())
     var now by mutableStateOf(Instant.EPOCH)
     var ambient by mutableStateOf(CardAmbient(true, null, false, false, false, null))
 
@@ -92,7 +94,7 @@ class CardHost internal constructor(
 
     fun env(id: String): Bindings.Env = Bindings.Env(
         now = now, zone = ambient.zone, locale = ambient.locale, is24Hour = ambient.is24Hour,
-        data = snapshots[id]?.data?.root, fetch = Bindings.fetchEnv(fetched[id], featureLevel), batteryPercent = ambient.batteryPercent, charging = ambient.charging, full = ambient.full, plugged = ambient.plugged, nextAlarm = ambient.nextAlarm,
+        data = snapshots[id]?.data?.root, fetch = Bindings.fetchEnv(fetched[id], featureLevel), fetchedAt = Bindings.fetchedAtEnv(fetchedAt[id], featureLevel), batteryPercent = ambient.batteryPercent, charging = ambient.charging, full = ambient.full, plugged = ambient.plugged, nextAlarm = ambient.nextAlarm,
     )
 
     /** The card as it should draw now, or null when it isn't a card this launcher can parse. */
@@ -206,6 +208,7 @@ fun rememberCardHost(
     pictures: CardPictures? = null, clock: () -> Instant = Instant::now,
     /** #369 RW-9b: the fetch scheduler's snapshots (null in a test that has none). */
     fetched: kotlinx.coroutines.flow.StateFlow<Map<String, Map<String, kotlinx.serialization.json.JsonElement>>>? = null,
+    fetchedAt: kotlinx.coroutines.flow.StateFlow<Map<String, Map<String, Long>>>? = null,
 ): CardHost {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
@@ -225,6 +228,8 @@ fun rememberCardHost(
     host.snapshots = data
     val fetchedNow = fetched?.collectAsStateWithLifecycle()?.value
     if (fetchedNow != null) host.fetched = fetchedNow
+    val fetchedAtNow = fetchedAt?.collectAsStateWithLifecycle()?.value
+    if (fetchedAtNow != null) host.fetchedAt = fetchedAtNow
     // Reading `tick` makes every tick a new `now`.
     @Suppress("UNUSED_EXPRESSION") tick
     host.now = remember(tick, data, config) { clock() }
