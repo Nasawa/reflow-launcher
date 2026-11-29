@@ -91,7 +91,8 @@ object AuthPlacement {
         return Placed.Ok(requestUrl, out, base)
     }
 
-    private fun hasControl(s: String) = s.any { it < ' ' || it == '\u007f' }
+    /** The same set the value normalizer refuses ([SecretValues.hasControl]): a header or query value can't carry one. */
+    private fun hasControl(s: String) = SecretValues.hasControl(s)
 
     private fun decodeName(s: String): String = try { java.net.URLDecoder.decode(s, "UTF-8") } catch (_: IllegalArgumentException) { s }
 

@@ -24,9 +24,9 @@ class ConfigLauncherApp : Application() {
     val secrets by lazy { dev.nasawa.configlauncher.secrets.SecretStore(java.io.File(filesDir, "secrets"), dev.nasawa.configlauncher.secrets.KeystoreCipher()) }
     /** #367 RW-7b: the one-shot `secrets.import.json` prompt (reflow-widgets.md §6.6). */
     val secretImport: dev.nasawa.configlauncher.secrets.SecretImportController by lazy {
-        dev.nasawa.configlauncher.secrets.SecretImportController({ store.engine.source }, secrets) {
+        dev.nasawa.configlauncher.secrets.SecretImportController({ store.engine.source }, secrets, changed = {
             scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { store.engine.refreshStatus() } }
-        }
+        })
     }
     /** #300: providers, tiles and status for hosted widgets. */
     val widgets by lazy { dev.nasawa.configlauncher.hosted.WidgetRuntime(this, widgetHost, store.engine.bindings).also { store.engine.appWidgets = it } }

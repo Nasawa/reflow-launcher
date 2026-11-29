@@ -71,4 +71,66 @@ class SecretValuesTest {
         assertFalse(n.toString().contains("zq9"))
         assertEquals("zq9-marker-value", n.value)
     }
+
+    // ---- #397: the explicit trim set and the control set ----
+
+    private val trimmed = listOf(
+        0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x85, 0xA0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006,
+        0x2007, 0x2008, 0x2009, 0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0x200B, 0xFEFF)
+
+    @Test fun theTrimSetIsExactlyTheNamedOne() {
+        assertEquals(trimmed, SecretValues.TRIM_SET.map { it.code })
+    }
+
+    @Test fun everyCharacterOfTheTrimSetIsTrimmedAtBothEnds() {
+        for (c in trimmed) {
+            val ch = c.toChar()
+            val n = SecretValues.normalize("$ch$ch" + "v" + "$ch")
+            assertEquals("U+%04X".format(c), SecretValues.Status.Ok, n.status)
+            assertEquals("U+%04X".format(c), "v", n.value)
+            assertEquals("U+%04X".format(c), SecretValues.Status.Empty, status("$ch$ch"))     // and alone it is empty
+        }
+    }
+
+    @Test fun theSpecificTrimVectors() {
+        assertEquals("v", SecretValues.normalize("\u0085v\u0085").value)
+        assertEquals("v", SecretValues.normalize("\u200Bv\u200B").value)
+        assertEquals("v", SecretValues.normalize("\uFEFFv").value)
+        assertEquals("v", SecretValues.normalize("\u00A0\u3000v\u2028\u2029").value)
+    }
+
+    @Test fun u001CToU001FAreNotTrimmedTheyAreRefused() {
+        for (c in 0x1C..0x1F) {
+            val ch = c.toChar()
+            assertEquals(SecretValues.Status.ControlCharacter, status("${ch}v${ch}"))
+            assertEquals(SecretValues.Status.ControlCharacter, status("${ch}v"))
+            assertEquals(SecretValues.Status.ControlCharacter, status("v${ch}"))
+            assertEquals(SecretValues.Status.ControlCharacter, status("${ch}"))              // not empty: it isn't trimmed
+        }
+    }
+
+    @Test fun u180eAndOtherNonMembersAreNotTrimmed() {
+        // U+180E (Mongolian vowel separator) and U+2060 (word joiner) are not in the set: kept at the ends.
+        assertEquals("\u180Ev", SecretValues.normalize("\u180Ev").value)
+        assertEquals("v\u2060", SecretValues.normalize("v\u2060").value)
+    }
+
+    @Test fun everyClassOfControlCharacterInsideIsRefused() {
+        val inside = listOf(0x00, 0x01, 0x09, 0x0A, 0x0D, 0x1B, 0x1C, 0x1F, 0x7F, 0x80, 0x85, 0x8D, 0x9F, 0x2028, 0x2029)
+        for (c in inside) assertEquals("U+%04X".format(c), SecretValues.Status.ControlCharacter, status("a${c.toChar()}b"))
+        // Trimmed at the ends, refused inside, for the three that are in both sets.
+        for (c in listOf(0x85, 0x2028, 0x2029)) {
+            assertEquals(SecretValues.Status.Ok, status("${c.toChar()}ab${c.toChar()}"))
+            assertEquals(SecretValues.Status.ControlCharacter, status("a${c.toChar()}b"))
+        }
+        // The neighbours that are not controls stay fine: U+00A0 inside (a space), U+00A1, U+2027, U+202A.
+        for (c in listOf(0xA0, 0xA1, 0x2027, 0x202A, 0x200B, 0xFEFF, 0x180E)) assertEquals("U+%04X".format(c), SecretValues.Status.Ok, status("a${c.toChar()}b"))
+    }
+
+    @Test fun theOrderIsTrimEmptyTooLongThenControl() {
+        assertEquals(SecretValues.Status.Empty, status("\u0085\u200B\uFEFF"))
+        assertEquals(SecretValues.Status.TooLong, status("\u0085" + "a".repeat(4097) + "\uFEFF"))
+        assertEquals(SecretValues.Status.TooLong, status("a".repeat(4096) + "\u0085b"))   // too long beats the control
+        assertEquals(SecretValues.Status.Ok, status("\u0085" + "a".repeat(4096) + "\u200B"))
+    }
 }

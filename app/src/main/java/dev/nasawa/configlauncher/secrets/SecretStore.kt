@@ -74,12 +74,50 @@ class SecretStore(private val dir: File, internal val cipher: SecretCipher) {
             SecretValues.Status.ControlCharacter -> return PutResult.BadValue
             SecretValues.Status.Ok -> Unit
         }
+        sweepIfKeyGone()
         val plain = n.value!!.toByteArray(Charsets.UTF_8)
         try {
             val ref = Ref(name, o)
             val sealed = try { cipher.seal(plain, aad(ref)) } catch (_: SecretStoreException) { return PutResult.Failed }
             return if (write(ref, flags = 0, sealed = sealed)) { _version.update { it + 1 }; PutResult.Saved } else PutResult.Failed
         } finally { plain.fill(0) }
+    }
+
+    /** One value to store in a [putAll]. */
+    class Item(val name: String, val origin: String, val value: CharSequence) {
+        override fun toString() = "Item(${name})"
+    }
+    enum class BatchResult { Saved, Invalid, EncryptFailed, CommitFailed }
+
+    /**
+     * All-or-nothing (reflow-widgets.md §6.6): every item is judged and **encrypted in memory first**, and nothing is
+     * written unless every one succeeds ([BatchResult.Invalid], [BatchResult.EncryptFailed]). Then each is written as
+     * an overwrite by `(name, origin)`. If the file system fails partway through that commit ([BatchResult.CommitFailed]),
+     * the writes already made stay: nothing is rolled back, the caller keeps its import file, and running it again is
+     * safe because each write is an idempotent overwrite.
+     */
+    @Synchronized fun putAll(items: List<Item>): BatchResult {
+        sweepIfKeyGone()
+        val prepared = ArrayList<Pair<Ref, ByteArray>>(items.size)
+        for (it in items) {
+            if (!Card.SECRET_NAME.matches(it.name)) return BatchResult.Invalid
+            val o = Origins.canonical(it.origin) ?: return BatchResult.Invalid
+            val n = SecretValues.normalize(it.value)
+            if (n.status != SecretValues.Status.Ok) return BatchResult.Invalid
+            val plain = n.value!!.toByteArray(Charsets.UTF_8)
+            try {
+                val ref = Ref(it.name, o)
+                prepared += ref to (try { cipher.seal(plain, aad(ref)) } catch (_: SecretStoreException) { return BatchResult.EncryptFailed })
+            } finally { plain.fill(0) }
+        }
+        var wrote = false
+        try {
+            for ((ref, sealed) in prepared) {
+                if (!write(ref, flags = 0, sealed = sealed)) return BatchResult.CommitFailed
+                wrote = true
+            }
+        } finally { if (wrote) _version.update { it + 1 } }
+        return BatchResult.Saved
     }
 
     /** The value for [name] at [origin], or null: missing, a bad key, a mismatched or unreadable record. Fails closed. */
@@ -133,16 +171,41 @@ class SecretStore(private val dir: File, internal val cipher: SecretCipher) {
     private fun open(ref: Ref): SecretValue? {
         val h = header(ref) ?: return null
         val sealed = h.bytes.copyOfRange(h.sealedAt, h.bytes.size)
-        val plain = cipher.open(sealed, aad(ref)) ?: return null
+        val plain = openPlain(sealed, aad(ref)) ?: return null
         return try { SecretValue(String(plain, Charsets.UTF_8)) } finally { plain.fill(0) }
     }
 
     /** The record for [ref] if it is well formed, is [ref]'s own, and the cipher opens it (the value is wiped again at once). */
     private fun live(ref: Ref): Record? {
         val h = header(ref) ?: return null
-        val plain = cipher.open(h.bytes.copyOfRange(h.sealedAt, h.bytes.size), aad(ref)) ?: return null
+        val plain = openPlain(h.bytes.copyOfRange(h.sealedAt, h.bytes.size), aad(ref)) ?: return null
         plain.fill(0)
         return h
+    }
+
+    /**
+     * [SecretCipher.open], with §6.3's key-loss rule: when the key is definitively gone the records it can't open
+     * are deleted ([sweepLost]) and this one reads as missing; on any other failure the record stays and reads as
+     * missing for this attempt only.
+     */
+    private fun openPlain(sealed: ByteArray, aad: ByteArray): ByteArray? =
+        try { cipher.open(sealed, aad) } catch (_: KeyLostException) { sweepLost(); null }
+
+    /** Before a write: if the key is gone, the old records are dead for good, so they go before a new key seals anything. */
+    private fun sweepIfKeyGone() { if (cipher.keyIsGone()) sweepLost() }
+
+    /**
+     * Deletes every record the cipher definitively can't open (each delete is atomic), and announces the change so a
+     * card asks for its secret again (`warn_secret_missing`). A record that does open, or one that fails any other way, stays.
+     */
+    private fun sweepLost() {
+        var any = false
+        for (f in dir.listFiles { f -> f.name.endsWith(SUFFIX) }.orEmpty()) {
+            val r = parse(f.readBytesOrNull()) ?: continue
+            val lost = try { cipher.open(r.bytes.copyOfRange(r.sealedAt, r.bytes.size), aad(Ref(r.name, r.origin)))?.fill(0); false } catch (_: KeyLostException) { true }
+            if (lost && (try { Files.deleteIfExists(f.toPath()) } catch (_: Exception) { false })) any = true
+        }
+        if (any) _version.update { it + 1 }
     }
 
     /** The parsed record for [ref], only if its own name and origin are exactly [ref]'s. */

@@ -13,13 +13,17 @@ import dev.nasawa.configlauncher.config.Origins
  *
  * Two passes over the same bytes:
  * - [peek] is for the sheet. It finds each entry's `name` and `origin` and **steps over the `value` token without
- *   decoding it**, so until the person picks Import no value has been turned into text.
- * - [import] runs after Import. It decodes the values, judges each with [SecretValues.normalize] (the entry sheet's
- *   rule: trim, not empty, at most [SECRET_VALUE_MAX_BYTES] UTF-8 bytes, no control character), and writes each good
- *   one to the [SecretStore] as an overwrite by `(name, origin)`. A bad entry is skipped; the others still import.
+ *   decoding it**, so until the person picks Import no value has been turned into text. A bad name or origin is
+ *   skipped here.
+ * - [import] runs after Import, **before anything is written**. It decodes the values and judges each with
+ *   [SecretValues.normalize] (the entry sheet's rule: the explicit trim set, not empty, at most
+ *   [SECRET_VALUE_MAX_BYTES] UTF-8 bytes, no control character). A bad entry is skipped and the others still import. If
+ *   no valid entry is left after both checks, the file is unreadable and nothing is written. Otherwise
+ *   [SecretStore.putAll] writes them all-or-nothing: every value is encrypted in memory first and nothing is written
+ *   unless all succeed.
  *
  * A file that isn't this shape (not JSON, an unknown key, a nested value, over [MAX_FILE_BYTES] bytes or
- * [MAX_ENTRIES] entries) is unreadable: nothing is listed or imported.
+ * [MAX_ENTRIES] entries, or no valid row) is unreadable: nothing is listed or imported.
  */
 object SecretImport {
     const val FILE = "secrets.import.json"
@@ -27,68 +31,88 @@ object SecretImport {
     const val MAX_FILE_BYTES = 4096
     const val MAX_ENTRIES = 16
 
-    /** How a row relates to what the phone already holds: nothing, the same `(name, origin)`, or the name at another origin. */
-    enum class Kind { New, Replace, Rebind }
+    /** How a row relates to what the phone already holds: nothing, the same `(name, origin)`, or the name for another origin (that one stays). */
+    enum class Kind { New, Replace, OtherOrigin }
 
-    /** One line of the sheet: names and origins only. [oldOrigin] is set for [Kind.Rebind]. */
+    /** One line of the sheet: names and origins only. [oldOrigin] is the existing origin for [Kind.OtherOrigin]. */
     data class Row(val name: String, val origin: String, val kind: Kind, val oldOrigin: String? = null)
 
+    /**
+     * An entry that can't be used (`warn_secret_import_skipped`). [index] is its place in `secrets` (0-based). [name]
+     * is kept only when it passes the name rule and [origin] only when it canonicalizes, so a rejected name or origin
+     * is never echoed. It never holds a value or says which part failed.
+     */
+    class Skipped(val index: Int, val name: String?, val origin: String?) {
+        /** The status.json line: `"name" for origin`, `entries[N] for origin`, or either without ` for …`. */
+        fun line(): String {
+            val who = if (name != null) "\"$name\"" else "entries[$index]"
+            val where = if (origin != null) " for ${SecretEntry.displayOrigin(origin)}" else ""
+            return "secrets.import.json: $who$where has a name, origin or value that can't be used, so it was skipped. Fix that entry and add it in a new import file."
+        }
+        override fun toString() = "Skipped($index)"
+    }
+
     sealed interface Peek {
-        /** The entries that have a legal name and origin, in file order, one per `(name, origin)`. Never empty. */
-        class Rows(val rows: List<Row>) : Peek
-        /** The file can't be used as written; nothing is listed. */
-        data object Unreadable : Peek
+        /** The entries that have a legal name and origin, in file order, one per `(name, origin)`. Never empty. [skipped] are the others. */
+        class Rows(val rows: List<Row>, val skipped: List<Skipped> = emptyList()) : Peek
+        /** The file can't be used as written; nothing is listed. [skipped] are the entries with a bad name or origin, if it parsed. */
+        class Unreadable(val skipped: List<Skipped> = emptyList()) : Peek
     }
 
     /**
-     * What [import] did. [failed] counts values the Keystore couldn't seal: the file must stay, so a retry is safe.
-     * [unreadable] is true when the file stopped being the right shape between [peek] and [import].
+     * What [import] did. [unreadable]: not the right shape, or no valid entry left after both checks; nothing was
+     * written. [failed] is non-zero only when the valid entries could not be stored (all of them are counted); then
+     * nothing was imported (an encryption failure) or the file system failed partway ([partial]), and the file must stay.
      */
-    class Result(val imported: Int, val skipped: Int, val failed: Int, val unreadable: Boolean = false) {
-        override fun toString() = "Result(imported=$imported, skipped=$skipped, failed=$failed, unreadable=$unreadable)"
+    class Result(val imported: Int, val skipped: List<Skipped>, val failed: Int, val unreadable: Boolean = false, val partial: Boolean = false) {
+        override fun toString() = "Result(imported=$imported, skipped=${skipped.size}, failed=$failed, unreadable=$unreadable, partial=$partial)"
     }
 
     private class Bad : Exception()
-    private class Entry(val name: String?, val origin: String?, val hasValue: Boolean, val value: String?)
+    private class Entry(val index: Int, val name: String?, val origin: String?, val hasValue: Boolean, val value: String?)
 
     fun peek(bytes: ByteArray, store: SecretStore): Peek {
-        val entries = try { parse(bytes, decodeValues = false, MAX_FILE_BYTES) } catch (_: Bad) { return Peek.Unreadable }
+        val entries = try { parse(bytes, decodeValues = false, MAX_FILE_BYTES) } catch (_: Bad) { return Peek.Unreadable() }
         val seen = LinkedHashSet<Pair<String, String>>()
         val stored = store.refs()
         val rows = ArrayList<Row>()
+        val skipped = ArrayList<Skipped>()
         for (e in entries) {
-            val key = keyOf(e) ?: continue
+            val key = keyOf(e)
+            if (key == null) { skipped += skippedOf(e); continue }
             if (!seen.add(key)) continue
             val (name, origin) = key
             val here = stored.any { it.name == name && it.origin == origin }
             val elsewhere = if (here) null else stored.firstOrNull { it.name == name }?.origin
-            rows += Row(name, origin, when { here -> Kind.Replace; elsewhere != null -> Kind.Rebind; else -> Kind.New }, elsewhere)
+            rows += Row(name, origin, when { here -> Kind.Replace; elsewhere != null -> Kind.OtherOrigin; else -> Kind.New }, elsewhere)
         }
-        return if (rows.isEmpty()) Peek.Unreadable else Peek.Rows(rows)
+        return if (rows.isEmpty()) Peek.Unreadable(skipped) else Peek.Rows(rows, skipped)
     }
 
     fun import(bytes: ByteArray, store: SecretStore): Result = import(bytes, store, MAX_FILE_BYTES)
 
-    /** [fileCap] is only for tests: a value is capped at [SECRET_VALUE_MAX_BYTES], and a file at 4 KiB can't hold one that long, so the value rule is exercised with a bigger file cap. */
+    /** [fileCap] is only for tests (a larger file cap); the value cap itself is tested on [SecretValues.normalize]. */
     internal fun import(bytes: ByteArray, store: SecretStore, fileCap: Int): Result {
-        val entries = try { parse(bytes, decodeValues = true, fileCap) } catch (_: Bad) { return Result(0, 0, 0, unreadable = true) }
+        val entries = try { parse(bytes, decodeValues = true, fileCap) } catch (_: Bad) { return Result(0, emptyList(), 0, unreadable = true) }
         // Last one wins when a file repeats a (name, origin): the same as importing them one after the other.
         val last = LinkedHashMap<Pair<String, String>, Entry>()
-        var skipped = 0
-        for (e in entries) { val k = keyOf(e); if (k == null) skipped++ else last[k] = e }
-        var imported = 0; var failed = 0
+        val skipped = ArrayList<Skipped>()
+        for (e in entries) { val k = keyOf(e); if (k == null) skipped += skippedOf(e) else last[k] = e }
+        // The value rules, before anything is written: only entries that pass go on.
+        val good = ArrayList<Pair<Pair<String, String>, String>>()
         for ((k, e) in last) {
             val v = e.value
-            if (!e.hasValue || v == null) { skipped++; continue }
-            val n = SecretValues.normalize(v)
-            if (n.status != SecretValues.Status.Ok) { skipped++; continue }
-            when (store.put(k.first, k.second, n.value!!)) {
-                SecretStore.PutResult.Saved -> imported++
-                SecretStore.PutResult.Failed -> failed++
-                else -> skipped++
-            }
+            val n = if (!e.hasValue || v == null) null else SecretValues.normalize(v)
+            if (n == null || n.status != SecretValues.Status.Ok) { skipped += Skipped(e.index, k.first, k.second); continue }
+            good += k to n.value!!
         }
-        return Result(imported, skipped, failed)
+        skipped.sortBy { it.index }
+        if (good.isEmpty()) return Result(0, skipped, 0, unreadable = true)
+        return when (store.putAll(good.map { (k, v) -> SecretStore.Item(k.first, k.second, v) })) {
+            SecretStore.BatchResult.Saved -> Result(good.size, skipped, 0)
+            SecretStore.BatchResult.CommitFailed -> Result(0, skipped, good.size, partial = true)
+            else -> Result(0, skipped, good.size)
+        }
     }
 
     private fun keyOf(e: Entry): Pair<String, String>? {
@@ -96,6 +120,8 @@ object SecretImport {
         val origin = e.origin?.let { Origins.canonical(it) } ?: return null
         return name to origin
     }
+
+    private fun skippedOf(e: Entry) = Skipped(e.index, e.name?.takeIf { Card.SECRET_NAME.matches(it) }, e.origin?.let { Origins.canonical(it) })
 
     // ---- a small reader for exactly this shape ----------------------------------------------------------------
 
@@ -114,7 +140,7 @@ object SecretImport {
             val out = ArrayList<Entry>()
             if (peekc() == ']'.code) p++ else while (true) {
                 if (out.size >= MAX_ENTRIES) throw Bad()
-                out += entry()
+                out += entry(out.size)
                 ws()
                 when (next()) { ','.code -> ws(); ']'.code -> break; else -> throw Bad() }
             }
@@ -123,11 +149,11 @@ object SecretImport {
             return out
         }
 
-        private fun entry(): Entry {
+        private fun entry(index: Int): Entry {
             expect('{'); ws()
             var name: String? = null; var origin: String? = null; var hasValue = false; var value: String? = null
             val seen = HashSet<String>()
-            if (peekc() == '}'.code) { p++; return Entry(null, null, false, null) }
+            if (peekc() == '}'.code) { p++; return Entry(index, null, null, false, null) }
             while (true) {
                 val key = string(true) ?: throw Bad()
                 if (!seen.add(key)) throw Bad()
@@ -141,7 +167,7 @@ object SecretImport {
                 ws()
                 when (next()) { ','.code -> ws(); '}'.code -> break; else -> throw Bad() }
             }
-            return Entry(name, origin, hasValue, value)
+            return Entry(index, name, origin, hasValue, value)
         }
 
         private fun peekc(): Int = if (p < b.size) b[p].toInt() and 0xff else -1

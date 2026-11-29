@@ -106,6 +106,19 @@ class AuthPlacementTest {
         assertTrue(AuthPlacement.place("$ha/x?APPID=1", emptyMap(), listOf(Auth("k", "query", "appid")), store) is Placed.Ok)
     }
 
+    @Test fun aControlCharacterOfTheNormalizersSetIsRefusedInALiteralHeaderValue() {
+        // The same set the normalizer refuses: C0, DEL, C1, U+2028 and U+2029 (and an unpaired surrogate).
+        for (c in listOf(0x00, 0x09, 0x0A, 0x1C, 0x7F, 0x80, 0x85, 0x9F, 0x2028, 0x2029))
+            assertEquals("U+%04X".format(c), Placed.Refused, AuthPlacement.place("$ha/x", mapOf("X-A" to "a${c.toChar()}b"), emptyList(), store))
+        assertEquals(Placed.Refused, AuthPlacement.place("$ha/x", mapOf("X-A" to "a\uD83Db"), emptyList(), store))
+        assertTrue(AuthPlacement.place("$ha/x", mapOf("X-A" to "a \u00A0 é"), emptyList(), store) is Placed.Ok)
+    }
+
+    @Test fun aStoredValueWithAControlCharacterNeverReachesAHeaderBecauseItCannotBeStored() {
+        for (c in listOf(0x85, 0x2028, 0x2029, 0x9F, 0x1C)) assertEquals(SecretStore.PutResult.BadValue, store.put("ha", ha, "a${c.toChar()}b"))
+        assertEquals(Placed.NeedsSecret("ha"), AuthPlacement.place("$ha/x", emptyMap(), bearer, store))
+    }
+
     @Test fun noAuthMeansNoLookupAndPlainHeaders() {
         val p = ok(AuthPlacement.place("$ha/x", mapOf("Accept" to "application/json"), emptyList(), store))
         assertEquals(mapOf("Accept" to "application/json"), p.headers); assertEquals("$ha/x", p.requestUrl)

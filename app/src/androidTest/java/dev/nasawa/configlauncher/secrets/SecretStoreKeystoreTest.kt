@@ -64,6 +64,7 @@ class SecretStoreKeystoreTest {
         s.put("ha", ha, marker)
         dropKey()                                           // the device lost or reset the key
         assertNull(s.get("ha", ha))
+        assertTrue(dir.listFiles().orEmpty().isEmpty())     // swept on the failed read, not left behind
         assertEquals(SecretStore.PutResult.Saved, s.put("ha", ha, "entered-again"))
         assertEquals("entered-again", s.get("ha", ha)?.reveal())
     }
@@ -77,7 +78,7 @@ class SecretStoreKeystoreTest {
         assertFalse(s.has("ha", ha))
         assertFalse(s.isRejected("ha", ha))
         assertTrue(s.refs().isEmpty())
-        assertEquals(1, dir.listFiles().orEmpty().size)     // the dead file is left for the re-enter to replace
+        assertTrue(dir.listFiles().orEmpty().isEmpty())     // the key is definitively gone, so the dead record was swept (#397)
         val fresh = SecretStore(dir, KeystoreCipher(alias)) // a new store object, a new key made on first use
         assertFalse(fresh.has("ha", ha)); assertTrue(fresh.refs().isEmpty())
         assertEquals(SecretStore.PutResult.Saved, fresh.put("ha", ha, "entered-again"))
