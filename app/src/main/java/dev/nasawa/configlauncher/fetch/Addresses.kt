@@ -66,7 +66,10 @@ object Addresses {
     fun literal(host: String): InetAddress? {
         val h = host.removePrefix("[").removeSuffix("]")
         val parts = h.split('.')
-        if (parts.size == 4 && parts.all { it.isNotEmpty() && it.length <= 3 && it.all(Char::isDigit) }) {
+        if (parts.size == 4 && parts.all { it.isNotEmpty() && it.all { c -> c in '0'..'9' } }) {
+            // Same rules as the origin parser: ASCII digits only, no leading zero (`010` is not 8), 0..255. The length check keeps
+            // `toInt` from throwing on a long digit run.
+            if (parts.any { it.length > 3 || (it.length > 1 && it[0] == '0') }) return null
             val n = parts.map { it.toInt() }
             return if (n.all { it in 0..255 }) InetAddress.getByAddress(ByteArray(4) { n[it].toByte() }) else null
         }

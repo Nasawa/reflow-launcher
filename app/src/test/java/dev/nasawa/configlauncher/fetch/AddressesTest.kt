@@ -61,6 +61,30 @@ class AddressesTest {
         assertNull(Addresses.literal("999.1.1.1")); assertNull(Addresses.literal("1.2.3.4.5"))
     }
 
+    @Test fun aDottedQuadFollowsTheOriginParsersRules() {
+        // Same rules as Origins: ASCII digits, no leading zero, 0..255. Each case kills one mutant of the parser.
+        assertEquals("255.255.255.255", Addresses.literal("255.255.255.255")!!.hostAddress); assertEquals("0.0.0.0", Addresses.literal("0.0.0.0")!!.hostAddress)
+        for (bad in listOf("256.1.1.1", "1.1.1.256", "300.1.1.1", "1000.1.1.1",       // the bound is 255, not 256
+            "0001.1.1.1", "00.1.1.1", "01.1.1.1", "1.1.1.00", "010.0.0.1", "1.2.3.010",      // no leading zero (010 is not 8)
+            "99999999999.1.1.1", "1.1.1.99999999999",                                    // a long digit run is null, not a NumberFormatException
+            "\uFF11.1.1.1", "\u0661.1.1.1", "1.1.1.\u0661",                                  // fullwidth and Arabic-Indic digits are not ASCII digits
+            "127.1", "0x7f.0.0.1", "0x7f.0x0.0x0.0x1", "2130706433", "1.1.1",     // look numeric but aren't dotted-decimal IPv4: no literal, no pre-check
+            "1..1.1", ".1.1.1", "1.1.1.", "+1.1.1.1", "-1.1.1.1", " 1.1.1.1"))
+            assertNull(bad, Addresses.literal(bad))
+    }
+
+    @Test fun onlyTheExactMetadataIpv6AddressIsMetadata() {
+        val meta = FakeDns.addr("fd00:ec2::254").address
+        assertEquals(Kind.Metadata, Addresses.classify(meta))
+        // Changing any single byte makes it an ordinary unique-local address: no byte of the zero run, or either end, is skipped.
+        for (i in 0 until 16) {
+            val b = meta.copyOf(); b[i] = (b[i].toInt() xor 1).toByte()
+            val k = Addresses.classify(b)
+            assertNotEquals("byte $i", Kind.Metadata, k)
+            assertEquals("byte $i", Kind.Lan, k)       // still fc00::/7 unless it changed the first byte out of it
+        }
+    }
+
     @Test fun aWrongSizeIsPublicSoHttpRefusesIt() {
         assertEquals(Kind.Public, Addresses.classify(ByteArray(5)))
     }

@@ -87,8 +87,17 @@ class KeystoreCipher(private val alias: String = ALIAS) : SecretCipher {
             }
         }
     } catch (e: KeyLostException) { throw e
-    } catch (_: KeyPermanentlyInvalidatedException) { throw KeyLostException()   // definitive too
+    } catch (_: KeyPermanentlyInvalidatedException) { discardDeadKey(); throw KeyLostException()   // definitive too
     } catch (_: Exception) { null }                                              // anything else: keep the record, missing for now
+
+    /**
+     * A permanently invalidated key stays in the Keystore under its alias, so [key] would hand the dead key back to every later
+     * [seal] and they would all fail. Deleting the alias lets the next seal make a fresh key; the store sweeps what the dead one sealed
+     * when it sees [KeyLostException]. A fault here is ignored: the next read finds the key still dead and tries again.
+     */
+    internal fun discardDeadKey() {
+        try { KeyStore.getInstance(PROVIDER).apply { load(null) }.let { if (it.containsAlias(alias)) it.deleteEntry(alias) } } catch (_: Exception) {}
+    }
 
     override fun keyIsGone(): Boolean = try {
         !KeyStore.getInstance(PROVIDER).apply { load(null) }.containsAlias(alias)

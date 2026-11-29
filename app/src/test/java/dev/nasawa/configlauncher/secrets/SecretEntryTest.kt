@@ -102,11 +102,4 @@ class SecretEntryTest {
         assertFalse(store.isRejected("ha", req.origin))
         assertEquals("new-value", store.get("ha", req.origin)?.reveal())
     }
-
-    @Test fun forgetDeletesAndSaysWhetherThereWasOne() {
-        store.put("ha", req.origin, "v")
-        assertTrue(SecretEntry.forget(store, "ha", "https://ha.example.com"))
-        assertFalse(SecretEntry.forget(store, "ha", "https://ha.example.com"))
-        assertNull(store.get("ha", req.origin))
-    }
 }

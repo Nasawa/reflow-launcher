@@ -51,8 +51,11 @@ class SourceFetcher(
         class Data(val json: JsonElement, val body: ByteArray, val logUrl: String) : Outcome { override fun toString() = "Outcome.Data" }
         /** Nothing was sent: the source is waiting. [warning] is the status.json sentence. */
         data class Wait(val why: Waiting, val warning: String) : Outcome
-        /** The server refused the secret (401 or 403): every secret the source sent is now `rejected`; last-good stays, shown stale. */
-        data class Rejected(val secrets: List<String>, val warning: String) : Outcome
+        /**
+         * The server refused the secret (401 or 403): every secret the source sent is now `rejected` (each for the origin that answered);
+         * last-good stays, shown stale. [warnings] has one `warn_secret_rejected` per marked secret, in the source's `auth` order (§6.3, #399).
+         */
+        data class Rejected(val secrets: List<String>, val warnings: List<String>) : Outcome
         /** The fetch failed. Last-good stays, shown stale; [warning] is the status.json sentence. */
         data class Failed(val why: Failure, val warning: String) : Outcome
         data object Cancelled : Outcome
@@ -67,7 +70,11 @@ class SourceFetcher(
         val origin = Origins.ofUrl(r.url) ?: return Outcome.Failed(Failure.BadRequest, FetchWarnings.failed(path, "", FetchWarnings.Why.BadRequest))
         if (origin !in r.approvedOrigins) return Outcome.Failed(Failure.Unapproved, FetchWarnings.unapproved(path, origin))
         val http = origin.startsWith("http://")
-        // A literal public address over http is refused before any secret is read or acknowledged.
+        // Second, the literal-address check, the same order as every redirect hop (approved origin, literal public/LAN, the acknowledgement,
+        // then the resolved address at connect). A literal public (or metadata) address over http, in any form (IPv4, IPv6, IPv4-mapped,
+        // NAT64), skips this source only and is refused without asking for the OK, even when the source has a secret; the card's other
+        // sources are unaffected. A name that resolves public still asks for the OK first. A host that only looks numeric (`999.1.1.1`, `127.1`, `0x7f.0.0.1`, `010.0.0.1`) is not a
+        // literal: it goes to the resolver, and the connected-address check guards it.
         if (http) Addresses.literal(FetchClient.hostOf(origin))?.let {
             when (Addresses.classify(it)) {
                 Addresses.Kind.Public -> return Outcome.Failed(Failure.Refused, FetchWarnings.publicAddress(path, origin, hop = false))
@@ -89,6 +96,7 @@ class SourceFetcher(
         var calls = 0
         val reply = clients.forElement(r.elementId).fetch(r.url, r.approvedOrigins) { url, same ->
             if (calls++ == 0) Prepared(first.requestUrl, first.headers, r.auth.isNotEmpty())
+            else if (same && http && names.any { !acks.isAcknowledged(it, origin) }) null      // forgotten mid-fetch: no secret goes over http without the OK
             else if (same) (AuthPlacement.place(url, r.headers, r.auth, secrets) as? AuthPlacement.Placed.Ok)?.let { Prepared(it.requestUrl, it.headers, r.auth.isNotEmpty()) }
             else Prepared(url, r.headers, false)        // another origin: no secret, only the literal headers
         }
@@ -96,15 +104,16 @@ class SourceFetcher(
             is Reply.Ok -> parse(reply.body)?.let { Outcome.Data(it, reply.body, first.logUrl) }
                 ?: Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, origin, FetchWarnings.Why.NotJson))
             is Reply.Status ->
-                if ((reply.code == 401 || reply.code == 403) && reply.carriedSecret && names.isNotEmpty()) {
-                    names.forEach { secrets.markRejected(it, origin) }
-                    Outcome.Rejected(names, FetchWarnings.secretRejected(elementPath, r.widget, names.first()))
-                } else Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, origin, FetchWarnings.Why.Status(reply.code)))
+                (if ((reply.code == 401 || reply.code == 403) && reply.carriedSecret) names.filter { secrets.markRejected(it, origin) } else emptyList())
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { marked -> Outcome.Rejected(marked, marked.map { FetchWarnings.secretRejected(elementPath, r.widget, it) }) }
+                    ?: Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, origin, FetchWarnings.Why.Status(reply.code)))
             is Reply.Refused -> Outcome.Failed(Failure.Refused, refused(path, reply))
             is Reply.Unreachable -> Outcome.Failed(Failure.Unreachable, FetchWarnings.unreachable(path, reply.origin.ifEmpty { origin }))
             is Reply.TlsFailed -> Outcome.Failed(Failure.Tls, FetchWarnings.tlsFailed(path, reply.origin))
             is Reply.TooLarge -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, reply.origin, FetchWarnings.Why.TooLarge))
-            is Reply.Malformed -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, reply.origin, FetchWarnings.Why.Unsupported))
+            is Reply.Encoded -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, reply.origin, FetchWarnings.Why.Encoded))
+            is Reply.Malformed -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, reply.origin, FetchWarnings.Why.Broken))
             is Reply.TimedOut -> Outcome.Failed(Failure.TimedOut, FetchWarnings.failed(path, reply.origin, FetchWarnings.Why.Timeout))
             is Reply.BadRequest -> Outcome.Failed(Failure.BadRequest, FetchWarnings.failed(path, reply.origin.ifEmpty { origin }, FetchWarnings.Why.BadRequest))
             Reply.Cancelled -> Outcome.Cancelled

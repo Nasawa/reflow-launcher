@@ -68,4 +68,10 @@ class OriginsTest {
         assertNull(Origins.ofUrl("https:ha.example"))
         assertNull(Origins.ofUrl("//ha.example/x"))
     }
+
+    @Test fun aLongDigitRunInADottedQuadIsRefusedNotAnException() {
+        assertNull(Origins.ofUrl("http://[::ffff:1.2.3.99999999999]/x"))
+        assertNull(Origins.ofUrl("http://[::ffff:1.2.3.04]/x"))
+        assertNull(Origins.ofUrl("http://[::ffff:1.2.3.256]/x"))
+    }
 }

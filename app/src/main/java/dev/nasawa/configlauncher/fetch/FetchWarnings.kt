@@ -68,8 +68,12 @@ object FetchWarnings {
             is Why.Status -> """$sourcePath: "$o" answered with HTTP ${why.code}, so the last good data is kept. Check the source address and that the server is working."""
             Why.TooLarge -> """$sourcePath: the answer from "$o" was over 128 KB, so the last good data is kept. Use an endpoint that returns less data."""
             Why.NotJson -> """$sourcePath: the answer from "$o" wasn't JSON with an object or array at the top, so the last good data is kept. Point the source at a JSON endpoint."""
-            Why.Unsupported -> """$sourcePath: the answer from "$o" wasn't plain UTF-8 JSON, so the last good data is kept. Use an endpoint that returns uncompressed UTF-8 JSON."""
-            Why.BadRequest -> """$sourcePath: the request to "$o" couldn't be built, so nothing was sent. Check the source address and its header values."""
+            Why.Encoded -> """$sourcePath: the answer from "$o" used an encoding Reflow doesn't read, so the last good data is kept. Use an endpoint that returns uncompressed JSON."""
+            Why.Broken -> """$sourcePath: the answer from "$o" was broken or cut off, so the last good data is kept. Check that the address is an HTTP endpoint and that the server is working."""
+            // With no usable origin (the source's address didn't parse) the sentence has no "$o" to show; it is Pragma's sentence without `to "$o"`.
+            Why.BadRequest ->
+                if (origin.isEmpty()) "$sourcePath: the request couldn't be built, so nothing was sent. Check the source address and its header values."
+                else """$sourcePath: the request to "$o" couldn't be built, so nothing was sent. Check the source address and its header values."""
             Why.Timeout -> """$sourcePath: "$o" didn't answer within 10 seconds, so the last good data is kept. Check that the server is running and reachable."""
         }
     }
@@ -78,8 +82,10 @@ object FetchWarnings {
         data class Status(val code: Int) : Why
         data object TooLarge : Why
         data object NotJson : Why
-        /** [Reply.Malformed]: anything in the answer's HTTP framing or encoding the client won't read (see its doc). */
-        data object Unsupported : Why
+        /** [Reply.Encoded]: a `Content-Encoding` or non-chunked `Transfer-Encoding` the client won't decode. */
+        data object Encoded : Why
+        /** [Reply.Malformed]: not HTTP, a bad status line, a bad length or chunk framing, oversize headers, a body cut short. Nothing from the reply is echoed. */
+        data object Broken : Why
         data object BadRequest : Why
         data object Timeout : Why
     }
