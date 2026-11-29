@@ -26,6 +26,23 @@ class RedactTest {
         assertEquals("https://[::1]:8080/x", Redact.url("https://u@[::1]:8080/x?k=v"))
     }
 
+    @Test fun anAtInThePathStaysInThePathAndNothingAfterItLeaks() {
+        // The authority alone loses userinfo, so an `@` later in the path is just path: origin plus path, no query, no fragment.
+        assertEquals("https://ha.example.com/users/@me/x", Redact.url("https://ha.example.com/users/@me/x?k=$enc#f=$enc"))
+        assertEquals("https://ha.example.com/@a@b/c", Redact.url("https://ha.example.com/@a@b/c?token=$enc"))
+        for (raw in listOf("https://ha.example.com/users/@me?token=$enc", "https://ha.example.com/@me#$enc", "https://user:tok-abc123@ha.example.com/@me?k=$enc")) {
+            val out = Redact.url(raw)
+            assertFalse(out, out.contains(token) || out.contains(enc) || out.contains("?") || out.contains("#") || out.contains("user:") || out.contains("tok-abc123"))
+            assertTrue(out, out.startsWith("https://ha.example.com/"))
+        }
+    }
+
+    @Test fun anUnparseableAddressFallsBackToTheConservativeCut() {
+        // A space or a slash inside the userinfo makes java.net.URI refuse it; the last-@ cut still drops the userinfo.
+        assertEquals("https://ha.example.com/x", Redact.url("https://user:$token @ha.example.com/x?k=v"))
+        assertEquals("https://ha.example.com/x", Redact.url("https://user:tok/with/slashes@ha.example.com/x?k=v"))
+    }
+
     @Test fun aRelativeRedirectKeepsItsPathOnly() {
         assertEquals("/next", Redact.url("/next?appid=$enc"))
         assertEquals("/a/b", Redact.url("/a/b#x"))

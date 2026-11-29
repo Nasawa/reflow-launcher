@@ -41,8 +41,27 @@ class SecretEntryTest {
     @Test fun aLineBreakInsideOrATooLongValueIsShownAsInvalidAndStoresNothing() {
         assertEquals(SecretEntry.Next.ShowInvalid, SecretEntry.save(store, req, "ab\ncd"))
         assertEquals(SecretEntry.Next.ShowInvalid, SecretEntry.save(store, req, "ab\r\nX-Evil: 1"))
-        assertEquals(SecretEntry.Next.ShowInvalid, SecretEntry.save(store, req, "x".repeat(SecretStore.MAX_BYTES + 1)))
+        assertEquals(SecretEntry.Next.ShowInvalid, SecretEntry.save(store, req, "x".repeat(SECRET_VALUE_MAX_BYTES + 1)))
         assertEquals(emptyList<SecretStore.Ref>(), store.refs())
+    }
+
+    @Test fun theCapIsInUtf8BytesAt4096And4097() {
+        assertEquals(SecretEntry.Next.ShowInvalid, SecretEntry.save(store, req, "é".repeat(2048) + "a"))      // 4097 bytes, 2049 characters
+        assertEquals(SecretEntry.Next.ShowInvalid, SecretEntry.save(store, req, "\uD83D\uDE00".repeat(1024) + "a"))
+        assertEquals(emptyList<SecretStore.Ref>(), store.refs())
+        assertEquals(SecretEntry.Next.Close, SecretEntry.save(store, req, "é".repeat(2048)))                 // 4096 bytes: fits
+        assertEquals("é".repeat(2048), store.get("ha", req.origin)?.reveal())
+    }
+
+    @Test fun aValueThatIsEmptyAfterTrimmingIsRefusedNotSaved() {
+        store.put("ha", req.origin, "kept-value")
+        assertEquals(SecretEntry.Next.StayEmpty, SecretEntry.save(store, req, " \n\t "))
+        assertEquals("kept-value", store.get("ha", req.origin)?.reveal())
+    }
+
+    @Test fun innerSpacesAreKeptAndEdgesTrimmed() {
+        assertEquals(SecretEntry.Next.Close, SecretEntry.save(store, req, "  two words here \n"))
+        assertEquals("two words here", store.get("ha", req.origin)?.reveal())
     }
 
     @Test fun aStoreFailureIsShownAndTheOldValueStays() {

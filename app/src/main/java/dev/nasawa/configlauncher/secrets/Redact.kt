@@ -1,5 +1,7 @@
 package dev.nasawa.configlauncher.secrets
 
+import java.net.URI
+import java.net.URISyntaxException
 import java.net.URLEncoder
 
 /**
@@ -20,19 +22,30 @@ object Redact {
      * [raw] as origin plus path. A relative `Location` (`/next?k=v`) keeps its path only. Anything that isn't a plain
      * URL or path comes back as a fixed placeholder, never echoed, because an odd string may be a secret.
      *
-     * Conservative on purpose: everything up to the last `@` before the query is taken as userinfo and dropped, even
-     * when it holds a `/` (not legal, but a leak if kept), so a path that itself contains `@` loses its front.
+     * A URL [URI] parses with a host is cut by its parts: userinfo is dropped from the authority only, so an `@` in
+     * the path stays in the path. One that doesn't parse (a space, a `/` inside the userinfo, no host) falls back to
+     * the conservative cut: everything up to the last `@` before the query is taken as userinfo and dropped.
      */
     fun url(raw: String): String {
         val m = SCHEME.matchEntire(raw)
-        if (m != null) {
-            val beforeQuery = m.groupValues[2].substringBefore('?').substringBefore('#')
-            val afterUser = beforeQuery.substringAfterLast('@')
-            val host = afterUser.substringBefore('/')
-            if (host.isEmpty()) return UNPARSEABLE
-            return m.groupValues[1] + host + afterUser.substring(host.length)
-        }
+        if (m != null) return viaUri(raw) ?: conservative(m)
         return if (raw.startsWith("/") && !raw.startsWith("//")) pathOf(raw) else UNPARSEABLE
+    }
+
+    private fun viaUri(raw: String): String? {
+        val u = try { URI(raw) } catch (_: URISyntaxException) { return null }
+        val scheme = u.scheme ?: return null
+        val host = u.host?.takeIf { it.isNotEmpty() } ?: return null
+        val port = if (u.port >= 0) ":${u.port}" else ""
+        return "$scheme://$host$port${u.rawPath.orEmpty()}"
+    }
+
+    private fun conservative(m: MatchResult): String {
+        val beforeQuery = m.groupValues[2].substringBefore('?').substringBefore('#')
+        val afterUser = beforeQuery.substringAfterLast('@')
+        val host = afterUser.substringBefore('/')
+        if (host.isEmpty()) return UNPARSEABLE
+        return m.groupValues[1] + host + afterUser.substring(host.length)
     }
 
     private fun pathOf(rest: String): String = rest.substringBefore('#').substringBefore('?')

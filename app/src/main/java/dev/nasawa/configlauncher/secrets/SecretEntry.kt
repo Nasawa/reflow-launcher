@@ -20,16 +20,18 @@ object SecretEntry {
         ?: canonical.removeSuffix(":80").takeIf { canonical.startsWith("http://") } ?: canonical
 
     /**
-     * Surrounding whitespace is dropped, because a paste from a password manager or a terminal often ends in a line
-     * break. A line break or any control character inside the value is not, and the store refuses it.
+     * Saves what was typed for [req]. [SecretValues.normalize] decides first: a field that is empty after trimming
+     * saves nothing and keeps the sheet open; a control character or a value over [SECRET_VALUE_MAX_BYTES] bytes is
+     * refused with the inline error and never reaches the store.
      */
-    fun clean(typed: CharSequence): String = typed.toString().trim()
-
-    /** Saves what was typed for [req]. An empty field saves nothing and keeps the sheet open. */
     fun save(store: SecretStore, req: Request, typed: CharSequence): Next {
-        val value = clean(typed)
-        if (value.isEmpty()) return Next.StayEmpty
-        return when (store.put(req.name, req.origin, value)) {
+        val n = SecretValues.normalize(typed)
+        when (n.status) {
+            SecretValues.Status.Empty -> return Next.StayEmpty
+            SecretValues.Status.ControlCharacter, SecretValues.Status.TooLong -> return Next.ShowInvalid
+            SecretValues.Status.Ok -> Unit
+        }
+        return when (store.put(req.name, req.origin, n.value!!)) {
             SecretStore.PutResult.Saved -> Next.Close
             SecretStore.PutResult.BadValue, SecretStore.PutResult.TooLong, SecretStore.PutResult.Empty -> Next.ShowInvalid
             SecretStore.PutResult.BadName, SecretStore.PutResult.BadOrigin, SecretStore.PutResult.Failed -> Next.ShowFailed

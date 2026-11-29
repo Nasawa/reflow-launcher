@@ -23,6 +23,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.SemanticsMatcher
@@ -30,6 +31,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.nasawa.configlauncher.secrets.SecretEntry
+import dev.nasawa.configlauncher.secrets.SecretStore
+import dev.nasawa.configlauncher.secrets.TestCipher
+import java.io.File
 import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.*
 import org.junit.Rule
@@ -210,6 +214,23 @@ class SecretSheetsTest {
         val node = rule.onNode(hasSetTextAction()).fetchSemanticsNode()
         val shown = node.config.getOrNull(SemanticsProperties.EditableText)?.text.orEmpty()
         assertEquals("", shown)
+    }
+
+    @Test fun aValueOverTheByteCapIsRefusedInlineAndNothingIsStored() {
+        val dir = java.nio.file.Files.createTempDirectory("secrets-ui").toFile().also { it.deleteOnExit() }
+        val store = SecretStore(File(dir, "secrets"), TestCipher())
+        var dismissed = 0
+        setSheet(onSave = { SecretEntry.save(store, missing, it) }, onDismiss = { dismissed++ })
+        rule.onNode(hasSetTextAction()).performTextInput("é".repeat(2048) + "a")   // 2049 characters, 4097 bytes
+        rule.onNodeWithText("Save").performClick(); rule.waitForIdle()
+        rule.onNodeWithText("That value can't be used. Remove any line breaks and keep it under 4 KB.").assertIsDisplayed()
+        assertEquals(0, dismissed)
+        assertTrue(store.refs().isEmpty())
+        rule.onNode(hasSetTextAction()).performTextClearance()
+        rule.onNode(hasSetTextAction()).performTextInput("é".repeat(2048))          // 4096 bytes: saves and closes
+        rule.onNodeWithText("Save").performClick(); rule.waitForIdle()
+        assertEquals(1, dismissed)
+        assertEquals("é".repeat(2048), store.get("ha", "https://ha.example.com")?.reveal())
     }
 
     // ---- Forget secret (§6.4) ----

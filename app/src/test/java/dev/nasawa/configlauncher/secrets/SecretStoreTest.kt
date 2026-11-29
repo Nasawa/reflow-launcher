@@ -142,12 +142,16 @@ class SecretStoreTest {
         for (v in listOf("a\nb", "a\r\nX-Evil: 1", "a\tb", "a\u0000b", "a\u007fb", "a\u001fb"))
             assertEquals(v, SecretStore.PutResult.BadValue, store.put("ha", ha, v))
         assertEquals(SecretStore.PutResult.Empty, store.put("ha", ha, ""))
-        assertEquals(SecretStore.PutResult.Saved, store.put("ha", ha, "a".repeat(SecretStore.MAX_BYTES)))
-        assertEquals(SecretStore.PutResult.TooLong, store.put("ha", ha, "a".repeat(SecretStore.MAX_BYTES + 1)))
-        // The cap is UTF-8 bytes: 2048 two-byte characters fit, 2049 do not.
+        assertEquals(SecretStore.PutResult.Saved, store.put("ha", ha, "a".repeat(SECRET_VALUE_MAX_BYTES)))
+        assertEquals(SecretStore.PutResult.TooLong, store.put("ha", ha, "a".repeat(SECRET_VALUE_MAX_BYTES + 1)))
+        // The cap is UTF-8 bytes, inclusive: 2048 two-byte characters fit, 2049 do not; three- and four-byte too.
         assertEquals(SecretStore.PutResult.Saved, store.put("wx", ha, "é".repeat(2048)))
         assertEquals(SecretStore.PutResult.TooLong, store.put("wx", ha, "é".repeat(2049)))
-        assertEquals("a".repeat(SecretStore.MAX_BYTES), store.get("ha", ha)?.reveal())   // the refused ones changed nothing
+        assertEquals(SecretStore.PutResult.Saved, store.put("wy", ha, "€".repeat(1365) + "a"))
+        assertEquals(SecretStore.PutResult.TooLong, store.put("wy", ha, "€".repeat(1365) + "ab"))
+        assertEquals(SecretStore.PutResult.Saved, store.put("wz", ha, "\uD83D\uDE00".repeat(1024)))
+        assertEquals(SecretStore.PutResult.TooLong, store.put("wz", ha, "\uD83D\uDE00".repeat(1024) + "a"))
+        assertEquals("a".repeat(SECRET_VALUE_MAX_BYTES), store.get("ha", ha)?.reveal())   // the refused ones changed nothing
     }
 
     // ---- overwrite, rejected, forget, keep ----------------------------------------------------------------------

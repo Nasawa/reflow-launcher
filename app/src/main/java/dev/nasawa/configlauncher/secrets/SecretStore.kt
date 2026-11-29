@@ -59,17 +59,17 @@ class SecretStore(private val dir: File, internal val cipher: SecretCipher) {
 
     /**
      * Stores [value] for [name] at [origin], replacing any earlier value atomically and clearing `rejected`. The value
-     * is refused when empty, over [MAX_BYTES] UTF-8 bytes, or holding a control character (U+0000 to U+001F, U+007F):
+     * is refused when empty, over [SECRET_VALUE_MAX_BYTES] UTF-8 bytes, or holding a control character (U+0000 to U+001F, U+007F):
      * it goes into a header or a query, and a line break there would split the request.
      */
     @Synchronized fun put(name: String, origin: String, value: CharSequence): PutResult {
         if (!Card.SECRET_NAME.matches(name)) return PutResult.BadName
         val o = Origins.canonical(origin) ?: return PutResult.BadOrigin
         if (value.isEmpty()) return PutResult.Empty
-        if (value.any { it.code < 0x20 || it.code == 0x7f }) return PutResult.BadValue
+        if (SecretValues.hasControl(value)) return PutResult.BadValue
+        if (!SecretValues.fits(value)) return PutResult.TooLong
         val plain = value.toString().toByteArray(Charsets.UTF_8)
         try {
-            if (plain.size > MAX_BYTES) return PutResult.TooLong
             val ref = Ref(name, o)
             val sealed = try { cipher.seal(plain, aad(ref)) } catch (_: SecretStoreException) { return PutResult.Failed }
             return if (write(ref, flags = 0, sealed = sealed)) { _version.update { it + 1 }; PutResult.Saved } else PutResult.Failed
@@ -111,6 +111,8 @@ class SecretStore(private val dir: File, internal val cipher: SecretCipher) {
             .distinct().sortedWith(compareBy({ it.name }, { it.origin }))
 
     // ---- record format: "RSEC" | version | flags | u16 nameLen | name | u16 originLen | origin | sealed (rest) ----
+    // The `rejected` flag byte is deliberately unauthenticated and kept out of the GCM AAD: flipping it can only force
+    // a re-enter (it never releases a value to another origin), and a write that clears it must not need the old key.
 
     private class Record(val name: String, val origin: String, val rejected: Boolean, val sealedAt: Int, val bytes: ByteArray)
 
@@ -178,8 +180,6 @@ class SecretStore(private val dir: File, internal val cipher: SecretCipher) {
     private fun File.readBytesOrNull(): ByteArray? = try { if (isFile && length() <= MAX_FILE) readBytes() else null } catch (_: Exception) { null }
 
     companion object {
-        /** A value over this many UTF-8 bytes is refused. Generous for a bearer token; far above a header literal's 1 KB. */
-        const val MAX_BYTES = 4096
         private const val MAX_FILE = 16 * 1024L
         private const val SUFFIX = ".sec"
         private const val TEMP = ".tmp"
