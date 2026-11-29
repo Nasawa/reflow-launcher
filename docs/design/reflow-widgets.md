@@ -506,7 +506,7 @@ An agent managing the phone's setup shouldn't have to leave tokens in a permanen
 
 **The timer.** One coroutine ticker **per visible source** (a source of a card that passes the five checks above), at **`max(every, 60 s)`**, with jitter ±10%, **paused on `onStop`**. "Refresh on glance": when a source becomes visible and is older than its `every`, it is refetched then. The agent file keeps its existing foreground poll with `launcher.json` (that poll is not a network fetch).
 
-**`every`:** ISO-8601 duration, **minimum `PT1M`**, default `PT15M`. A smaller value is a **load warning, not an error**, from the validator and from `validate.py` (a `warning:` line, exit 0), and the scheduler uses the clamped `PT1M`. `warn_fetch_every_clamped` (Pragma to confirm the copy): `elements[N].data.sources[0].every: "PT30S" is shorter than 1 minute, so Reflow uses PT1M.`
+**`every`:** ISO-8601 duration, **minimum `PT1M`**, default `PT15M`. A smaller value is a **load warning, not an error**, from the validator and from `validate.py` (a `warning:` line, exit 0), and the scheduler uses the clamped `PT1M`. `warn_fetch_every_clamped` (Pragma's copy): `elements[N].data.sources[0].every: is under 1 minute, so it's set to 1 minute. Use 1 minute or longer.`
 
 **Concurrency.** The **2-in-flight limit is per (canonical) origin**. The **4-connection pool is global** (across all cards). There is also a 5 s minimum gap per origin between scheduled fetches; a manual refresh skips it. A sixth source on a busy origin waits.
 
