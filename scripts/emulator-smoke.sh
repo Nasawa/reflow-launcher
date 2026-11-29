@@ -16,8 +16,17 @@ mkdir -p smoke
 #   cold starts, with no assertion in the log: the job exited 255 on the first adb call after the loop).
 #   Each such call is retried up to SMOKE_ADB_TRIES (default 3) times, after `adb wait-for-device`, and the exit
 #   code and device state of every failed try are printed. If it still fails, the script exits with the adb code.
+#   Every wait on adb is bounded by `timeout 30`, so a dead adb server can't hang the job.
+# - If a try that wrote to OUT failed, the (partial) output is still searched for a crash: that is a TEST FAILURE,
+#   never INFRA, and is not retried.
+# - Before every cold start the package manager must answer `pm path` (the API 36 image restarted system_server in
+#   the middle of the third start and then said "Activity class ... does not exist" for a package it hadn't scanned
+#   yet), and the APK and the seed are put back if the package is gone.
 SMOKE_SLEEP="${SMOKE_SLEEP:-5}"
 SMOKE_ADB_TRIES="${SMOKE_ADB_TRIES:-3}"
+SMOKE_READY_TRIES="${SMOKE_READY_TRIES:-30}"   # x 2 s
+INFRA_N=0
+CRASH_RE="FATAL EXCEPTION|ANR in $PKG|PatternSyntaxException"
 fail() { echo "TEST FAILURE: $*" >&2; exit 1; }
 # adb_retry <command...>; set OUT=<file> to write stdout there (truncated on each try).
 adb_retry() {
@@ -26,9 +35,16 @@ adb_retry() {
     n=$((n + 1))
     if [ -n "${OUT:-}" ]; then "$@" > "$OUT" && return 0; else "$@" && return 0; fi
     rc=$?
-    echo "INFRA: '$*' exited $rc (try $n of $SMOKE_ADB_TRIES); adb state: $(adb get-state 2>&1 | head -n 1)" >&2
+    INFRA_N=$((INFRA_N + 1))
+    echo "INFRA: '$*' exited $rc (try $n of $SMOKE_ADB_TRIES); adb state: $(timeout 30 adb get-state 2>&1 | head -n 1 || true)" >&2
+    # What the device logged around the drop, kept in smoke/ for the artifact. Best effort.
+    timeout 30 adb logcat -d -t 400 > "smoke/infra-$INFRA_N.logcat.txt" 2>&1 || true
+    if [ -n "${OUT:-}" ] && [ -s "$OUT" ] && grep -qE "$CRASH_RE" "$OUT"; then
+      grep -E "$CRASH_RE" "$OUT" | head -n 5 >&2
+      fail "crash or ANR (found in $OUT after adb exited $rc)"
+    fi
     [ "$n" -ge "$SMOKE_ADB_TRIES" ] && return "$rc"
-    adb wait-for-device || true
+    timeout 30 adb wait-for-device || true
     sleep 3
   done
 }
@@ -53,12 +69,38 @@ cat > smoke/settings.xml <<'J'
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <map><boolean name="appOnly" value="true" /></map>
 J
-for f in launcher.json settings.xml; do adb push "smoke/$f" "/data/local/tmp/$f" >/dev/null; done
-adb shell "run-as $PKG sh -c 'mkdir -p files/config/source shared_prefs && cp /data/local/tmp/launcher.json files/config/source/launcher.json && cp /data/local/tmp/settings.xml shared_prefs/settings.xml'"
+seed() {
+  for f in launcher.json settings.xml; do adb push "smoke/$f" "/data/local/tmp/$f" >/dev/null; done
+  adb shell "run-as $PKG sh -c 'mkdir -p files/config/source shared_prefs && cp /data/local/tmp/launcher.json files/config/source/launcher.json && cp /data/local/tmp/settings.xml shared_prefs/settings.xml'"
+}
+seed
+
+# The framework is up and the package manager knows $PKG. If boot finished but the package is gone (a restarted
+# system_server, a dropped install), put the APK and the seed back. 0 = ready, 1 = not ready after the waits.
+pm_has_pkg() { timeout 10 adb shell pm path "$PKG" 2>/dev/null | tr -d '\r' | grep -q '^package:'; }
+booted() { [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; }
+device_ready() {
+  local k reinstalled=0
+  timeout 30 adb wait-for-device || true
+  for k in $(seq 1 "$SMOKE_READY_TRIES"); do
+    if booted && pm_has_pkg; then return 0; fi
+    # Half the waits gone, the system says it is booted, and still no package: it is not coming back by itself.
+    if [ "$reinstalled" -eq 0 ] && [ "$k" -ge $(((SMOKE_READY_TRIES + 1) / 2)) ] && booted; then
+      reinstalled=1
+      echo "INFRA: package $PKG is not known to the package manager after $k checks; reinstalling it and the seed" >&2
+      timeout 120 adb install -r app/build/outputs/apk/debug/*.apk > smoke/reinstall.txt 2>&1 || true
+      grep -q "^Success" smoke/reinstall.txt && { seed || true; }
+    fi
+    sleep 2
+  done
+  echo "INFRA: package $PKG still not known to the package manager after $SMOKE_READY_TRIES checks" >&2
+  return 1
+}
 
 adb logcat -c || true   # API 26 images: "failed to clear the main log"
 : > smoke/am-start.txt   # fresh per run; the loop appends
 cold_start() {
+  device_ready || return 1
   adb shell am force-stop "$PKG"
   adb shell am start -W -n "$PKG/$NS.MainActivity" | tee -a smoke/am-start.txt
 }
@@ -70,8 +112,17 @@ OUT=smoke/logcat.txt adb_retry adb logcat -d
 grep -E 'TotalTime|WaitTime' smoke/am-start.txt || true
 # Pull the seeded file back; if clinit crashed we may never have decoded it, but the crash
 # check below is the ICU signal. Confirm the seed is still the file the phone has open.
-OUT=smoke/seeded-on-device.json adb_retry adb shell "run-as $PKG cat files/config/source/launcher.json" || true
-if grep -E "FATAL EXCEPTION|ANR in $PKG|PatternSyntaxException" smoke/logcat.txt; then fail "crash or ANR"; fi
+# A failed pull is INFRA only if adb is gone; if adb answers and the file isn't there, the seed is really missing.
+seed_rc=0
+OUT=smoke/seeded-on-device.json adb_retry adb shell "run-as $PKG cat files/config/source/launcher.json" || seed_rc=$?
+if [ "$seed_rc" -ne 0 ]; then
+  if [ "$(timeout 30 adb get-state 2>&1 | head -n 1 || true)" = device ] && timeout 30 adb shell true; then
+    fail "seeded card config missing on device (adb is fine; reading the file exited $seed_rc)"
+  fi
+  echo "INFRA: lost adb while reading the seeded card config back (exit $seed_rc)" >&2
+  exit "$seed_rc"
+fi
+if grep -E "$CRASH_RE" smoke/logcat.txt; then fail "crash or ANR"; fi
 grep -q 'TotalTime' smoke/am-start.txt || fail "MainActivity did not start"
 OUT=smoke/ps.txt adb_retry adb shell "ps -A 2>/dev/null || ps"
 grep -q "$PKG" smoke/ps.txt || fail "process not running"
