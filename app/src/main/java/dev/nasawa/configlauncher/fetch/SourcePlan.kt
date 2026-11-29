@@ -13,7 +13,9 @@ import kotlinx.serialization.json.JsonPrimitive
 /**
  * The sources of the loaded file that [RefreshScheduler] runs (#369 RW-9): every usable `data.sources[]` ([Card.usableSources]; a source with
  * a §5 skip rule is not here) of every card this launcher shows, for a card [allowed] to fetch. A card's [SourceFetcher.SourceRequest.approvedOrigins]
- * are its `net.fetch` capability's origins; RW-10's consent UI narrows that to what the user approved. Pure: no clock, no network.
+ * are its `net.fetch` capability's origins. **INTERIM:** RW-10's consent UI must narrow [SourceFetcher.SourceRequest.approvedOrigins] to exactly the origins the
+ * user approved for that widget, before the level-7 bump (#370); until then a card whose existing consent state is Allowed may fetch every origin it lists.
+ * Pure: no clock, no network.
  */
 object SourcePlan {
     private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it.isString }?.content

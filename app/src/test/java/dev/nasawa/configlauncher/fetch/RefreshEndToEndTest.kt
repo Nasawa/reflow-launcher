@@ -50,7 +50,7 @@ class RefreshEndToEndTest {
         assertNotNull(done.poll(10, TimeUnit.SECONDS))
         assertEquals(2, s.requests.size)
         assertEquals("""{"n":2}""", sched.snapshots.value.getValue("w1").getValue("usage").toString())
-        assertEquals(Reload.Ignored, sched.reload("w1"))
+        assertEquals(Reload.TooSoon, sched.reload("w1"))
         assertTrue(sched.warnings.value.isEmpty())
     }
 }

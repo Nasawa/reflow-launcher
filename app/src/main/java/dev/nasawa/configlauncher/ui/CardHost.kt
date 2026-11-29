@@ -31,6 +31,7 @@ import dev.nasawa.configlauncher.config.Bindings
 import dev.nasawa.configlauncher.config.Elements
 import dev.nasawa.configlauncher.consent.ConsentStore
 import dev.nasawa.configlauncher.model.LauncherConfig
+import dev.nasawa.configlauncher.fetch.RefreshScheduler
 import dev.nasawa.configlauncher.store.ConfigEngine
 import dev.nasawa.configlauncher.widgetdata.WidgetDataReader
 import kotlinx.coroutines.CoroutineScope
@@ -160,7 +161,12 @@ class CardHost internal constructor(
     fun reload(id: String) {
         if (id in reloading || !canReload(id)) return
         reloading = reloading + id
-        engine.refetch?.invoke(id)   // #369: the card's `net.fetch` sources too, when the scheduler is live (null below FL_FETCH)
+        // #369: the card's `net.fetch` sources too, when the scheduler is live (null below FL_FETCH). A refused one says why, in a plain snackbar.
+        when (engine.refetch?.invoke(id)) {
+            RefreshScheduler.Reload.TooSoon -> snack = context.getString(R.string.reload_too_soon)
+            is RefreshScheduler.Reload.AtCap -> snack = context.getString(R.string.reload_hour_cap)
+            else -> {}
+        }
         scope.launch {
             val started = System.nanoTime()
             val r = engine.reloadWidget(id)

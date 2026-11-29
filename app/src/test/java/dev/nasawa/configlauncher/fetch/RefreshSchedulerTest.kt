@@ -121,12 +121,14 @@ class RefreshSchedulerTest {
         }
     }
 
-    @Test fun anEveryUnderOneMinuteIsRaisedToOneMinuteWithAWarning() {
+    @Test fun anEveryUnderOneMinuteRunsAtOneMinuteAndTheSchedulerAddsNoWarning() {
+        // The load-time sentence (`warn_fetch_every_clamped`) is the validator's; the scheduler just uses the clamped value.
         val w = World(); w.sched.setSources(listOf(source(every = 5_000, n = 2, i = 1))); w.open(); w.ok(0)
-        assertEquals(listOf("elements[2].data.sources[1]: every is shorter than 1 minute, so it was raised to 1 minute."), w.sched.warnings.value)
+        assertTrue(w.sched.warnings.value.isEmpty())
         w.advance(min - 1); assertEquals(1, w.calls.size); w.advance(1); assertEquals(2, w.calls.size)
-        w.ok(1); assertEquals("the warning stays while the source is clamped", 1, w.sched.warnings.value.size)
-        w.sched.setSources(listOf(source(every = min, n = 2, i = 1))); assertTrue(w.sched.warnings.value.isEmpty())
+        w.ok(1); assertTrue(w.sched.warnings.value.isEmpty())
+        val z = World(); z.sched.setSources(listOf(source(every = 0))); z.open(); z.ok(0)
+        z.advance(min - 1); assertEquals(1, z.calls.size); z.advance(1); assertEquals(2, z.calls.size)
     }
 
     // ---- paused on stop, glance after hidden time ----
@@ -203,7 +205,8 @@ class RefreshSchedulerTest {
         for (t in starts) assertTrue("more than 60 starts in an hour ending at $t", starts.count { it <= t && it > t - hour } <= 60)
         assertEquals("the hour is used up", 60, starts.count { it < starts.first() + hour })
         assertTrue("it carries on once the hour moves", starts.size > 100)
-        assertTrue(w.sched.warnings.value.any { it.contains("has reached 60 requests in the last hour") })
+        // The exact sentence is pinned in FetchWarningsCopyTest; here the scheduler must produce it for the capped source, with that source's own path.
+        assertTrue(w.sched.warnings.value.toString(), w.sched.warnings.value.any { it.startsWith("elements[") && it.contains("""was fetched 60 times in the last hour, so fetching from it pauses until the hour is up.""") })
     }
 
     @Test fun theHourlyBudgetIsPerOrigin() {
@@ -289,7 +292,7 @@ class RefreshSchedulerTest {
         w.open(); w.calls[0].done(Outcome.Wait(Waiting.SecretMissing, "w: needs a secret"))
         repeat(80) { w.sched.unblock(); w.calls.last().done(Outcome.Wait(Waiting.SecretMissing, "w: needs a secret")) }
         assertEquals(81, w.calls.size); assertEquals("every look was at the same moment", 1, w.calls.map { it.at }.toSet().size)
-        assertTrue("no 5 s gap or hourly cap was used up by looking", w.sched.warnings.value.none { it.contains("60 requests") })
+        assertTrue("no 5 s gap or hourly cap was used up by looking", w.sched.warnings.value.none { it.contains("fetched 60 times") })
         w.sched.unblock(); assertEquals(82, w.calls.size); w.ok(81); assertTrue(w.sched.warnings.value.isEmpty())
     }
 
@@ -303,7 +306,7 @@ class RefreshSchedulerTest {
         assertEquals("both sources of w1 start at once, inside the 5 s gap, and w2 doesn't", before + 2, w.calls.size)
         assertEquals(setOf("a", "b"), w.calls.drop(before).map { it.req.url.substringAfterLast('/') }.toSet())
         w.ok(before); w.ok(before + 1)
-        w.advance(9_999); assertEquals(Reload.Ignored, w.sched.reload("w1")); assertEquals(before + 2, w.calls.size)
+        w.advance(9_999); assertEquals(Reload.TooSoon, w.sched.reload("w1")); assertEquals(before + 2, w.calls.size)
         assertEquals("another widget is not limited by it", Reload.Started(1), w.sched.reload("w2"))
         w.advance(1); assertEquals(Reload.Started(2), w.sched.reload("w1"))
     }
@@ -325,6 +328,37 @@ class RefreshSchedulerTest {
         val before = w.calls.size
         assertEquals(Reload.AtCap(setOf(dev.nasawa.configlauncher.config.Origins.ofUrl("https://ha.example")!!)), w.sched.reload("wx")); assertEquals("no request", before, w.calls.size)
         assertEquals("a refused refresh isn't counted against the widget's 10 s", Reload.AtCap(setOf(dev.nasawa.configlauncher.config.Origins.ofUrl("https://ha.example")!!)), w.sched.reload("wx"))
+    }
+
+    @Test fun aManualRefreshSkipsTheFiveSecondGapButNotTheTwoInFlightLimit() {
+        val w = World(); w.sched.setSources(listOf(source("a", id = "w1"), source("b", id = "w1", n = 0, i = 1), source("c", id = "w2", n = 1)))
+        w.open(); w.advance(5_000); w.ok(0); w.advance(5_000)
+        w.ok(1); w.ok(2); assertEquals("a, b and c have each fetched once", 3, w.calls.size)
+        // Both sources of w1 start now, one right after the other: no 5 s gap for a manual refresh.
+        assertEquals(Reload.Started(2), w.sched.reload("w1")); assertEquals(5, w.calls.size)
+        assertEquals(setOf(w.now), w.calls.drop(3).map { it.at }.toSet())
+        // Two are in flight on the origin: a refresh of w2 is accepted but held, and starts the moment a slot is free, with no 5 s wait.
+        assertEquals(Reload.Started(1), w.sched.reload("w2")); assertEquals("held: two in flight on the origin", 5, w.calls.size)
+        w.ok(3); assertEquals(6, w.calls.size); assertEquals("https://ha.example/c", w.calls.last().req.url); assertEquals(w.now, w.calls.last().at)
+    }
+
+    @Test fun aManualRefreshWaitsForTheFourConnectionPool() {
+        val w = World(); w.sched.setSources((1..5).map { source("s$it", id = "w$it", origin = "https://o$it.example", n = it) })
+        w.open(); assertEquals(4, w.calls.size)
+        assertEquals(Reload.Started(1), w.sched.reload("w5")); assertEquals("the pool of 4 is full", 4, w.calls.size)
+        w.ok(0); assertEquals(5, w.calls.size); assertEquals("https://o5.example/s5", w.calls.last().req.url)
+    }
+
+    @Test fun theSixtiethFetchOfTheHourMayBeManualAndTheNextOneIsRefusedWithNoRequest() {
+        val w = World(); w.sched.setSources(listOf(source("a", every = 10 * hour), source("b", id = "w2", every = 10 * hour, n = 1)))
+        w.open(); w.ok(0); w.advance(5_000); w.ok(1)                       // 2 starts so far
+        var n = 2
+        while (n < 59) { w.advance(10_000); assertEquals(Reload.Started(1), w.sched.reload("w1")); w.ok(w.calls.size - 1); n++ }
+        assertEquals(59, w.calls.size)
+        w.advance(10_000); assertEquals("the 60th is allowed", Reload.Started(1), w.sched.reload("w2")); assertEquals(60, w.calls.size); w.ok(59)
+        w.advance(10_000); val origin = dev.nasawa.configlauncher.config.Origins.ofUrl("https://ha.example")!!
+        assertEquals("the 61st is refused", Reload.AtCap(setOf(origin)), w.sched.reload("w1")); assertEquals("and sends nothing", 60, w.calls.size)
+        assertEquals(Reload.AtCap(setOf(origin)), w.sched.reload("w2")); assertEquals(60, w.calls.size)
     }
 
     @Test fun aManualRefreshDoesNotStartASourceThatIsAlreadyInFlight() {

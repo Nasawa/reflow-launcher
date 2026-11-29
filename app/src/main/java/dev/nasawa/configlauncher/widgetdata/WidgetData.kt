@@ -58,16 +58,7 @@ object WidgetData {
     }
 
     /** A [Card.DURATION] string in ms, or null when it isn't one. */
-    fun durationMs(s: String): Long? {
-        if (!Card.DURATION.matches(s)) return null
-        var ms = 0L
-        Regex("([0-9]+)([DHMS])").findAll(s.substringBefore('T')).forEach { ms += it.groupValues[1].toLong() * 86_400_000 }
-        Regex("([0-9]+)([HMS])").findAll(s.substringAfter('T', "")).forEach {
-            val n = it.groupValues[1].toLong()
-            ms += when (it.groupValues[2]) { "H" -> n * 3_600_000; "M" -> n * 60_000; else -> n * 1000 }
-        }
-        return ms
-    }
+    fun durationMs(s: String): Long? = Card.durationMs(s)
 
     /** Stale when the data says when it was written and that's longer ago than `staleAfter`. A reload never resets this. */
     fun isStale(updatedAt: Long?, staleAfterMs: Long, now: Long): Boolean = updatedAt != null && now - updatedAt > staleAfterMs

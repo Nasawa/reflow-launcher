@@ -772,7 +772,7 @@ class ConfigEngine(
     private var fetchWarnings: List<String> = emptyList()
 
     /** `ui.reload` also refetches the card's sources (#369 RW-9): set by home when the fetch scheduler is live; null below FL_FETCH. */
-    @Volatile var refetch: ((String) -> Unit)? = null
+    @Volatile var refetch: ((String) -> dev.nasawa.configlauncher.fetch.RefreshScheduler.Reload)? = null
 
     /**
      * #369 RW-9: the refresh scheduler's sentences (a failed fetch, a waiting or rejected secret, an `every` raised to the floor, a source held

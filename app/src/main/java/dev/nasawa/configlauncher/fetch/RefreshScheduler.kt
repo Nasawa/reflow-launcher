@@ -54,7 +54,7 @@ class RefreshScheduler(
         val open: Boolean get() = started && screenOn && !keyguardUp && !covered && online && !dataSaver
     }
 
-    /** One source. [everyMs] is the file's `every` (default [DEFAULT_EVERY_MS]); the floor is applied here. [sourcePath] is `elements[N].data.sources[i]`. */
+    /** One source. [everyMs] is the file's `every` (default [DEFAULT_EVERY_MS]); the floor is applied here (the load-time warning for a smaller one is the validator's, `warn_fetch_every_clamped`). [sourcePath] is `elements[N].data.sources[i]`. */
     class Source(val name: String, val page: String, val everyMs: Long, val sourcePath: String, val request: SourceRequest) {
         val elementId: String get() = request.elementId
         val origin: String = dev.nasawa.configlauncher.config.Origins.ofUrl(request.url).orEmpty()
@@ -69,13 +69,13 @@ class RefreshScheduler(
     sealed interface Reload {
         /** [count] sources of the card were started or queued. */
         data class Started(val count: Int) : Reload
-        /** A second refresh of this widget inside 10 s: nothing happened. */
-        data object Ignored : Reload
+        /** A second refresh of this widget inside 10 s: nothing happened. The snackbar says `Just refreshed. Try again in a few seconds.` */
+        data object TooSoon : Reload
         /** Home isn't visible (a gate is closed), or the card is on a page that isn't showing. */
         data object NotVisible : Reload
         /** Every source of the card is waiting (a secret or an OK), already in flight, or the card has none. */
         data object NothingToFetch : Reload
-        /** Every source that could run is on an origin that is at the cap. [origins] are canonical. */
+        /** Every source that could run is on an origin that is at the hourly cap (60 starts in the last hour). [origins] are canonical. The snackbar says `Refresh limit reached for this hour. Try again later.` */
         data class AtCap(val origins: Set<String>) : Reload
     }
 
@@ -88,7 +88,6 @@ class RefreshScheduler(
         var manual = false
         /** The last outcome's sentences (a waiting or rejected secret, a failed fetch); empty after a good answer. */
         var warnings: List<String> = emptyList()
-        var everyWarning: String? = null
         var budgetWarning: String? = null
     }
 
@@ -118,7 +117,6 @@ class RefreshScheduler(
             for (s in list) {
                 val old = states[s.key]
                 val st = if (old != null && old.source.sameAs(s)) old.also { it.source = s } else State(s)
-                st.everyWarning = if (s.everyMs < MIN_EVERY_MS) FetchWarnings.everyRaised(s.sourcePath) else null
                 keep[s.key] = st
             }
             // A removed source or card stops: what it has in flight is dropped (§6.4), its answer goes.
@@ -164,7 +162,7 @@ class RefreshScheduler(
             val mine = states.values.filter { it.source.elementId == widgetId }
             if (!gates.open || (mine.isNotEmpty() && mine.none { it.source.page == gates.page })) return@synchronized Reload.NotVisible to emptyList()
             val now = clock()
-            if (manualAt[widgetId]?.let { now - it < MANUAL_GAP_MS } == true) return@synchronized Reload.Ignored to emptyList()
+            if (manualAt[widgetId]?.let { now - it < MANUAL_GAP_MS } == true) return@synchronized Reload.TooSoon to emptyList()
             val idle = mine.filter { !it.waiting && it.running == null }
             if (idle.isEmpty()) return@synchronized Reload.NothingToFetch to emptyList()
             purge(now)
@@ -283,12 +281,12 @@ class RefreshScheduler(
     }
 
     private fun publishWarnings() {
-        val all = states.values.flatMap { listOfNotNull(it.everyWarning) + it.warnings + listOfNotNull(it.budgetWarning) }
+        val all = states.values.flatMap { it.warnings + listOfNotNull(it.budgetWarning) }
         if (all != _warnings.value) _warnings.value = all
     }
 
     companion object {
-        const val MIN_EVERY_MS = 60_000L
+        const val MIN_EVERY_MS = dev.nasawa.configlauncher.config.Card.MIN_EVERY_MS
         const val DEFAULT_EVERY_MS = 15 * 60_000L
         const val HOUR_MS = 3_600_000L
         const val MANUAL_GAP_MS = 10_000L
