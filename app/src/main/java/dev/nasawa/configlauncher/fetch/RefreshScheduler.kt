@@ -64,6 +64,8 @@ class RefreshScheduler(
         internal fun sameAs(o: Source) = page == o.page && everyMs == o.everyMs && sourcePath == o.sourcePath && request.url == o.request.url &&
             request.headers == o.request.headers && request.auth == o.request.auth && request.approvedOrigins == o.request.approvedOrigins &&
             request.elementIndex == o.request.elementIndex && request.sourceIndex == o.request.sourceIndex && request.widget == o.request.widget
+        /** The answer's identity: card, source name (the key) and the canonical request: url, headers, auth names and approved origins. `every` and the paths aren't part of it. */
+        internal fun sameIdentity(o: Source) = request.url == o.request.url && request.headers == o.request.headers && request.auth == o.request.auth && request.approvedOrigins == o.request.approvedOrigins
         override fun toString() = "Source($key)"
     }
 
@@ -114,6 +116,13 @@ class RefreshScheduler(
      * so the last good answer goes stale with its own time. In memory only: nothing here is written to disk, so after a restart it starts empty and the first glance fetches.
      */
     val fetchedAt: StateFlow<Map<String, Map<String, Long>>> = _fetchedAt
+    private val _neverGood = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+    /**
+     * element id -> source names that have **never had a good answer** and whose attempt has failed (a failed fetch, a refused secret, a 401/403), RW-9b. A card shows these as
+     * stale (matching a missing data file) with no as-of of their own. A source waiting for a secret or an OK has made no attempt, and one that hasn't finished its first attempt
+     * isn't here either: neither is stale. A good answer, or the source going away or changing address, takes it out.
+     */
+    val neverGood: StateFlow<Map<String, Set<String>>> = _neverGood
     private val _warnings = MutableStateFlow<List<String>>(emptyList())
     /** The sentences for status.json `warnings`: the every clamp, a waiting or rejected secret, a failed fetch, a source held by the hourly cap. Empty once they clear. */
     val warnings: StateFlow<List<String>> = _warnings
@@ -126,6 +135,9 @@ class RefreshScheduler(
             for (s in list) {
                 val old = states[s.key]
                 val st = if (old != null && old.source.sameAs(s)) old.also { it.source = s } else State(s)
+                // A last good answer belongs to the address and the credentials it came from: a new url, headers, auth or approved origins drops it (and its time) now, so the
+                // card shows `—` until the new source answers, never the old site's data under the new name (RW-9b, Archimedes ruling 2).
+                if (old != null && !old.source.sameIdentity(s)) forget(s)
                 keep[s.key] = st
             }
             // A removed source or card stops: what it has in flight is dropped (§6.4), its answer goes.
@@ -254,19 +266,21 @@ class RefreshScheduler(
                     st.failures = 0; st.warnings = emptyList()
                     val same = st.lastBody?.contentEquals(outcome.body) == true
                     st.lastBody = outcome.body
+                    if (src.name in _neverGood.value[src.elementId].orEmpty()) setNeverGood(src, false)
                     if (!same) _snapshots.value = _snapshots.value + (src.elementId to (_snapshots.value[src.elementId].orEmpty() + (src.name to outcome.json)))
                     _fetchedAt.value = _fetchedAt.value + (src.elementId to (_fetchedAt.value[src.elementId].orEmpty() + (src.name to wall())))
                     st.due = now + jitter(base)
                 }
                 is Outcome.Wait -> { refund(src.origin); st.waiting = true; st.warnings = listOf(outcome.warning) }
-                is Outcome.Rejected -> { st.waiting = true; st.warnings = outcome.warnings }
+                is Outcome.Rejected -> { st.waiting = true; st.warnings = outcome.warnings; attemptFailed(src) }
                 is Outcome.Failed -> {
+                    attemptFailed(src)
                     st.failures++; st.warnings = listOf(outcome.warning)
                     val mult = 1L shl minOf(st.failures, MAX_DOUBLINGS)
                     st.due = now + minOf(jitter(base * mult), maxOf(base, HOUR_MS))
                 }
                 Outcome.Cancelled, Outcome.Inert -> { refund(src.origin); st.due = now + jitter(base) }
-                null -> { st.failures++; st.due = now + minOf(jitter(base * (1L shl minOf(st.failures, MAX_DOUBLINGS))), maxOf(base, HOUR_MS)) }
+                null -> { attemptFailed(src); st.failures++; st.due = now + minOf(jitter(base * (1L shl minOf(st.failures, MAX_DOUBLINGS))), maxOf(base, HOUR_MS)) }
             }
             publishWarnings()
             pumpLocked()
@@ -283,6 +297,26 @@ class RefreshScheduler(
 
     private fun jitter(ms: Long): Long = (ms * (1.0 - JITTER + 2 * JITTER * random())).toLong()
 
+    private fun hasAnswer(src: Source) = _fetchedAt.value[src.elementId]?.containsKey(src.name) == true
+
+    private fun setNeverGood(src: Source, on: Boolean) {
+        val cur = _neverGood.value[src.elementId].orEmpty()
+        val next = if (on) cur + src.name else cur - src.name
+        if (next == cur) return
+        _neverGood.value = if (next.isEmpty()) _neverGood.value - src.elementId else _neverGood.value + (src.elementId to next)
+    }
+
+    /** A finished attempt that gave no answer: a source with no good answer yet is stale from now on. */
+    private fun attemptFailed(src: Source) { if (!hasAnswer(src)) setNeverGood(src, true) }
+
+    /** Drop the last good answer, its time and the never-answered mark of [src]'s key. */
+    private fun forget(src: Source) {
+        val id = src.elementId
+        _snapshots.value[id]?.takeIf { src.name in it }?.let { m -> _snapshots.value = if (m.size == 1) _snapshots.value - id else _snapshots.value + (id to (m - src.name)) }
+        _fetchedAt.value[id]?.takeIf { src.name in it }?.let { m -> _fetchedAt.value = if (m.size == 1) _fetchedAt.value - id else _fetchedAt.value + (id to (m - src.name)) }
+        setNeverGood(src, false)
+    }
+
     private fun publishSnapshots() {
         val live = states.values.map { it.source }
         val now = _snapshots.value
@@ -291,6 +325,9 @@ class RefreshScheduler(
         val times = _fetchedAt.value
         val keptTimes = times.mapNotNull { (id, m) -> m.filterKeys { n -> live.any { it.elementId == id && it.name == n } }.takeIf { it.isNotEmpty() }?.let { id to it } }.toMap()
         if (keptTimes != times) _fetchedAt.value = keptTimes
+        val bad = _neverGood.value
+        val keptBad = bad.mapNotNull { (id, m) -> m.filter { n -> live.any { it.elementId == id && it.name == n } }.toSet().takeIf { it.isNotEmpty() }?.let { id to it } }.toMap()
+        if (keptBad != bad) _neverGood.value = keptBad
     }
 
     private fun publishWarnings() {

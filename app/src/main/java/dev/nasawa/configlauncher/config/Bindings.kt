@@ -46,8 +46,6 @@ object Bindings {
          * then evaluates as a missing path (`—`, or the `default`), the same as a missing `{data:…}` path.
          */
         val fetch: Map<String, JsonObject> = emptyMap(),
-        /** Source name -> when its last good answer finished (RW-9b), for every source that has one, an array answer included. The `as of` fallback of §7. */
-        val fetchedAt: Map<String, Instant> = emptyMap(),
         val batteryPercent: Int? = null,
         val charging: Boolean = false,
         val full: Boolean = false,
@@ -316,9 +314,40 @@ object Bindings {
     /** A literal that is only list separators (comma, period, semicolon, colon, space). */
     private fun sepOnly(s: String) = s.isNotEmpty() && s.all { it in " ,.;:" }
 
-    fun expand(parts: List<Part>, env: Env): Value {
+    fun expand(parts: List<Part>, env: Env): Value = expand(parts, env, null)
+
+    /** A tap URL resolved at tap time (RW-9b ruling 1). [text] is the URL, [empty] a result with nothing in it, [missing] a token that has no value (`—`, an unmatched `default`). */
+    data class Url(val text: String, val empty: Boolean, val missing: Boolean)
+
+    /**
+     * Resolve a `ui.openUrl` template. **A token that is the whole URL stays raw** (`{data:link}` is the answer's own URL, checked by the Q-D5 host rules). A token
+     * **inside a longer URL** is percent-encoded as an RFC 3986 component: every byte of its UTF-8 except the unreserved set `A-Z a-z 0-9 - . _ ~` becomes `%XX`, so a
+     * value can't add a `/`, `?`, `#`, `@` or `:` of its own. Literal text in the template is left as written. No display sanitizing here: what is encoded can't hide anything.
+     */
+    fun expandUrl(template: String, env: Env, path: String = "elements[0]"): Url {
+        val parsed = parse(template, path) as? Result.Ok ?: return Url("", empty = false, missing = true)
+        val flags = UrlFlags()
+        val v = expand(parsed.parts, env, flags)
+        return Url(v.text, v.empty, flags.missing)
+    }
+
+    private class UrlFlags { var missing = false }
+
+    /** RFC 3986 `unreserved`: everything else is percent-encoded, as UTF-8 bytes with upper-case hex. */
+    fun percentEncode(s: String): String {
+        val sb = StringBuilder()
+        for (b in s.toByteArray(Charsets.UTF_8)) {
+            val c = b.toInt() and 0xFF
+            if ((c in 0x41..0x5A) || (c in 0x61..0x7A) || (c in 0x30..0x39) || c == 0x2D || c == 0x2E || c == 0x5F || c == 0x7E) sb.append(c.toChar())
+            else sb.append('%').append("0123456789ABCDEF"[c shr 4]).append("0123456789ABCDEF"[c and 15])
+        }
+        return sb.toString()
+    }
+
+    /** `url` non-null = a tap URL: tokens inside a longer template are encoded, and a missing token is noted. */
+    private fun expand(parts: List<Part>, env: Env, url: UrlFlags?): Value {
         if (parts.isEmpty()) return Value("", empty = true)
-        if (parts.size == 1 && parts[0] is Tok) return expandTok(parts[0] as Tok, env)
+        if (parts.size == 1 && parts[0] is Tok) return expandTok(parts[0] as Tok, env, display = url == null).also { if (url != null && it.isMissing()) url.missing = true }
         // Collapse droppable separators only in templates that contain a token. A literal-only text
         // ("...", ".", ":") stays exactly as written.
         if (parts.none { it is Tok }) {
@@ -348,11 +377,12 @@ object Bindings {
                     }
                 }
                 is Tok -> {
-                    val v = expandTok(p, env)
+                    val v = expandTok(p, env, display = url == null)
+                    if (url != null && v.isMissing()) url.missing = true
                     if (!v.empty) {
                         if (pending != null && any) sb.append(pending)
                         pending = null
-                        sb.append(v.text); any = true
+                        sb.append(if (url != null && !v.isMissing()) percentEncode(v.text) else v.text); any = true
                         tailAfterContent = true
                     } else {
                         // Keep pending for a later non-separator literal; do not flush a leading sep
@@ -369,7 +399,27 @@ object Bindings {
         return if (!any && text.isEmpty()) Value("", empty = true) else Value(text)
     }
 
-    private fun expandTok(tok: Tok, env: Env): Value {
+    private fun Value.isMissing() = !empty && number == null && text == MISSING
+
+    /**
+     * Control and bidi characters in a fetched or file string are not drawn as they are (RW-9b ruling 3), for `{data:…}` and `{fetch:…}` alike when [display] (a tap URL is
+     * percent-encoded instead): each C0 and C1 control (U+0000-U+001F, U+007F-U+009F) and U+2028/U+2029 becomes one space; the bidi embeddings and overrides
+     * U+202A-U+202E and the isolates U+2066-U+2069 are removed; U+200E and U+200F (the two marks) stay.
+     */
+    fun sanitize(s: String): String {
+        var plain = true
+        for (c in s) if (c < ' ' || c in '\u007F'..'\u009F' || c == '\u2028' || c == '\u2029' || c in '\u202A'..'\u202E' || c in '\u2066'..'\u2069') { plain = false; break }
+        if (plain) return s
+        val sb = StringBuilder(s.length)
+        for (c in s) when {
+            c < ' ' || c in '\u007F'..'\u009F' || c == '\u2028' || c == '\u2029' -> sb.append(' ')
+            c in '\u202A'..'\u202E' || c in '\u2066'..'\u2069' -> {}
+            else -> sb.append(c)
+        }
+        return sb.toString()
+    }
+
+    private fun expandTok(tok: Tok, env: Env, display: Boolean = true): Value {
         var missing = false
         var empty = false
         var number: Double? = null
@@ -380,7 +430,7 @@ object Bindings {
                     null -> missing = true
                     is Scalar.Empty -> empty = true
                     is Scalar.Num -> { number = s.n; text = s.text }
-                    is Scalar.Text -> text = s.text
+                    is Scalar.Text -> { text = if (display) sanitize(s.text) else s.text; if (text.isEmpty()) empty = true }
                 }
             }
             Kind.Fetch -> {
@@ -389,7 +439,7 @@ object Bindings {
                     null -> missing = true
                     is Scalar.Empty -> empty = true
                     is Scalar.Num -> { number = s.n; text = s.text }
-                    is Scalar.Text -> text = s.text
+                    is Scalar.Text -> { text = if (display) sanitize(s.text) else s.text; if (text.isEmpty()) empty = true }
                 }
             }
             Kind.Time -> text = formatClock(env, tok.pattern, time = true)
@@ -485,7 +535,7 @@ object Bindings {
         if (featureLevel < Elements.FL_FETCH || snapshots == null) emptyMap()
         else snapshots.mapNotNull { (k, v) -> (v as? JsonObject)?.let { k to it } }.toMap()
 
-    /** The [Env.fetchedAt] of one card from the scheduler's wall-clock times (source name -> ms). Empty below [Elements.FL_FETCH], like [fetchEnv]. */
+    /** The `fetchedAt` times of one card ([dev.nasawa.configlauncher.card.CardChrome.FetchTimes.at]) from the scheduler's wall-clock times (source name -> ms). Empty below [Elements.FL_FETCH], like [fetchEnv]. */
     fun fetchedAtEnv(times: Map<String, Long>?, featureLevel: Int = Elements.FEATURE_LEVEL): Map<String, Instant> =
         if (featureLevel < Elements.FL_FETCH || times == null) emptyMap() else times.mapValues { Instant.ofEpochMilli(it.value) }
 
@@ -560,16 +610,25 @@ object Bindings {
         }
     }
 
+    /**
+     * A timestamp the card can use. An out-of-range one (`+999999999-12-31T23:59:59Z`, `-999999999-…`) parses but isn't a time anyone meant: it is **not a timestamp**,
+     * so `data.asOf` falls back to the fetch time, and `since`, `time` and `{relative:…}` treat it as missing (RW-9b B1). The range is [MIN_TIME]..[MAX_TIME].
+     */
     fun parseTime(text: String?, zone: ZoneId): Instant? {
         if (text.isNullOrEmpty()) return null
-        return try { OffsetDateTime.parse(text).toInstant() } catch (_: DateTimeException) {
+        val at = try { OffsetDateTime.parse(text).toInstant() } catch (_: DateTimeException) {
             try { ZonedDateTime.parse(text).toInstant() } catch (_: DateTimeException) {
                 try { Instant.parse(text) } catch (_: DateTimeException) {
                     try { LocalDateTime.parse(text).atZone(zone).toInstant() } catch (_: DateTimeException) { null }
                 }
             }
         }
+        return at?.takeIf { it >= MIN_TIME && it <= MAX_TIME }
     }
+
+    /** Year 0000 to 9999 (UTC): wide enough for any real timestamp, and every `Instant` in it does arithmetic, formatting and `Duration.between` without overflow. */
+    val MIN_TIME: Instant = Instant.parse("0000-01-01T00:00:00Z")
+    val MAX_TIME: Instant = Instant.parse("9999-12-31T23:59:59Z")
 
     private fun formatClock(env: Env, pattern: String?, time: Boolean): String =
         formatInstant(env.now, pattern, env, time)

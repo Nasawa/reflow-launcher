@@ -75,6 +75,8 @@ class CardHost internal constructor(
     var fetched by mutableStateOf<Map<String, Map<String, kotlinx.serialization.json.JsonElement>>>(emptyMap())
     /** #369 RW-9b: when each source's last good answer finished (element id -> source name -> wall-clock ms), the `as of` fallback. */
     var fetchedAt by mutableStateOf<Map<String, Map<String, Long>>>(emptyMap())
+    /** #369 RW-9b: element id -> sources that have never had a good answer and whose attempt failed (stale at once, no as-of). */
+    var neverGood by mutableStateOf<Map<String, Set<String>>>(emptyMap())
     var now by mutableStateOf(Instant.EPOCH)
     var ambient by mutableStateOf(CardAmbient(true, null, false, false, false, null))
 
@@ -94,13 +96,18 @@ class CardHost internal constructor(
 
     fun env(id: String): Bindings.Env = Bindings.Env(
         now = now, zone = ambient.zone, locale = ambient.locale, is24Hour = ambient.is24Hour,
-        data = snapshots[id]?.data?.root, fetch = Bindings.fetchEnv(fetched[id], featureLevel), fetchedAt = Bindings.fetchedAtEnv(fetchedAt[id], featureLevel), batteryPercent = ambient.batteryPercent, charging = ambient.charging, full = ambient.full, plugged = ambient.plugged, nextAlarm = ambient.nextAlarm,
+        data = snapshots[id]?.data?.root, fetch = Bindings.fetchEnv(fetched[id], featureLevel), batteryPercent = ambient.batteryPercent, charging = ambient.charging, full = ambient.full, plugged = ambient.plugged, nextAlarm = ambient.nextAlarm,
     )
+
+    /** What the as-of and stale chrome reads beyond [env] (RW-9b): kept apart so an answer with the same values and a new time doesn't change what the layout draws from. Empty below FL_FETCH. */
+    fun fetchTimes(id: String): CardChrome.FetchTimes =
+        if (featureLevel < Elements.FL_FETCH) CardChrome.FetchTimes.None
+        else CardChrome.FetchTimes(Bindings.fetchedAtEnv(fetchedAt[id], featureLevel), neverGood[id].orEmpty())
 
     /** The card as it should draw now, or null when it isn't a card this launcher can parse. */
     fun view(id: String): CardView? {
         val s = spec(id) ?: return null
-        return CardView(s, env(id), snapshots[id]?.problem == true, id in reloading, announced?.takeIf { it.first == id }?.second)
+        return CardView(s, env(id), snapshots[id]?.problem == true, id in reloading, announced?.takeIf { it.first == id }?.second, fetchTimes(id))
     }
 
     /** The name the long-press sheet and TalkBack use: the card's title, or its element id. */
@@ -109,7 +116,7 @@ class CardHost internal constructor(
     /** `as of 08:38` under the sheet title, or null when the data has no `updatedAt`. */
     fun asOf(id: String): String? {
         val v = view(id) ?: return null
-        val f = CardChrome.freshness(v.spec, v.env, v.problem)
+        val f = CardChrome.freshness(v.spec, v.env, v.problem, v.fetch)
         return f.asOf?.let { context.getString(R.string.card_as_of, CardChrome.clock(it, v.env)) }
     }
 
@@ -209,6 +216,9 @@ fun rememberCardHost(
     /** #369 RW-9b: the fetch scheduler's snapshots (null in a test that has none). */
     fetched: kotlinx.coroutines.flow.StateFlow<Map<String, Map<String, kotlinx.serialization.json.JsonElement>>>? = null,
     fetchedAt: kotlinx.coroutines.flow.StateFlow<Map<String, Map<String, Long>>>? = null,
+    neverGood: kotlinx.coroutines.flow.StateFlow<Map<String, Set<String>>>? = null,
+    /** Below FL_FETCH the fetched answers are never bound (the shipped level). A test builds at 7. */
+    featureLevel: Int = Elements.FEATURE_LEVEL,
 ): CardHost {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
@@ -223,13 +233,15 @@ fun rememberCardHost(
     val folders by engine.pictureFolders.collectAsStateWithLifecycle()
     androidx.compose.runtime.LaunchedEffect(cache, folders) { cache.update(folders) }
     val shown = pictures ?: cache
-    val host = remember(engine, consent, shown) { CardHost(ctx, scope, engine, consent, pictures = shown, reducedMotion = { ReducedMotion.on(ctx) }) }
+    val host = remember(engine, consent, shown, featureLevel) { CardHost(ctx, scope, engine, consent, pictures = shown, reducedMotion = { ReducedMotion.on(ctx) }, featureLevel = featureLevel) }
     host.config = config
     host.snapshots = data
     val fetchedNow = fetched?.collectAsStateWithLifecycle()?.value
     if (fetchedNow != null) host.fetched = fetchedNow
     val fetchedAtNow = fetchedAt?.collectAsStateWithLifecycle()?.value
     if (fetchedAtNow != null) host.fetchedAt = fetchedAtNow
+    val neverGoodNow = neverGood?.collectAsStateWithLifecycle()?.value
+    if (neverGoodNow != null) host.neverGood = neverGoodNow
     // Reading `tick` makes every tick a new `now`.
     @Suppress("UNUSED_EXPRESSION") tick
     host.now = remember(tick, data, config) { clock() }

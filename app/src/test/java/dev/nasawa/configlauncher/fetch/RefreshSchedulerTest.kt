@@ -464,6 +464,100 @@ class RefreshSchedulerTest {
         assertEquals(1, n)
     }
 
+    // ---- #369 RW-9b: a source that has never had a good answer ----
+
+    @Test fun aSourceIsNeverGoodOnlyOnceItsFirstAttemptHasFailedAndAGoodAnswerClearsIt() {
+        val w = World(); w.sched.setSources(listOf(source(every = min))); w.open()
+        assertTrue("the first attempt is still running: not stale", w.sched.neverGood.value.isEmpty())
+        w.fail(0)
+        assertEquals(mapOf("w1" to setOf("usage")), w.sched.neverGood.value)
+        w.advance(2 * min); w.ok(1)
+        assertTrue("a good answer takes it out", w.sched.neverGood.value.isEmpty())
+        w.advance(min); w.fail(2)
+        assertTrue("a failure after a good answer keeps the last good data, so it is not never-good", w.sched.neverGood.value.isEmpty())
+    }
+
+    @Test fun anAttemptThatThrowsOrIsRefusedACredentialCountsButAWaitingSourceMadeNoAttempt() {
+        val thrown = RefreshScheduler({ _, _ -> error("boom") }, { _, _ -> {} }, { 0L }, featureLevel = 7)
+        thrown.setSources(listOf(source())); thrown.setGates(OPEN)
+        assertEquals(mapOf("w1" to setOf("usage")), thrown.neverGood.value)
+        val w = World(); w.sched.setSources(listOf(source())); w.open()
+        w.calls[0].done(Outcome.Wait(Waiting.SecretMissing, "elements[0].data.sources[0]: needs a secret"))
+        assertTrue("waiting for a secret or an OK: nothing was tried", w.sched.neverGood.value.isEmpty())
+        w.sched.unblock()
+        w.calls[1].done(Outcome.Rejected(listOf("ha"), listOf("elements[0].data.sources[0]: the server refused the secret")))
+        assertEquals("a 401 or 403 is an attempt that failed", mapOf("w1" to setOf("usage")), w.sched.neverGood.value)
+    }
+
+    @Test fun neverGoodIsPerSourceAndGoesWithARemovedOrReaddressedSource() {
+        val w = World(); w.sched.setSources(listOf(source("a"), source("b", origin = "https://other.example"))); w.open()
+        w.fail(0); w.ok(1)
+        assertEquals(mapOf("w1" to setOf("a")), w.sched.neverGood.value)
+        // a new address starts the mark over: the new source has made no attempt yet
+        w.sched.setSources(listOf(source("a", origin = "https://third.example"), source("b", origin = "https://other.example")))
+        assertTrue(w.sched.neverGood.value.isEmpty())
+        w.calls.last().done(Outcome.Failed(Failure.Unreachable, "elements[0].data.sources[0]: down"))
+        assertEquals(mapOf("w1" to setOf("a")), w.sched.neverGood.value)
+        w.sched.setSources(listOf(source("b", origin = "https://other.example")))
+        assertTrue("a removed source takes its mark", w.sched.neverGood.value.isEmpty())
+    }
+
+    @Test fun belowLevelSevenNothingIsNeverGood() {
+        val w = World(level = 6); w.sched.setSources(listOf(source())); w.open()
+        assertTrue(w.sched.neverGood.value.isEmpty())
+    }
+
+    // ---- #369 RW-9b ruling 2: the last good answer belongs to the address and credentials it came from ----
+
+    private fun edited(s: Source, url: String = s.request.url, headers: Map<String, String> = s.request.headers,
+                       auth: List<dev.nasawa.configlauncher.secrets.AuthPlacement.Auth> = s.request.auth, approved: Set<String> = s.request.approvedOrigins): Source =
+        Source(s.name, s.page, s.everyMs, s.sourcePath, SourceRequest(s.request.elementIndex, s.request.elementId, s.request.widget, s.request.sourceIndex, url, headers, auth, approved))
+
+    @Test fun aNewUrlHeadersAuthOrApprovedOriginDropsTheLastGoodAnswerAndItsTimeAtOnce() {
+        val base = source(every = 15 * min)
+        val bearer = listOf(dev.nasawa.configlauncher.secrets.AuthPlacement.Auth("ha", "bearer"))
+        val cases = mapOf<String, (Source) -> Source>(
+            "a.example to b.example" to { s -> edited(s, url = "https://b.example/usage", approved = setOf("https://b.example")) },
+            "the path" to { s -> edited(s, url = "https://ha.example/other") },
+            "a header" to { s -> edited(s, headers = mapOf("X-A" to "1")) },
+            "auth" to { s -> edited(s, auth = bearer) },
+            "approved origins" to { s -> edited(s, approved = setOf("https://ha.example", "https://cdn.example")) },
+        )
+        for ((name, edit) in cases) {
+            val w = World(); w.sched.setSources(listOf(base)); w.open(); w.ok(0)
+            assertTrue(name, w.sched.snapshots.value.isNotEmpty() && w.sched.fetchedAt.value.isNotEmpty())
+            w.sched.setSources(listOf(edit(base)))
+            // nothing has answered under the new address yet: the old site's data is gone already, not when the new fetch ends
+            assertTrue("$name: no answer under the new address", w.sched.snapshots.value.isEmpty())
+            assertTrue("$name: no time either", w.sched.fetchedAt.value.isEmpty())
+            w.advance(5_000)                                  // the origin gap, for the edits that keep the origin
+            assertEquals("$name: fetched again", 2, w.calls.size)
+            w.ok(1, """{"v":2}""")
+            assertEquals(name, 1, w.sched.snapshots.value.getValue("w1").size)
+        }
+    }
+
+    @Test fun aLateAnswerFromTheOldAddressIsNotPublishedUnderTheNewOne() {
+        val base = source(every = 15 * min); val w = World(); w.sched.setSources(listOf(base)); w.open()
+        w.sched.setSources(listOf(edited(base, url = "https://b.example/usage", approved = setOf("https://b.example"))))
+        w.ok(0, """{"v":"from a"}""")
+        assertTrue(w.sched.snapshots.value.isEmpty() && w.sched.fetchedAt.value.isEmpty())
+    }
+
+    @Test fun anEditThatKeepsTheIdentityKeepsTheLastGoodAnswerAndItsTime() {
+        val base = source(every = 15 * min); val w = World(); w.sched.setSources(listOf(base)); w.open(); w.ok(0)
+        val snaps = w.sched.snapshots.value; val at = w.sched.fetchedAt.value
+        w.sched.setSources(listOf(Source(base.name, base.page, 30 * min, base.sourcePath, base.request)))     // only `every` changed
+        assertSame(snaps, w.sched.snapshots.value); assertSame(at, w.sched.fetchedAt.value)
+    }
+
+    @Test fun theNeverGoodMarkAndAnOldAnswerBothResetWhenTheIdentityChanges() {
+        val base = source(every = 15 * min); val w = World(); w.sched.setSources(listOf(base)); w.open(); w.fail(0)
+        assertFalse(w.sched.neverGood.value.isEmpty())
+        w.sched.setSources(listOf(edited(base, url = "https://b.example/usage", approved = setOf("https://b.example"))))
+        assertTrue(w.sched.neverGood.value.isEmpty())
+    }
+
     // ---- no background execution ----
 
     @Test fun theSchedulerCodeHasNoAlarmJobWorkManagerOrServiceAndNoRealClockOrThread() {

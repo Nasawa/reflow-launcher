@@ -82,6 +82,8 @@ class CardView(
     val reloading: Boolean = false,
     /** A polite TalkBack message (`Updated`, `No new data`), or null. */
     val announce: String? = null,
+    /** The fetched sources' times and never-answered sources (RW-9b), which the layout doesn't read: only the as-of and stale chrome does. */
+    val fetch: CardChrome.FetchTimes = CardChrome.FetchTimes.None,
 )
 
 /** The span under the declared `minSpan` (ux.md §16.5, §17.10): amber outline and ▲, TalkBack `, size may be wrong`. */
@@ -131,7 +133,7 @@ fun CardTile(
     val look = remember(surface, dark, scheme) { CardLook.of(surface, dark, scheme) }
     val shape = RoundedCornerShape(t.radiusCard.dp)
     val name = CardChrome.name(spec, view.env)
-    val fresh = CardChrome.freshness(spec, view.env, view.problem)
+    val fresh = CardChrome.freshness(spec, view.env, view.problem, view.fetch)
     val staleOnly = stringResource(R.string.card_stale_a11y)
     val staleSpoken = CardChrome.staleSpoken(fresh, view.env, staleOnly) { res.getString(R.string.card_stale_as_of_a11y, it) }
     val cue = spec.belowMinSpan()

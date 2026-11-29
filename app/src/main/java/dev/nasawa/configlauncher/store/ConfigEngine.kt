@@ -115,6 +115,8 @@ class ConfigEngine(
     cardsDir: java.io.File? = null,
     /** #363: how the §4.6 "as of" time is written (the phone's 12/24-hour setting and zone). */
     private val asOfText: ((Long) -> String)? = null,
+    /** #369 RW-9b: the feature level the picture `src` bindings run at; below [dev.nasawa.configlauncher.config.Elements.FL_FETCH] a `{fetch:…}` answer is never bound (the shipped 6). Tests build at 7. */
+    private val featureLevel: Int = dev.nasawa.configlauncher.config.Elements.FEATURE_LEVEL,
 ) {
     private val pending = mutableListOf<Edit>()
 
@@ -837,7 +839,7 @@ class ConfigEngine(
     internal fun pictureEnv(id: String) = dev.nasawa.configlauncher.config.Bindings.Env(
         now = java.time.Instant.ofEpochMilli(clock()), zone = java.time.ZoneOffset.UTC, locale = java.util.Locale.ROOT, is24Hour = true,
         data = widgetReader.snapshots()[id]?.data?.root,
-        fetch = dev.nasawa.configlauncher.config.Bindings.fetchEnv(fetched()[id], dev.nasawa.configlauncher.config.Elements.FL_FETCH),
+        fetch = dev.nasawa.configlauncher.config.Bindings.fetchEnv(fetched()[id], featureLevel),
     )
 
     /** #369 RW-9b: the fetch scheduler's last good answers (element id → source name → JSON), for `{fetch:…}` in a picture `src`. Empty (the default) until home sets it, and home sets it only at FL_FETCH or above, so a shipped level 6 never binds a fetch answer. */

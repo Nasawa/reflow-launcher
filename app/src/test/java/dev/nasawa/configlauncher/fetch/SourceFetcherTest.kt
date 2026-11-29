@@ -55,12 +55,21 @@ class SourceFetcherTest {
 
     // ---- data ----
 
-    @Test fun anObjectOrArrayAnswerIsData() {
+    @Test fun anObjectAnswerIsData() {
         val s = server { q -> if (q.target == "/arr") TestServer.json("[1,2]") else TestServer.json("""{"a":1}""") }
         val u = "http://ha.lan:${s.port}/obj?x=1"
         val d = fetcher().fetch(req(u)) as Outcome.Data
         assertTrue(d.json is JsonObject); assertEquals("""{"a":1}""", String(d.body)); assertEquals("http://ha.lan:${s.port}/obj", d.logUrl)
-        assertTrue((fetcher().fetch(req("http://ha.lan:${s.port}/arr")) as Outcome.Data).json is JsonArray)
+    }
+
+    @Test fun anArrayAtTheTopIsAFailedFetchNotAnAnswer() {
+        val s = server { q -> TestServer.response(200, (if (q.target == "/arr") "[1,2,3]" else "{\"v\":\"good\"}").toByteArray()) }
+        val u = "http://ha.lan:${s.port}/arr"
+        val r = fetcher().fetch(req(u))
+        assertTrue("$r", r is Outcome.Failed && r.why == Failure.BadAnswer)
+        assertEquals(FetchWarnings.failed(src, o(u), FetchWarnings.Why.NotObject), (r as Outcome.Failed).warning)
+        assertTrue("the failure says so and that the last good data is kept", "JSON object" in r.warning && "last good data is kept" in r.warning)
+        assertTrue("an object is still an answer", fetcher().fetch(req("http://ha.lan:${s.port}/obj")) is Outcome.Data)
     }
 
     @Test fun anAnswerThatIsNotJsonWithAnObjectOrArrayRootIsAFailure() {
@@ -97,6 +106,8 @@ class SourceFetcherTest {
         assertEquals("""$p: "https://ha.example.com" answered with HTTP 404, so the last good data is kept. Check the source address and that the server is working.""", FetchWarnings.failed(p, s, FetchWarnings.Why.Status(404)))
         assertEquals("""$p: the answer from "https://ha.example.com" was over 128 KB, so the last good data is kept. Use an endpoint that returns less data.""", FetchWarnings.failed(p, s, FetchWarnings.Why.TooLarge))
         assertEquals("""$p: the answer from "https://ha.example.com" wasn't JSON with an object or array at the top, so the last good data is kept. Point the source at a JSON endpoint.""", FetchWarnings.failed(p, s, FetchWarnings.Why.NotJson))
+        // RW-9b placeholder, not Pragma's yet: an answer that is a JSON array
+        assertEquals("""$p: the answer from "https://ha.example.com" was a JSON list, but Reflow reads only a JSON object, so the last good data is kept. Point the source at an endpoint that returns a JSON object.""", FetchWarnings.failed(p, s, FetchWarnings.Why.NotObject))
         assertEquals("""$p: the answer from "https://ha.example.com" used an encoding Reflow doesn't read, so the last good data is kept. Use an endpoint that returns uncompressed JSON.""", FetchWarnings.failed(p, s, FetchWarnings.Why.Encoded))
         assertEquals("""$p: the answer from "https://ha.example.com" was broken or cut off, so the last good data is kept. Check that the address is an HTTP endpoint and that the server is working.""", FetchWarnings.failed(p, s, FetchWarnings.Why.Broken))
         assertEquals("$p: the request couldn't be built, so nothing was sent. Check the source address and its header values.", FetchWarnings.failed(p, "", FetchWarnings.Why.BadRequest))

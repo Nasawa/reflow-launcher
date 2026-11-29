@@ -68,6 +68,7 @@ object FetchWarnings {
             is Why.Status -> """$sourcePath: "$o" answered with HTTP ${why.code}, so the last good data is kept. Check the source address and that the server is working."""
             Why.TooLarge -> """$sourcePath: the answer from "$o" was over 128 KB, so the last good data is kept. Use an endpoint that returns less data."""
             Why.NotJson -> """$sourcePath: the answer from "$o" wasn't JSON with an object or array at the top, so the last good data is kept. Point the source at a JSON endpoint."""
+            Why.NotObject -> """$sourcePath: the answer from "$o" was a JSON list, but Reflow reads only a JSON object, so the last good data is kept. Point the source at an endpoint that returns a JSON object."""
             Why.Encoded -> """$sourcePath: the answer from "$o" used an encoding Reflow doesn't read, so the last good data is kept. Use an endpoint that returns uncompressed JSON."""
             Why.Broken -> """$sourcePath: the answer from "$o" was broken or cut off, so the last good data is kept. Check that the address is an HTTP endpoint and that the server is working."""
             // With no usable origin (the source's address didn't parse) the sentence has no "$o" to show; it is Pragma's sentence without `to "$o"`.
@@ -91,6 +92,8 @@ object FetchWarnings {
         data class Status(val code: Int) : Why
         data object TooLarge : Why
         data object NotJson : Why
+        /** A JSON array at the top (RW-9b B2): the path grammar starts with a key, so nothing can address it. **Placeholder copy, for Pragma.** */
+        data object NotObject : Why
         /** [Reply.Encoded]: a `Content-Encoding` or non-chunked `Transfer-Encoding` the client won't decode. */
         data object Encoded : Why
         /** [Reply.Malformed]: not HTTP, a bad status line, a bad length or chunk framing, oversize headers, a body cut short. Nothing from the reply is echoed. */

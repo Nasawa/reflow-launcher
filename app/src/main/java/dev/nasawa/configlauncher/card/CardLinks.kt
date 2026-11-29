@@ -40,8 +40,8 @@ object CardLinks {
     private val SCHEME = Regex("^([A-Za-z][A-Za-z0-9+.-]*):")
     private val BIDI = Regex("[\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]")
 
-    /** A parsed resolved URL: lower-case scheme, punycode host, port if not the default. */
-    data class Parsed(val scheme: String, val host: String, val port: Int?, val userinfo: Boolean)
+    /** A parsed resolved URL: lower-case scheme, punycode host, port if not the default. [rooted] is a host written with a trailing dot (`example.com.`). */
+    data class Parsed(val scheme: String, val host: String, val port: Int?, val userinfo: Boolean, val rooted: Boolean = false)
 
     /** `source` as an origin (`https://host`, `http://host`, bare host = https), lower-cased. */
     fun sourceOrigin(source: String?): String? {
@@ -60,9 +60,10 @@ object CardLinks {
      * [source] is the card's `source`; [allowed] answers "is this scheme + host in the Always-allow list".
      */
     fun decide(template: String, env: Bindings.Env, path: String, source: String?, allowed: (String) -> Boolean): Decision {
-        val v = Bindings.expand(template, env)
+        // A token inside a longer URL is percent-encoded; a token that is the whole URL stays raw (RW-9b). Only a token with no value is "no value": a literal "—" in the URL is just a character.
+        val v = Bindings.expandUrl(template, env)
         val raw = BIDI.replace(v.text, "").trim()
-        if (v.empty || raw.isEmpty() || Bindings.MISSING in raw) return refuse(Warn.Empty, path, "", template, raw, Snackbar.Empty)
+        if (v.empty || raw.isEmpty() || v.missing) return refuse(Warn.Empty, path, "", template, raw, Snackbar.Empty)
         val scheme = SCHEME.find(raw)?.groupValues?.get(1)?.lowercase(Locale.ROOT)
         // Scheme-relative `//example.com/path`, no scheme at all, or any scheme but http(s): blocked.
         if (scheme == null || (scheme != "https" && scheme != "http")) return refuse(Warn.Scheme, path, scheme.orEmpty(), template, raw, Snackbar.Blocked)
@@ -72,8 +73,9 @@ object CardLinks {
         val origin = origin(p)
         val hostOnly = "$scheme://${p.host}"
         val src = sourceOrigin(source)
-        val matchesSource = src != null && p.port == null && src == hostOnly
-        if (matchesSource || allowed(origin)) return Decision.Open(raw)
+        // `example.com.` is the same machine but not the same site string: it never matches `source` or an Always-allow entry, so the sheet asks (RW-9b N2).
+        val matchesSource = src != null && p.port == null && !p.rooted && src == hostOnly
+        if (matchesSource || (!p.rooted && allowed(origin))) return Decision.Open(raw)
         return Decision.Confirm(raw, p.host, origin, if (scheme == "http") origin else p.host, scheme == "http")
     }
 
@@ -102,10 +104,11 @@ object CardLinks {
                 port = n.takeIf { !(scheme == "https" && it == 443) && !(scheme == "http" && it == 80) }
             }
         }
-        val h = host.trimEnd('.').takeIf { it.isNotEmpty() }?.let(::punycode) ?: return null
+        val rooted = host.endsWith(".")
+        val h = host.removeSuffix(".").takeIf { it.isNotEmpty() && !it.endsWith(".") }?.let(::punycode) ?: return null
         if (!HOSTNAME.matches(h)) return null
         try { URI(raw) } catch (_: Exception) { /* a space or similar: still decided on the host, the browser will cope */ }
-        return Parsed(scheme, h, port, userinfo)
+        return Parsed(scheme, h, port, userinfo, rooted)
     }
 
     /**
