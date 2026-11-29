@@ -97,7 +97,9 @@ class SourceFetcherTest {
         assertEquals("""$p: "https://ha.example.com" answered with HTTP 404, so the last good data is kept. Check the source address and that the server is working.""", FetchWarnings.failed(p, s, FetchWarnings.Why.Status(404)))
         assertEquals("""$p: the answer from "https://ha.example.com" was over 128 KB, so the last good data is kept. Use an endpoint that returns less data.""", FetchWarnings.failed(p, s, FetchWarnings.Why.TooLarge))
         assertEquals("""$p: the answer from "https://ha.example.com" wasn't JSON with an object or array at the top, so the last good data is kept. Point the source at a JSON endpoint.""", FetchWarnings.failed(p, s, FetchWarnings.Why.NotJson))
-        assertEquals("""$p: the answer from "https://ha.example.com" wasn't plain UTF-8 JSON, so the last good data is kept. Use an endpoint that returns uncompressed UTF-8 JSON.""", FetchWarnings.failed(p, s, FetchWarnings.Why.Unsupported))
+        assertEquals("""$p: the answer from "https://ha.example.com" used an encoding Reflow doesn't read, so the last good data is kept. Use an endpoint that returns uncompressed JSON.""", FetchWarnings.failed(p, s, FetchWarnings.Why.Encoded))
+        assertEquals("""$p: the answer from "https://ha.example.com" was broken or cut off, so the last good data is kept. Check that the address is an HTTP endpoint and that the server is working.""", FetchWarnings.failed(p, s, FetchWarnings.Why.Broken))
+        assertEquals("$p: the request couldn't be built, so nothing was sent. Check the source address and its header values.", FetchWarnings.failed(p, "", FetchWarnings.Why.BadRequest))
         assertEquals("""$p: the request to "https://ha.example.com" couldn't be built, so nothing was sent. Check the source address and its header values.""", FetchWarnings.failed(p, s, FetchWarnings.Why.BadRequest))
         assertEquals("""$p: "https://ha.example.com" didn't answer within 10 seconds, so the last good data is kept. Check that the server is running and reachable.""", FetchWarnings.failed(p, s, FetchWarnings.Why.Timeout))
     }
@@ -106,16 +108,52 @@ class SourceFetcherTest {
         val p = "elements[2].data.sources[0]"; val o = "https://ha.example.com:443"
         val all = listOf(FetchWarnings.metadata(p, o), FetchWarnings.unapproved(p, o), FetchWarnings.unapprovedHop(p, o), FetchWarnings.tlsFailed(p, o), FetchWarnings.badRedirect(p),
             FetchWarnings.publicAddress(p, o, true), FetchWarnings.resolvedPublic(p, o, true), FetchWarnings.unreachable(p, o)) +
-            listOf(FetchWarnings.Why.Status(500), FetchWarnings.Why.TooLarge, FetchWarnings.Why.NotJson, FetchWarnings.Why.Unsupported, FetchWarnings.Why.BadRequest, FetchWarnings.Why.Timeout).map { FetchWarnings.failed(p, o, it) }
+            listOf(FetchWarnings.Why.Status(500), FetchWarnings.Why.TooLarge, FetchWarnings.Why.NotJson, FetchWarnings.Why.Encoded, FetchWarnings.Why.Broken, FetchWarnings.Why.BadRequest, FetchWarnings.Why.Timeout).map { FetchWarnings.failed(p, o, it) }
         for (w in all) { assertFalse(w, "/api" in w || "?" in w || "Authorization" in w || "Bearer" in w) }
     }
 
-    @Test fun anAnswerWithAContentEncodingGivesThePlainUtf8JsonSentence() {
-        val s = server { TestServer.response(200, "xx", mapOf("Content-Encoding" to "gzip")) }
-        val u = "http://ha.lan:${s.port}/secret/path?k=v"
-        val r = fetcher().fetch(req(u)) as Outcome.Failed
-        assertEquals(FetchWarnings.failed(src, o(u), FetchWarnings.Why.Unsupported), r.warning)
-        assertFalse(r.warning, "secret" in r.warning || "k=v" in r.warning)
+    @Test fun eachCauseOfAnUnreadableAnswerMapsToItsOwnSentenceAndEchoesNothingFromTheReply() {
+        val encoded = """$src: the answer from "http://ha.lan:PORT" used an encoding Reflow doesn't read, so the last good data is kept. Use an endpoint that returns uncompressed JSON."""
+        val broken = """$src: the answer from "http://ha.lan:PORT" was broken or cut off, so the last good data is kept. Check that the address is an HTTP endpoint and that the server is working."""
+        val s = server { q ->
+            when (q.target.substringBefore('?')) {
+                "/gzip" -> TestServer.response(200, "xx", mapOf("Content-Encoding" to "gzip"))
+                "/te" -> TestServer.response(200, "xx", mapOf("Transfer-Encoding" to "gzip"))
+                "/junk" -> "SECRET-JUNK 12345\r\n\r\n".toByteArray()
+                "/status" -> "HTTP/9.9 777 SECRET-REASON\r\n\r\n".toByteArray()
+                "/len" -> TestServer.response(200, "", mapOf("Content-Length" to "SECRET-LEN"))
+                "/chunk" -> "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nSECRET-CHUNK\r\nhello\r\n".toByteArray()
+                "/cut" -> "HTTP/1.1 200 OK\r\nX-Secret: SECRET-HDR\r\nContent-Length: 99\r\n\r\nabc".toByteArray()
+                else -> "HTTP/1.1 200 OK\r\nX-Big: ${"a".repeat(70_000)}\r\n\r\n".toByteArray()
+            }
+        }
+        for ((p, want) in listOf("/gzip" to encoded, "/te" to encoded, "/junk" to broken, "/status" to broken, "/len" to broken, "/chunk" to broken, "/cut" to broken, "/bighead" to broken)) {
+            val u = "http://ha.lan:${s.port}$p?k=v"
+            val r = fetcher().fetch(req(u)) as Outcome.Failed
+            assertEquals(p, Failure.BadAnswer, r.why)
+            assertEquals(p, want.replace("PORT", s.port.toString()), r.warning)
+            assertFalse(r.warning, "SECRET" in r.warning || "k=v" in r.warning || "777" in r.warning || "99" in r.warning.replace(s.port.toString(), ""))
+        }
+    }
+
+    @Test fun aSourceWithNoUsableAddressSaysSoWithoutAnOrigin() {
+        val r = fetcher().fetch(req("not a url", approved = emptySet())) as Outcome.Failed
+        assertEquals(Failure.BadRequest, r.why)
+        assertEquals("$src: the request couldn't be built, so nothing was sent. Check the source address and its header values.", r.warning)
+        assertFalse("\"\"" in r.warning)
+    }
+
+    @Test fun anHttpNameWithBothLanAndPublicAnswersIsRefusedBeforeAnyByteIsSent() {
+        // #399: every answer is checked, and a name is refused if any answer is public, even when another is a LAN address.
+        val s = server { TestServer.json() }
+        for ((i, answers) in listOf(listOf("192.168.1.5", "93.184.216.34"), listOf("93.184.216.34", "192.168.1.5"), listOf("10.0.0.9", "::ffff:8.8.8.8")).withIndex()) {
+            dns.set("mixed$i.lan", *answers.toTypedArray())
+            val u = "http://mixed$i.lan:${s.port}/x"
+            val r = fetcher().fetch(req(u)) as Outcome.Failed
+            assertEquals(Failure.Refused, r.why)
+            assertEquals("""$src: "http://mixed$i.lan:${s.port}" resolved to a public address, so http isn't allowed there. Use https, or a host on your own network.""", r.warning)
+        }
+        assertTrue(conn.asked.isEmpty()); assertTrue(s.requests.isEmpty())
     }
 
     @Test fun theWarningsAreTheSpecsExactSentences() {
@@ -187,7 +225,9 @@ class SourceFetcherTest {
             }
         }
         fun u(p: String) = "http://ha.lan:${s.port}$p"
-        assertEquals("""$src: a redirect to "http://93.184.216.34/…" is a public address, so http isn't allowed there. Use https, or a host on your own network.""", (fetcher().fetch(req(u("/pub"))) as Outcome.Failed).warning)
+        assertEquals("""$src: a redirect to "http://93.184.216.34/…" is a public address, so http isn't allowed there. Use https, or a host on your own network.""", (fetcher().fetch(req(u("/pub"), approved = setOf(o(u("/pub")), o("http://93.184.216.34")))) as Outcome.Failed).warning)
+        // A card that doesn't list that origin gets the unapproved sentence first (#399).
+        assertEquals(FetchWarnings.unapprovedHop(src, "http://93.184.216.34:80"), (fetcher().fetch(req(u("/pub"))) as Outcome.Failed).warning)
         assertEquals("$src: the request was redirected too many times, so the fetch was stopped.", (fetcher().fetch(req(u("/n0"))) as Outcome.Failed).warning)
         assertEquals("$src: the request was redirected too many times, so the fetch was stopped.", (fetcher().fetch(req(u("/loop"))) as Outcome.Failed).warning)
     }
@@ -339,12 +379,24 @@ class SourceFetcherTest {
         for (p in listOf("/401", "/403")) {
             secrets.put("ha", o(base), marker)
             val r = fetcher().fetch(req(base + p, bearer))
-            assertEquals(Outcome.Rejected(listOf("ha"), """elements[3]: widget "agent" has a rejected secret "ha" on this phone. Open it to enter a new one."""), r)
+            assertEquals(Outcome.Rejected(listOf("ha"), listOf("""elements[3]: widget "agent" has a rejected secret "ha" on this phone. Open it to enter a new one.""")), r)
             assertTrue(secrets.isRejected("ha", o(base)))
         }
         // The next fetch waits for a new value and sends nothing.
         val before = s.requests.size
         assertTrue(fetcher().fetch(req("$base/401", bearer)) is Outcome.Wait); assertEquals(before, s.requests.size)
+    }
+
+    @Test fun aRefusalMarksEverySecretTheSourceSentAndWarnsOncePerSecret() {
+        val s = server { TestServer.response(401, "no", reason = "No") }
+        val base = "http://ha.lan:${s.port}"; val other = "http://nas.lan:${s.port}"
+        secrets.put("ha", o(base), marker); secrets.put("k", o(base), "second-marker"); secrets.put("ha", o(other), marker)
+        acks.acknowledge("ha", o(base)); acks.acknowledge("k", o(base))
+        val r = fetcher().fetch(req("$base/x", listOf(Auth("ha", "bearer"), Auth("k", "header", "X-Api-Key"), Auth("ha", "query", "key")))) as Outcome.Rejected
+        assertEquals(listOf("ha", "k"), r.secrets)                                                  // each once, in auth order
+        assertEquals(listOf(FetchWarnings.secretRejected("elements[3]", "agent", "ha"), FetchWarnings.secretRejected("elements[3]", "agent", "k")), r.warnings)
+        assertTrue(secrets.isRejected("ha", o(base))); assertTrue(secrets.isRejected("k", o(base)))
+        assertFalse("a secret for another origin is untouched", secrets.isRejected("ha", o(other)))
     }
 
     @Test fun aRefusalWithoutASecretIsAPlainFailureAndNothingIsMarked() {

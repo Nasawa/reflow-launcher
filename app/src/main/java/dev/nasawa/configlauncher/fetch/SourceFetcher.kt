@@ -51,8 +51,11 @@ class SourceFetcher(
         class Data(val json: JsonElement, val body: ByteArray, val logUrl: String) : Outcome { override fun toString() = "Outcome.Data" }
         /** Nothing was sent: the source is waiting. [warning] is the status.json sentence. */
         data class Wait(val why: Waiting, val warning: String) : Outcome
-        /** The server refused the secret (401 or 403): every secret the source sent is now `rejected`; last-good stays, shown stale. */
-        data class Rejected(val secrets: List<String>, val warning: String) : Outcome
+        /**
+         * The server refused the secret (401 or 403): every secret the source sent is now `rejected` (each for the origin that answered);
+         * last-good stays, shown stale. [warnings] has one `warn_secret_rejected` per marked secret, in the source's `auth` order (§6.3, #399).
+         */
+        data class Rejected(val secrets: List<String>, val warnings: List<String>) : Outcome
         /** The fetch failed. Last-good stays, shown stale; [warning] is the status.json sentence. */
         data class Failed(val why: Failure, val warning: String) : Outcome
         data object Cancelled : Outcome
@@ -96,15 +99,16 @@ class SourceFetcher(
             is Reply.Ok -> parse(reply.body)?.let { Outcome.Data(it, reply.body, first.logUrl) }
                 ?: Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, origin, FetchWarnings.Why.NotJson))
             is Reply.Status ->
-                if ((reply.code == 401 || reply.code == 403) && reply.carriedSecret && names.isNotEmpty()) {
-                    names.forEach { secrets.markRejected(it, origin) }
-                    Outcome.Rejected(names, FetchWarnings.secretRejected(elementPath, r.widget, names.first()))
-                } else Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, origin, FetchWarnings.Why.Status(reply.code)))
+                (if ((reply.code == 401 || reply.code == 403) && reply.carriedSecret) names.filter { secrets.markRejected(it, origin) } else emptyList())
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { marked -> Outcome.Rejected(marked, marked.map { FetchWarnings.secretRejected(elementPath, r.widget, it) }) }
+                    ?: Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, origin, FetchWarnings.Why.Status(reply.code)))
             is Reply.Refused -> Outcome.Failed(Failure.Refused, refused(path, reply))
             is Reply.Unreachable -> Outcome.Failed(Failure.Unreachable, FetchWarnings.unreachable(path, reply.origin.ifEmpty { origin }))
             is Reply.TlsFailed -> Outcome.Failed(Failure.Tls, FetchWarnings.tlsFailed(path, reply.origin))
             is Reply.TooLarge -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, reply.origin, FetchWarnings.Why.TooLarge))
-            is Reply.Malformed -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, reply.origin, FetchWarnings.Why.Unsupported))
+            is Reply.Encoded -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, reply.origin, FetchWarnings.Why.Encoded))
+            is Reply.Malformed -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, reply.origin, FetchWarnings.Why.Broken))
             is Reply.TimedOut -> Outcome.Failed(Failure.TimedOut, FetchWarnings.failed(path, reply.origin, FetchWarnings.Why.Timeout))
             is Reply.BadRequest -> Outcome.Failed(Failure.BadRequest, FetchWarnings.failed(path, reply.origin.ifEmpty { origin }, FetchWarnings.Why.BadRequest))
             Reply.Cancelled -> Outcome.Cancelled

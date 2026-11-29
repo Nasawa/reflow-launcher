@@ -41,6 +41,23 @@ class SecretStoreKeystoreTest {
         assertFalse(sealed.contentEquals(c.seal(marker.toByteArray(), "aad-1".toByteArray())))
     }
 
+    /**
+     * #396 follow-up (device-only; a JVM test can't, there is no fake Keystore and an invalidated key can't be made on demand). What
+     * `open` does on `KeyPermanentlyInvalidatedException`: the dead alias is deleted, so the next seal makes a fresh key and opens again.
+     */
+    @Test fun discardingADeadKeyLetsTheNextSealMakeAFreshOne() {
+        val c = KeystoreCipher(alias)
+        val old = c.seal(marker.toByteArray(), "aad".toByteArray())
+        assertFalse(c.keyIsGone())
+        c.discardDeadKey()
+        assertTrue(c.keyIsGone())
+        val fresh = c.seal(marker.toByteArray(), "aad".toByteArray())          // makes a new key instead of failing on the old alias
+        assertFalse(c.keyIsGone())
+        assertEquals(marker, String(c.open(fresh, "aad".toByteArray())!!))
+        assertNull(c.open(old, "aad".toByteArray()))                           // what the old key sealed stays unopenable
+        c.discardDeadKey(); c.discardDeadKey()                                 // nothing to delete: fine
+    }
+
     @Test fun theKeyCantBeReadOut() {
         KeystoreCipher(alias).seal(byteArrayOf(1), byteArrayOf())
         val key = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey(alias, null) as javax.crypto.SecretKey

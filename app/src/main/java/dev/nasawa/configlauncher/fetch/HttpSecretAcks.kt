@@ -68,7 +68,11 @@ class HttpSecretAcks(private val dir: File?) {
     companion object { const val FILE = "http-secret-acks.json" }
 }
 
-/** **Forget secret**: the stored value and its http acknowledgement go together (§6.5). */
+/**
+ * **Forget secret**: the stored value and its http acknowledgement go together (§6.5). **RW-10's Forget secret must call this**, not
+ * `SecretStore.forget` on its own: that would leave the acknowledgement behind, and a secret entered again for the same
+ * `(name, origin)` would then be sent over http without asking. (`SecretEntry.forget`, a second path that skipped this, is removed.)
+ */
 object SecretForget {
     fun forget(store: SecretStore, acks: HttpSecretAcks, name: String, origin: String): Boolean {
         acks.forget(name, origin)

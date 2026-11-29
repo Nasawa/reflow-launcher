@@ -42,6 +42,5 @@ object SecretEntry {
         }
     }
 
-    /** `Forget secret`: deletes the stored value (§6.4). True if there was one. */
-    fun forget(store: SecretStore, name: String, origin: String): Boolean = store.forget(name, origin)
+    // Forget secret is `fetch.SecretForget.forget` (the value and its http acknowledgement together), not a method here.
 }

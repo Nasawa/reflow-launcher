@@ -124,7 +124,7 @@ object Origins {
         val o = IntArray(4)
         for (i in 0..3) {
             val part = p[i]
-            if (part.isEmpty() || (part.length > 1 && part[0] == '0') || part.any { it !in '0'..'9' }) return null
+            if (part.isEmpty() || part.length > 3 || (part.length > 1 && part[0] == '0') || part.any { it !in '0'..'9' }) return null   // length: `toInt` can't throw on a long run
             val n = part.toInt()
             if (n !in 0..255) return null
             o[i] = n

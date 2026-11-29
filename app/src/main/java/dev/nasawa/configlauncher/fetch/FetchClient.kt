@@ -13,8 +13,11 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import javax.net.ssl.SSLException
-import javax.net.ssl.SSLParameters
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
@@ -42,6 +45,9 @@ sealed interface Reply {
     /** The certificate or handshake failed (a self-signed origin until RW-11). The certificate is never accepted silently. */
     data class TlsFailed(val origin: String) : Reply
     data class TooLarge(val origin: String) : Reply
+    /** The answer is HTTP but in an encoding the client won't decode (`Content-Encoding`, or a `Transfer-Encoding` that isn't chunked). */
+    data class Encoded(val origin: String) : Reply
+    /** Anything else broken in the answer: not HTTP, a bad status line, a bad length or chunk framing, oversize headers, a body cut short. */
     data class Malformed(val origin: String) : Reply
     data class TimedOut(val origin: String) : Reply
     /** The request couldn't be built or sent (a header the client can't send, or a bad URL). Never a crash. */
@@ -106,6 +112,8 @@ class FetchClient(
             if (hop && !seen.add(url.substringBefore('#'))) return Reply.Refused(Reason.TooManyRedirects, origin, hop = true)
             if (!hop) seen.add(url.substringBefore('#'))
             val host = hostOf(origin)
+            // A hop to an origin the card doesn't list fails first, as unapproved; only a listed origin can be refused as public (§6.5).
+            if (hop && origin !in approved) return Reply.Refused(Reason.UnapprovedHop, origin, hop = true)
             if (scheme == "http") Addresses.literal(host)?.let { lit ->
                 when (Addresses.classify(lit)) {
                     Addresses.Kind.Metadata -> return Reply.Refused(Reason.Metadata, origin, hop)
@@ -113,7 +121,6 @@ class FetchClient(
                     Addresses.Kind.Lan -> {}
                 }
             }
-            if (hop && origin !in approved) return Reply.Refused(Reason.UnapprovedHop, origin, hop = true)
             val prepared = place(url, origin == startOrigin) ?: return Reply.BadRequest(origin)
             val raw = when (val r = exchange(origin, scheme, host, prepared, hop, deadline, gen)) {
                 is Exchange.Done -> r.raw
@@ -144,7 +151,11 @@ class FetchClient(
     private fun exchange(origin: String, scheme: String, host: String, p: Prepared, hop: Boolean, deadline: Long, gen: Int): Exchange {
         val port = origin.substringAfterLast(':').toInt()
         val target = try { requestBytes(origin, p) } catch (_: IllegalArgumentException) { return Exchange.Stop(Reply.BadRequest(origin)) }
-        val addresses = try { dns.resolve(host.removePrefix("[").removeSuffix("]")) } catch (_: Exception) { emptyList() }
+        val addresses = when (val l = lookup(host.removePrefix("[").removeSuffix("]"), deadline, gen)) {
+            is Lookup.Found -> l.addresses
+            Lookup.TimedOut -> return Exchange.Stop(Reply.TimedOut(origin))
+            Lookup.Cancelled -> return Exchange.Stop(Reply.Cancelled)
+        }
         if (addresses.isEmpty()) return Exchange.Stop(Reply.Unreachable(origin))
         val kinds = addresses.map(Addresses::classify)
         if (Addresses.Kind.Metadata in kinds) return Exchange.Stop(Reply.Refused(Reason.Metadata, origin, hop))
@@ -172,7 +183,7 @@ class FetchClient(
                     sock.soTimeout = leftMs(deadline).coerceAtLeast(1)
                     val ssl = (sslFactory ?: (SSLSocketFactory.getDefault() as SSLSocketFactory)).createSocket(sock, host.removePrefix("[").removeSuffix("]"), port, true) as SSLSocket
                     inFlight += ssl
-                    ssl.sslParameters = SSLParameters().also { it.endpointIdentificationAlgorithm = "HTTPS" }
+                    ssl.sslParameters = ssl.sslParameters.also { it.endpointIdentificationAlgorithm = "HTTPS" }   // the socket's own parameters (protocols, ciphers), plus name checking
                     ssl.startHandshake()
                     ssl
                 } catch (_: SocketTimeoutException) { return Exchange.Stop(if (gen != generation) Reply.Cancelled else Reply.TimedOut(origin)) }
@@ -184,6 +195,7 @@ class FetchClient(
             if (gen != generation) return Exchange.Stop(Reply.Cancelled)
             return Exchange.Done(raw)
         } catch (_: TooLargeException) { return Exchange.Stop(Reply.TooLarge(origin))
+        } catch (_: EncodedException) { return Exchange.Stop(if (gen != generation) Reply.Cancelled else Reply.Encoded(origin))
         } catch (_: MalformedException) { return Exchange.Stop(if (gen != generation) Reply.Cancelled else Reply.Malformed(origin))
         } catch (_: EOFException) { return Exchange.Stop(if (gen != generation) Reply.Cancelled else Reply.Malformed(origin))   // an answer that ended before its length
         } catch (_: SocketTimeoutException) { return Exchange.Stop(if (gen != generation) Reply.Cancelled else Reply.TimedOut(origin))
@@ -191,6 +203,34 @@ class FetchClient(
         } finally {
             inFlight -= sock; inFlight -= live
             runCatching { live.close() }; runCatching { sock.close() }
+        }
+    }
+
+    private sealed interface Lookup {
+        class Found(val addresses: List<InetAddress>) : Lookup
+        data object TimedOut : Lookup
+        data object Cancelled : Lookup
+    }
+
+    /**
+     * The addresses of [host]: a literal address is parsed, never sent to the resolver. A name is looked up on a daemon thread and
+     * waited for in short slices against the fetch's own deadline and [cancel], so a slow or stuck system lookup can neither run past
+     * the [timeoutMs] budget nor hold a cancelled fetch. A lookup that is given up on is abandoned (interrupted; the system
+     * resolver may still finish on its own thread and its answer is dropped). A lookup that fails is no addresses (unreachable).
+     */
+    private fun lookup(host: String, deadline: Long, gen: Int): Lookup {
+        Addresses.literal(host)?.let { return Lookup.Found(listOf(it)) }
+        val task = FutureTask<List<InetAddress>> { dns.resolve(host) }
+        Thread(task, "reflow-dns").apply { isDaemon = true; start() }
+        while (true) {
+            if (gen != generation) { task.cancel(true); return Lookup.Cancelled }
+            val left = leftMs(deadline)
+            if (left <= 0) { task.cancel(true); return Lookup.TimedOut }
+            try {
+                return Lookup.Found(task.get(minOf(left, LOOKUP_SLICE_MS).toLong(), TimeUnit.MILLISECONDS))
+            } catch (_: TimeoutException) {
+            } catch (_: ExecutionException) { return Lookup.Found(emptyList())
+            } catch (_: InterruptedException) { Thread.currentThread().interrupt(); task.cancel(true); return Lookup.Cancelled }
         }
     }
 
@@ -232,6 +272,7 @@ class FetchClient(
 
     private class TooLargeException : IOException()
     private class MalformedException : IOException()
+    private class EncodedException : IOException()
 
     private fun readResponse(s: Socket, deadline: Long): Raw {
         val input = DeadlineInput(s, s.getInputStream(), deadline)
@@ -258,10 +299,10 @@ class FetchClient(
         }
         if (status in REDIRECTS || status in 100..199 || status == 204 || status == 304) return Raw(status, headers, ByteArray(0))
         val enc = headers["content-encoding"]?.lowercase()
-        if (enc != null && enc != "identity") throw MalformedException()
+        if (enc != null && enc != "identity") throw EncodedException()
         val te = headers["transfer-encoding"]?.lowercase()
         val body = when {
-            te != null && te != "identity" -> { if (te != "chunked") throw MalformedException(); chunked(input) }
+            te != null && te != "identity" -> { if (te != "chunked") throw EncodedException(); chunked(input) }
             headers["content-length"] != null -> {
                 val n = headers.getValue("content-length").trim().toLongOrNull()?.takeIf { it >= 0 } ?: throw MalformedException()
                 if (n > MAX_BODY) throw TooLargeException()
@@ -337,6 +378,7 @@ class FetchClient(
         const val MAX_REDIRECTS = 3
         const val TIMEOUT_MS = 10_000
         const val USER_AGENT = "Reflow Launcher"
+        private const val LOOKUP_SLICE_MS = 10
         private const val MAX_LINE = 8 * 1024
         private const val MAX_HEADERS = 64 * 1024
         private val REDIRECTS = setOf(301, 302, 303, 307, 308)

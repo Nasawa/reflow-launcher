@@ -136,19 +136,85 @@ class FetchClientTest {
         val s = server { q ->
             when (q.target) {
                 "/junk" -> "not http at all\r\n\r\n".toByteArray()
-                "/gzip" -> TestServer.response(200, "xx", mapOf("Content-Encoding" to "gzip"))
                 "/short" -> "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc".toByteArray()
                 "/neg" -> TestServer.response(200, "", mapOf("Content-Length" to "-1"))
                 else -> TestServer.response(200, "", mapOf("Content-Length" to "99999999999999999999"))
             }
         }
         val c = client(lanDns())
-        for (p in listOf("/junk", "/gzip", "/short", "/neg", "/huge")) {
+        for (p in listOf("/junk", "/short", "/neg", "/huge")) {
             val u = "http://ha.lan:${s.port}$p"
             val r = c.fetch(u, approve(u), plain)
             assertTrue("$p $r", r is Reply.Malformed || r is Reply.TooLarge)
         }
         assertTrue(c.fetch("http://ha.lan:${s.port}/short", approve("http://ha.lan:${s.port}"), plain) is Reply.Malformed)
+    }
+
+    @Test fun anEncodingTheClientWontDecodeIsEncodedAndEveryOtherBreakIsMalformed() {
+        val s = server { q ->
+            when (q.target) {
+                "/gzip" -> TestServer.response(200, "xx", mapOf("Content-Encoding" to "gzip"))
+                "/br" -> TestServer.response(200, "xx", mapOf("Content-Encoding" to "br"))
+                "/te-gzip" -> TestServer.response(200, "xx", mapOf("Transfer-Encoding" to "gzip"))
+                "/identity" -> TestServer.json()
+                "/junk" -> "not http at all\r\n\r\n".toByteArray()
+                "/status" -> "HTTP/9 200\r\n\r\n".toByteArray()
+                "/short" -> "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc".toByteArray()
+                "/neg" -> TestServer.response(200, "", mapOf("Content-Length" to "-1"))
+                "/nan" -> TestServer.response(200, "", mapOf("Content-Length" to "abc"))
+                "/chunk" -> "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\nhello\r\n".toByteArray()
+                "/chunk-cut" -> "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhel".toByteArray()
+                else -> "HTTP/1.1 200 OK\r\nX-Big: ${"a".repeat(70_000)}\r\n\r\n".toByteArray()      // a header line over the cap
+            }
+        }
+        val c = client(lanDns())
+        fun reply(p: String): Reply { val u = "http://ha.lan:${s.port}$p"; return c.fetch(u, approve(u), plain) }
+        for (p in listOf("/gzip", "/br", "/te-gzip")) assertTrue("$p ${reply(p)}", reply(p) is Reply.Encoded)
+        assertTrue(reply("/identity") is Reply.Ok)
+        for (p in listOf("/junk", "/status", "/short", "/neg", "/nan", "/chunk", "/chunk-cut", "/bighead")) assertTrue("$p ${reply(p)}", reply(p) is Reply.Malformed)
+    }
+
+    // ---- the lookup is inside the deadline and the cancel ----
+
+    @Test fun aLookupLongerThanTheBudgetIsTimedOutAtTheBudgetAndNeverConnects() {
+        // The resolver stands for a 1500 ms lookup: it is still going (never released) when the 500 ms budget is gone. Fake clock: each reading is 50 ms later.
+        val t = AtomicLong(0); val release = java.util.concurrent.CountDownLatch(1); val conn = RoutedConnector()
+        val dns = Dns { release.await(); listOf(FakeDns.addr("192.168.1.5")) }
+        val u = "http://ha.lan:80/x"
+        val r = client(dns, conn, timeoutMs = 500, clock = { t.getAndAdd(50_000_000L) }).fetch(u, approve(u), plain)
+        try {
+            assertEquals(Reply.TimedOut(o(u)), r)
+            val elapsedMs = t.get() / 1_000_000
+            assertTrue("timed out at about the budget, not later: $elapsedMs ms", elapsedMs in 500..700)
+            assertEquals(1, release.count); assertTrue(conn.asked.isEmpty())
+        } finally { release.countDown() }
+    }
+
+    @Test fun aLookupInsideTheBudgetWorksAndAFailedLookupIsUnreachable() {
+        val s = server { TestServer.json() }
+        val t = AtomicLong(0)
+        val dns = FakeDns().apply { set("ha.lan", "192.168.1.5") }
+        val u = "http://ha.lan:${s.port}/x"
+        assertTrue(client(dns, timeoutMs = 500, clock = { t.get() }).fetch(u, approve(u), plain) is Reply.Ok)
+        val boom = Dns { throw java.net.UnknownHostException("x") }
+        assertEquals(Reply.Unreachable(o(u)), client(boom, timeoutMs = 500, clock = { t.get() }).fetch(u, approve(u), plain))
+    }
+
+    @Test fun cancelReturnsPromptlyWithoutWaitingForTheLookup() {
+        val t = AtomicLong(0); val release = java.util.concurrent.CountDownLatch(1); val started = java.util.concurrent.CountDownLatch(1)
+        val dns = Dns { started.countDown(); release.await(); listOf(FakeDns.addr("192.168.1.5")) }
+        val c = client(dns, timeoutMs = 500, clock = { t.get() })
+        val u = "http://ha.lan:80/x"
+        var result: Reply? = null
+        val th = Thread { result = c.fetch(u, approve(u), plain) }.apply { isDaemon = true; start() }
+        try {
+            assertTrue(started.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            t.set(200_000_000L)                      // 200 ms into a 500 ms budget: the deadline has not passed
+            c.cancel()
+            th.join(10_000)
+            assertFalse("the fetch is still waiting for the lookup", th.isAlive)
+            assertEquals(Reply.Cancelled, result); assertEquals(1, release.count)
+        } finally { release.countDown() }
     }
 
     @Test fun aNon2xxAnswerIsAStatusAndRemembersWhetherASecretWasAttached() {
@@ -254,6 +320,7 @@ class FetchClientTest {
             assertTrue("$lit $r", r is Reply.Ok)
         }
         assertEquals(7, conn.asked.size)
+        assertTrue("a literal is never sent to the resolver", dns.calls.isEmpty())
     }
 
     @Test fun httpToAPublicLiteralIsRefusedBeforeAnythingIsResolvedOrConnected() {
@@ -426,8 +493,17 @@ class FetchClientTest {
     @Test fun aRedirectToALiteralPublicAddressIsRefusedWithoutConnecting() {
         val s = server { TestServer.redirect("http://93.184.216.34/x") }
         val conn = RoutedConnector(); val u = "http://ha.lan:${s.port}/a"
-        val r = client(lanDns(), conn).fetch(u, approve(u), plain)
+        val r = client(lanDns(), conn).fetch(u, approve(u, "http://93.184.216.34"), plain)       // the card lists that origin
         assertEquals(Reply.Refused(Reason.PublicAddress, "http://93.184.216.34:80", true), r)
+        assertEquals(1, conn.asked.size)
+    }
+
+    @Test fun aRedirectToAnUnlistedLiteralPublicAddressFailsAsUnapprovedFirst() {
+        // #399: a hop to an origin not in `origins` fails earlier as unapproved; the public-address sentence is for an origin the card lists.
+        val s = server { TestServer.redirect("http://203.0.113.5/x") }
+        val conn = RoutedConnector(); val u = "http://ha.lan:${s.port}/a"
+        val r = client(lanDns(), conn).fetch(u, approve(u), plain)
+        assertEquals(Reply.Refused(Reason.UnapprovedHop, "http://203.0.113.5:80", true), r)
         assertEquals(1, conn.asked.size)
     }
 
