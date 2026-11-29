@@ -1,0 +1,72 @@
+package dev.nasawa.configlauncher.secrets
+
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+/** #366 RW-7: what the entry flow does with a typed value (reflow-widgets.md §6.1). No UI, no clock. */
+class SecretEntryTest {
+    @get:Rule val tmp = TemporaryFolder()
+    private val cipher = TestCipher()
+    private val store by lazy { SecretStore(File(tmp.root, "secrets"), cipher) }
+    private val req = SecretEntry.Request("ha", "https://ha.example.com:443", "Example Co", SecretEntry.Reason.Missing)
+
+    @Test fun theDefaultPortIsNotShown() {
+        assertEquals("https://ha.example.com", SecretEntry.displayOrigin("https://ha.example.com:443"))
+        assertEquals("http://ha.lan", SecretEntry.displayOrigin("http://ha.lan:80"))
+        assertEquals("https://ha.example.com:8443", SecretEntry.displayOrigin("https://ha.example.com:8443"))
+        assertEquals("http://ha.lan:8123", SecretEntry.displayOrigin("http://ha.lan:8123"))
+        assertEquals("http://ha.lan:443", SecretEntry.displayOrigin("http://ha.lan:443"))   // 443 is only the default for https
+        assertEquals("https://[::1]", SecretEntry.displayOrigin("https://[::1]:443"))
+    }
+
+    @Test fun savingStoresTheCleanedValueAndCloses() {
+        assertEquals(SecretEntry.Next.Close, SecretEntry.save(store, req, "  zq9-marker-value\n"))
+        assertEquals("zq9-marker-value", store.get("ha", "https://ha.example.com")?.reveal())
+        assertEquals(SecretEntry.Next.Close, SecretEntry.save(store, req, "\tsecond-value \r\n"))
+        assertEquals("second-value", store.get("ha", "https://ha.example.com")?.reveal())
+    }
+
+    @Test fun anEmptyFieldSavesNothingAndKeepsTheSheetOpen() {
+        for (typed in listOf("", "   ", "\n\t"))
+            assertEquals(SecretEntry.Next.StayEmpty, SecretEntry.save(store, req, typed))
+        assertEquals(emptyList<SecretStore.Ref>(), store.refs())
+        store.put("ha", req.origin, "kept-value")
+        assertEquals(SecretEntry.Next.StayEmpty, SecretEntry.save(store, req, ""))
+        assertEquals("kept-value", store.get("ha", req.origin)?.reveal())   // an empty Save never wipes the old value
+    }
+
+    @Test fun aLineBreakInsideOrATooLongValueIsShownAsInvalidAndStoresNothing() {
+        assertEquals(SecretEntry.Next.ShowInvalid, SecretEntry.save(store, req, "ab\ncd"))
+        assertEquals(SecretEntry.Next.ShowInvalid, SecretEntry.save(store, req, "ab\r\nX-Evil: 1"))
+        assertEquals(SecretEntry.Next.ShowInvalid, SecretEntry.save(store, req, "x".repeat(SecretStore.MAX_BYTES + 1)))
+        assertEquals(emptyList<SecretStore.Ref>(), store.refs())
+    }
+
+    @Test fun aStoreFailureIsShownAndTheOldValueStays() {
+        store.put("ha", req.origin, "kept-value")
+        cipher.failSeal = true
+        assertEquals(SecretEntry.Next.ShowFailed, SecretEntry.save(store, req, "new-value"))
+        cipher.failSeal = false
+        assertEquals("kept-value", store.get("ha", req.origin)?.reveal())
+        assertEquals(SecretEntry.Next.ShowFailed, SecretEntry.save(store, req.copy(name = "Bad Name"), "v"))
+    }
+
+    @Test fun savingAfterARejectionClearsItAndFetchesCanResume() {
+        store.put("ha", req.origin, "old-value"); store.markRejected("ha", req.origin)
+        assertTrue(store.isRejected("ha", req.origin))
+        val rejected = req.copy(reason = SecretEntry.Reason.Rejected)
+        assertEquals(SecretEntry.Next.Close, SecretEntry.save(store, rejected, "new-value"))
+        assertFalse(store.isRejected("ha", req.origin))
+        assertEquals("new-value", store.get("ha", req.origin)?.reveal())
+    }
+
+    @Test fun forgetDeletesAndSaysWhetherThereWasOne() {
+        store.put("ha", req.origin, "v")
+        assertTrue(SecretEntry.forget(store, "ha", "https://ha.example.com"))
+        assertFalse(SecretEntry.forget(store, "ha", "https://ha.example.com"))
+        assertNull(store.get("ha", req.origin))
+    }
+}
