@@ -2,15 +2,19 @@
 """Regenerates test-fixtures/configs (run from the repo root). Deterministic."""
 import json, copy, os, re
 import shutil
-for d in ('test-fixtures/configs/valid','test-fixtures/configs/invalid'):
+for d in ('test-fixtures/configs/valid','test-fixtures/configs/invalid','test-fixtures/configs/fetch/valid','test-fixtures/configs/fetch/invalid'):
     shutil.rmtree(d, ignore_errors=True); os.makedirs(d)
 B = json.load(open('schema/examples/minimal.json')); B.pop('$schema')
 V='test-fixtures/configs/valid'; I='test-fixtures/configs/invalid'
-man=[]
+FV='test-fixtures/configs/fetch/valid'; FI='test-fixtures/configs/fetch/invalid'
+man=[]; fetch_man=[]
 def dump(o): return (json.dumps(o, indent=2, ensure_ascii=False)+"\n").encode()
-def add(d, name, data, outcome, layer, ref, note):
+def add(d, name, data, outcome, layer, ref, note, into=None):
     p=f"{d}/{name}"; open(p,'wb').write(data if isinstance(data,bytes) else dump(data))
-    man.append(dict(file=p.split('configs/')[1], expect=outcome, layer=layer, ref=ref, note=note))
+    (into if into is not None else man).append(dict(file=p.split('configs/')[1], expect=outcome, layer=layer, ref=ref, note=note))
+def addf(d, name, data, outcome, layer, ref, note):
+    # Level-7 fixtures live under fetch/ until FEATURE_LEVEL bumps; the main valid/invalid loops stay at 6.
+    add(d, name, data, outcome, layer, ref, note, into=fetch_man)
 def m(f):
     c=copy.deepcopy(B); f(c); return c
 pg=lambda c: c['pages'][0]['items']
@@ -177,7 +181,7 @@ add(V,'titlebar-shorthands.json',m(els(_tb(content={'slots':{'start':'pageTitle'
 add(V,'titlebar-low-contrast.json',m(els(_tb(style={'color':'dark','backdrop':'scrim'}))),'valid with a contrast warning (dark text on the scrim)','both','ux.md §15.1','#79')
 add(V,'override-low-contrast.json',m(lambda c:(els(_tb(style={'color':'light','backdrop':'scrim'}))(c),
     c['pages'][0].__setitem__('overrides',{'t-main':{'style':{'color':'dark'}}}))),'valid with a contrast warning: a page override darkens the text on the scrim','both','#118','#79')
-add(V,'titlebar-requires-8.json',m(els(_tb(requires=8, future={'a':1}))),'valid with a warning: requires above the feature level skips the bar (kept verbatim, unknown keys allowed)','both','title-bar.md §6','#79')
+add(V,'titlebar-requires-7.json',m(els(_tb(requires=7, future={'a':1}))),'valid with a warning: requires above the feature level skips the bar (kept verbatim, unknown keys allowed)','both','title-bar.md §6','#79')
 add(I,'token-unknown.json',m(els(_slot('{wether}'))),'invalid, B2: unknown token','kotlin','ux.md §15.1','#79')
 add(I,'token-letter.json',m(els(_slot('{time:HH:mm:ss}'))),'invalid, B2: seconds are not allowed','kotlin','ux.md §15.1','#79')
 add(I,'token-run.json',m(els(_slot('{date:MMMMMM}'))),'invalid, B2: too many pattern letters in a row','kotlin','title-bar.md §5','#79')
@@ -326,43 +330,54 @@ add(I,'appwidget-provider-x-key.json',m(els(_aw(content={'provider':{'package':'
 add(I,'appwidget-label-41.json',m(els(_aw(content={'provider':{'package':'com.example.weather','class':'.W'},'label':'x'*41}))),'invalid, B2: label is at most 40 characters','both','native-widgets.md §2.2','#298')
 add(I,'appwidget-overlap.json',m(els(_aw(), _aw(id='w-two', x=1))),'invalid, B2: two appWidgets in one cell','kotlin','native-widgets.md §2.3','#298')
 add(I,'appwidget-outside-grid.json',m(els(_aw(x=3))),'invalid, B2: x + w past the grid','kotlin','native-widgets.md §2.3','#298')
-# #366 RW-7 schema step: M2 keys at FL_FETCH (7): net.fetch, secrets, data.sources, auth, headers (reflow-widgets.md §5).
+# #366 RW-7 schema step: M2 keys at FL_FETCH (7). Written under fetch/ (not valid/ or invalid/) until the
+# FEATURE_LEVEL bump PR, so check_schema.py and the level-6 loops stay green without the schema JSON hunk.
 def _fetch(sources, origins=('https://ha.example.com',), secrets=('ha',), requires=7, **kw):
     cap={'kind':'net.fetch','origins':list(origins)}
     if secrets is not None: cap['secrets']=list(secrets)
     return _card(requires=requires, capabilities=[{'kind':'data.file'}, cap], data={'staleAfter':'PT15M','sources':sources}, **kw)
 _ha={'name':'usage','url':'https://ha.example.com/api/states/sensor.example_status','every':'PT5M','auth':[{'secret':'ha','as':'bearer'}]}
-add(V,'card-fetch-ha.json',m(els(_fetch([_ha,{'name':'wx','url':'https://api.example.com/v1/current?units=metric','every':'PT15M','auth':[{'secret':'wx-key','as':'query','name':'appid'}]}],
-    origins=('https://ha.example.com','https://api.example.com'),secrets=('ha','wx-key')))),'valid: reflow-widgets.md §5 sources, a bearer secret for Home Assistant and a query secret','both','reflow-widgets.md §5','#366')
-add(V,'card-fetch-origin-spellings.json',m(els(_fetch([{'name':'usage','url':'https://HA.EXAMPLE/api/states/x'}],origins=('https://ha.example:443/',),secrets=None))),'valid: https://ha.example:443/ and https://HA.EXAMPLE are one canonical origin','both','reflow-widgets.md §5','#366')
-add(V,'card-fetch-header-caps.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','headers':{**{'X-H%d'%i:'v' for i in range(7)},'X-Big':'a'*1024}}],secrets=None))),'valid: eight headers and a 1024-byte value are accepted, no warning','both','reflow-widgets.md §5','#366')
-add(V,'card-fetch-header-multibyte.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','headers':{'X-Name':'é'*512}}],secrets=None))),'valid: 512 two-byte characters are exactly 1024 UTF-8 bytes','both','reflow-widgets.md §5','#366')
-add(V,'card-fetch-auth-twice.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','auth':[{'secret':'ha','as':'bearer'}],'headers':{'authorization':'Basic x'}},_ha|{'name':'other'}]))),'valid with a warning: bearer plus a raw Authorization header skips only that source','both','reflow-widgets.md §5','#366')
-add(V,'card-fetch-header-name-twice.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','auth':[{'secret':'ha','as':'header','name':'x-api-key'},{'secret':'ha','as':'header','name':'X-Api-Key'}]}]))),'valid with a warning: two auth entries name x-api-key and X-Api-Key, so the source is skipped','both','reflow-widgets.md §5','#366')
-add(V,'card-fetch-query-twice.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','auth':[{'secret':'ha','as':'query','name':'appid'},{'secret':'ha','as':'query','name':'appid'}]}]))),'valid with a warning: a query name set by two auth entries skips the source','both','reflow-widgets.md §5','#366')
-add(V,'card-fetch-query-in-url.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x?appid=1','auth':[{'secret':'ha','as':'query','name':'appid'}]}]))),'valid with a warning: the declared query name is already in the url, so the source is not used','both','reflow-widgets.md §5','#366')
-add(V,'card-fetch-headers-9.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','headers':{'X-H%d'%i:'v' for i in range(9)}}],secrets=None))),'valid with a warning: a ninth header skips the source','both','reflow-widgets.md §5','#366')
-add(V,'card-fetch-header-1025.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','headers':{'X-Big':'a'*1025}}],secrets=None))),'valid with a warning: a 1025-byte header value skips the source','both','reflow-widgets.md §5','#366')
-add(V,'card-fetch-header-multibyte-1026.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','headers':{'X-Name':'é'*513}}],secrets=None))),'valid with a warning: 513 two-byte characters are 1026 UTF-8 bytes, over the cap','both','reflow-widgets.md §5','#366')
-add(V,'card-fetch-header-template.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','headers':{'X-Example':'{data:x}'}}],secrets=None))),'valid with a warning: a template in a header value skips the source','both','reflow-widgets.md §5','#366')
-add(V,'card-fetch-header-secret-ref.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','headers':{'X-Example':'${secret:ha}'}}]))),'valid with a warning: a secret reference in a header value skips the source','both','reflow-widgets.md §5','#366')
-add(I,'card-fetch-requires-6.json',m(els(_fetch([_ha],requires=6))),'invalid, B2: net.fetch and data.sources need requires 7','kotlin','reflow-widgets.md §3 C9','#366')
-add(I,'card-fetch-secret-unlisted.json',m(els(_fetch([_ha],secrets=('other',)))),'invalid, B2: the auth secret is not listed in the net.fetch capability','kotlin','reflow-widgets.md §5','#366')
-add(I,'card-fetch-reserved-header-auth.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','auth':[{'secret':'ha','as':'header','name':'Cookie'}]}]))),'invalid, B2: Cookie is a reserved header name in auth','kotlin','reflow-widgets.md §5','#366')
-add(I,'card-fetch-reserved-header-proxy.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','auth':[{'secret':'ha','as':'header','name':'Proxy-Authorization'}]}]))),'invalid, B2: any Proxy-* header name is reserved','kotlin','reflow-widgets.md §5','#366')
-add(I,'card-fetch-reserved-header-headers.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','headers':{'HOST':'x'}}],secrets=None))),'invalid, B2: a reserved header name in headers is refused like one in auth','kotlin','reflow-widgets.md §5','#366')
-add(I,'card-fetch-url-template.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/{data:path}'}],secrets=None))),'invalid, B2: a source url must be fixed text','kotlin','reflow-widgets.md §5','#366')
-add(I,'card-fetch-url-secret-ref.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x?k=${secret:ha}'}]))),'invalid, B2: a secret reference in the url is refused; secrets go in auth','kotlin','reflow-widgets.md §5','#366')
-add(I,'card-fetch-url-other-origin.json',m(els(_fetch([{'name':'usage','url':'https://other.example.com/x'}],secrets=None))),'invalid, B2: the url origin must be one of the net.fetch origins','kotlin','reflow-widgets.md §5','#366')
-add(I,'card-fetch-origin-path.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x'}],origins=('https://ha.example.com/api',),secrets=None))),'invalid, B2: an origin has no path','both','reflow-widgets.md §5','#366')
-add(I,'card-fetch-origin-userinfo.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x'}],origins=('https://user@ha.example.com',),secrets=None))),'invalid, B2: an origin has no userinfo','both','reflow-widgets.md §5','#366')
-add(I,'card-fetch-bearer-name.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','auth':[{'secret':'ha','as':'bearer','name':'X'}]}]))),'invalid, B2: bearer takes no name','kotlin','reflow-widgets.md §5','#366')
-add(I,'card-fetch-header-no-name.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','auth':[{'secret':'ha','as':'header'}]}]))),'invalid, B2: a header auth entry needs a name','kotlin','reflow-widgets.md §5','#366')
-add(I,'card-fetch-sources-no-capability.json',m(els(_card(requires=7,data={'sources':[{'name':'usage','url':'https://ha.example.com/x'}]}))),'invalid, B2: data.sources needs a net.fetch capability','kotlin','reflow-widgets.md §5','#366')
-add(I,'card-fetch-sources-7.json',m(els(_fetch([dict(_ha, name='s%d'%i) for i in range(7)]))),'invalid, B2: at most 6 sources','both','reflow-widgets.md §5','#366')
-add(I,'card-fetch-auth-5.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','auth':[{'secret':'ha','as':'header','name':'X-A%d'%i} for i in range(5)]}]))),'invalid, B2: at most 4 auth entries','both','reflow-widgets.md §5','#366')
+addf(FV,'card-fetch-ha.json',m(els(_fetch([_ha,{'name':'wx','url':'https://api.example.com/v1/current?units=metric','every':'PT15M','auth':[{'secret':'wx-key','as':'query','name':'appid'}]}],
+    origins=('https://ha.example.com','https://api.example.com'),secrets=('ha','wx-key')))),'valid: reflow-widgets.md §5 sources, a bearer secret for Home Assistant and a query secret','kotlin','reflow-widgets.md §5','#366')
+addf(FV,'card-fetch-origin-spellings.json',m(els(_fetch([{'name':'usage','url':'https://HA.EXAMPLE/api/states/x'}],origins=('https://ha.example:443/',),secrets=None))),'valid: https://ha.example:443/ and https://HA.EXAMPLE are one canonical origin','kotlin','reflow-widgets.md §5','#366')
+addf(FV,'card-fetch-header-caps.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','headers':{**{'X-H%d'%i:'v' for i in range(7)},'X-Big':'a'*1024}}],secrets=None))),'valid: eight headers and a 1024-byte value are accepted, no warning','kotlin','reflow-widgets.md §5','#366')
+addf(FV,'card-fetch-header-multibyte.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','headers':{'X-Name':'é'*512}}],secrets=None))),'valid: 512 two-byte characters are exactly 1024 UTF-8 bytes','kotlin','reflow-widgets.md §5','#366')
+addf(FV,'card-fetch-origins-8.json',m(els(_fetch([{'name':'usage','url':'https://o0.example.com/x'}],origins=tuple('https://o%d.example.com'%i for i in range(8)),secrets=None))),'valid: eight origins is the cap','kotlin','reflow-widgets.md §5','#366')
+addf(FV,'card-fetch-secrets-8.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','auth':[{'secret':'s-0','as':'bearer'}]}],secrets=tuple('s-%d'%i for i in range(8))))),'valid: eight secret names is the cap','kotlin','reflow-widgets.md §5','#366')
+addf(FV,'card-fetch-auth-4.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','auth':[{'secret':'ha','as':'header','name':'X-A%d'%i} for i in range(4)]}]))),'valid: four auth entries is the cap','kotlin','reflow-widgets.md §5','#366')
+addf(FV,'card-fetch-sources-6.json',m(els(_fetch([dict(_ha, name='s%d'%i) for i in range(6)]))),'valid: six sources is the cap','kotlin','reflow-widgets.md §5','#366')
+addf(FV,'card-fetch-auth-twice.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','auth':[{'secret':'ha','as':'bearer'}],'headers':{'authorization':'Basic x'}},_ha|{'name':'other'}]))),'valid with a warning: bearer plus a raw Authorization header skips only that source','kotlin','reflow-widgets.md §5','#366')
+addf(FV,'card-fetch-header-name-twice.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','auth':[{'secret':'ha','as':'header','name':'x-api-key'},{'secret':'ha','as':'header','name':'X-Api-Key'}]}]))),'valid with a warning: two auth entries name x-api-key and X-Api-Key, so the source is skipped','kotlin','reflow-widgets.md §5','#366')
+addf(FV,'card-fetch-query-twice.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','auth':[{'secret':'ha','as':'query','name':'appid'},{'secret':'ha','as':'query','name':'appid'}]}]))),'valid with a warning: a query name set by two auth entries skips the source','kotlin','reflow-widgets.md §5','#366')
+addf(FV,'card-fetch-query-in-url.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x?appid=1','auth':[{'secret':'ha','as':'query','name':'appid'}]}]))),'valid with a warning: the declared query name is already in the url, so the source is not used','kotlin','reflow-widgets.md §5','#366')
+addf(FV,'card-fetch-headers-9.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','headers':{'X-H%d'%i:'v' for i in range(9)}}],secrets=None))),'valid with a warning: a ninth header skips the source','kotlin','reflow-widgets.md §5','#366')
+addf(FV,'card-fetch-header-1025.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','headers':{'X-Big':'a'*1025}}],secrets=None))),'valid with a warning: a 1025-byte header value skips the source','kotlin','reflow-widgets.md §5','#366')
+addf(FV,'card-fetch-header-multibyte-1026.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','headers':{'X-Name':'é'*513}}],secrets=None))),'valid with a warning: 513 two-byte characters are 1026 UTF-8 bytes, over the cap','kotlin','reflow-widgets.md §5','#366')
+addf(FV,'card-fetch-header-template.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','headers':{'X-Example':'{data:x}'}}],secrets=None))),'valid with a warning: a template in a header value skips the source','kotlin','reflow-widgets.md §5','#366')
+addf(FV,'card-fetch-header-secret-ref.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','headers':{'X-Example':'${secret:ha}'}}]))),'valid with a warning: a secret reference in a header value skips the source','kotlin','reflow-widgets.md §5','#366')
+addf(FV,'card-fetch-header-control.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','headers':{'X-Example':'a\r\nX-Evil: 1'}}],secrets=None))),'valid with a warning: a control character in a header value skips the source','kotlin','reflow-widgets.md §5','#366')
+addf(FI,'card-fetch-requires-6.json',m(els(_fetch([_ha],requires=6))),'invalid, B2: net.fetch and data.sources need requires 7','kotlin','reflow-widgets.md §3 C9','#366')
+addf(FI,'card-fetch-secret-unlisted.json',m(els(_fetch([_ha],secrets=('other',)))),'invalid, B2: the auth secret is not listed in the net.fetch capability','kotlin','reflow-widgets.md §5','#366')
+addf(FI,'card-fetch-reserved-header-auth.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','auth':[{'secret':'ha','as':'header','name':'Cookie'}]}]))),'invalid, B2: Cookie is a reserved header name in auth','kotlin','reflow-widgets.md §5','#366')
+addf(FI,'card-fetch-reserved-header-proxy.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','auth':[{'secret':'ha','as':'header','name':'Proxy-Authorization'}]}]))),'invalid, B2: any Proxy-* header name is reserved','kotlin','reflow-widgets.md §5','#366')
+addf(FI,'card-fetch-reserved-header-headers.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','headers':{'HOST':'x'}}],secrets=None))),'invalid, B2: a reserved header name in headers is refused like one in auth','kotlin','reflow-widgets.md §5','#366')
+addf(FI,'card-fetch-url-template.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/{data:path}'}],secrets=None))),'invalid, B2: a source url must be fixed text','kotlin','reflow-widgets.md §5','#366')
+addf(FI,'card-fetch-url-secret-ref.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x?k=${secret:ha}'}]))),'invalid, B2: a secret reference in the url is refused; secrets go in auth','kotlin','reflow-widgets.md §5','#366')
+addf(FI,'card-fetch-url-other-origin.json',m(els(_fetch([{'name':'usage','url':'https://other.example.com/x'}],secrets=None))),'invalid, B2: the url origin must be one of the net.fetch origins','kotlin','reflow-widgets.md §5','#366')
+addf(FI,'card-fetch-origin-path.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x'}],origins=('https://ha.example.com/api',),secrets=None))),'invalid, B2: an origin has no path','kotlin','reflow-widgets.md §5','#366')
+addf(FI,'card-fetch-origin-userinfo.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x'}],origins=('https://user@ha.example.com',),secrets=None))),'invalid, B2: an origin has no userinfo','kotlin','reflow-widgets.md §5','#366')
+addf(FI,'card-fetch-bearer-name.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','auth':[{'secret':'ha','as':'bearer','name':'X'}]}]))),'invalid, B2: bearer takes no name','kotlin','reflow-widgets.md §5','#366')
+addf(FI,'card-fetch-header-no-name.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','auth':[{'secret':'ha','as':'header'}]}]))),'invalid, B2: a header auth entry needs a name','kotlin','reflow-widgets.md §5','#366')
+addf(FI,'card-fetch-sources-no-capability.json',m(els(_card(requires=7,data={'sources':[{'name':'usage','url':'https://ha.example.com/x'}]}))),'invalid, B2: data.sources needs a net.fetch capability','kotlin','reflow-widgets.md §5','#366')
+addf(FI,'card-fetch-sources-empty.json',m(els(_fetch([]))),'invalid, B2: sources must have at least 1 entry','kotlin','reflow-widgets.md §5','#366')
+addf(FI,'card-fetch-sources-7.json',m(els(_fetch([dict(_ha, name='s%d'%i) for i in range(7)]))),'invalid, B2: at most 6 sources','kotlin','reflow-widgets.md §5','#366')
+addf(FI,'card-fetch-auth-5.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','auth':[{'secret':'ha','as':'header','name':'X-A%d'%i} for i in range(5)]}]))),'invalid, B2: at most 4 auth entries','kotlin','reflow-widgets.md §5','#366')
+addf(FI,'card-fetch-origins-9.json',m(els(_fetch([{'name':'usage','url':'https://o0.example.com/x'}],origins=tuple('https://o%d.example.com'%i for i in range(9)),secrets=None))),'invalid, B2: at most 8 origins','kotlin','reflow-widgets.md §5','#366')
+addf(FI,'card-fetch-secrets-9.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','auth':[{'secret':'s-0','as':'bearer'}]}],secrets=tuple('s-%d'%i for i in range(9))))),'invalid, B2: at most 8 secret names','kotlin','reflow-widgets.md §5','#366')
+addf(FI,'card-fetch-reject-and-skip.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','auth':[{'secret':'ha','as':'bearer'}],'headers':{**{'X-H%d'%i:'v' for i in range(9)},'X-T':'{data:x}'}}],secrets=('other',)))),'invalid, B2: a reject-class fault (secret not listed) beats a skip-class fault (ninth header, template)','kotlin','reflow-widgets.md §5','#366')
 RULES={'number-too-large.json':'number-range','token-unknown.json':'template-grammar','token-letter.json':'template-grammar','token-run.json':'template-grammar','token-unclosed.json':'template-grammar','token-stray.json':'template-grammar','token-pattern-long.json':'template-grammar','token-pattern-on-page.json':'template-grammar','tokens-many.json':'template-grammar','override-bad-template.json':'template-grammar','titlebar-twice.json':'single-title-bar','duplicate-id.json':'duplicate-ids','overlapping-cells.json':'overlapping-cells','cell-outside-grid.json':'cell-outside-grid','2016-items.json':'item-total','duplicate-key.json':'duplicate-keys','depth-17.json':'parser-depth','deep-nesting.json':'parser-depth','size-just-over-2mib.json':'byte-cap','nul-in-label.json':'nul-or-encoding','invalid-utf8.json':'nul-or-encoding','lone-surrogate.json':'nul-or-encoding','utf16.json':'nul-or-encoding','element-overlaps-item.json':'overlapping-cells','element-overlaps-element.json':'overlapping-cells','element-outside-grid.json':'cell-outside-grid','element-duplicate-id.json':'duplicate-ids','card-tap-undeclared.json':'card-capability-ref','card-opendrawer-undeclared.json':'card-capability-ref','card-readout-requires-4.json':'card-readout','card-thresholds-from.json':'card-readout','appwidget-overlap.json':'overlapping-cells','appwidget-outside-grid.json':'cell-outside-grid'}
 for e in man:
     r=RULES.get(e['file'].split('/')[1])
     if r: e['kotlinOnly']=r; e['layer']='kotlin-only'
 json.dump(man,open('test-fixtures/configs/manifest.json','w'),indent=2,ensure_ascii=False); open('test-fixtures/configs/manifest.json','a').write('\n')
+json.dump(fetch_man,open('test-fixtures/configs/fetch/manifest.json','w'),indent=2,ensure_ascii=False); open('test-fixtures/configs/fetch/manifest.json','a').write('\n')

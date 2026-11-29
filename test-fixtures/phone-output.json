@@ -69,81 +69,6 @@
       "elements[0]: appWidget \"w-weather\" doesn't support \"style\" yet. Remove it."
     ]
   },
-  "invalid/card-fetch-auth-5.json": {
-    "errors": [
-      "elements[0].data.sources[0].auth: has 5 entries, at most 4 allowed"
-    ]
-  },
-  "invalid/card-fetch-bearer-name.json": {
-    "errors": [
-      "elements[0].data.sources[0].auth[0].name: isn't allowed with bearer"
-    ]
-  },
-  "invalid/card-fetch-header-no-name.json": {
-    "errors": [
-      "elements[0].data.sources[0].auth[0]: missing required \"name\""
-    ]
-  },
-  "invalid/card-fetch-origin-path.json": {
-    "errors": [
-      "elements[0].capabilities[1].origins[0]: must be an http or https origin like https://ha.example.com, with no path or login"
-    ]
-  },
-  "invalid/card-fetch-origin-userinfo.json": {
-    "errors": [
-      "elements[0].capabilities[1].origins[0]: must be an http or https origin like https://ha.example.com, with no path or login"
-    ]
-  },
-  "invalid/card-fetch-requires-6.json": {
-    "errors": [
-      "elements[0].requires: a card that uses net.fetch or data.sources needs feature level 7 or higher"
-    ]
-  },
-  "invalid/card-fetch-reserved-header-auth.json": {
-    "errors": [
-      "elements[0].data.sources[0].auth[0]: header name \"Cookie\" isn't allowed."
-    ]
-  },
-  "invalid/card-fetch-reserved-header-headers.json": {
-    "errors": [
-      "elements[0].data.sources[0].headers[\"HOST\"]: header name \"HOST\" isn't allowed."
-    ]
-  },
-  "invalid/card-fetch-reserved-header-proxy.json": {
-    "errors": [
-      "elements[0].data.sources[0].auth[0]: header name \"Proxy-Authorization\" isn't allowed."
-    ]
-  },
-  "invalid/card-fetch-secret-unlisted.json": {
-    "errors": [
-      "elements[0].data.sources[0].auth[0]: secret \"ha\" isn't listed in the net.fetch capability's secrets."
-    ]
-  },
-  "invalid/card-fetch-sources-7.json": {
-    "errors": [
-      "elements[0].data.sources: has 7 entries, at most 6 allowed"
-    ]
-  },
-  "invalid/card-fetch-sources-no-capability.json": {
-    "errors": [
-      "elements[0].data.sources: needs a net.fetch capability that lists the origin of each url"
-    ]
-  },
-  "invalid/card-fetch-url-other-origin.json": {
-    "errors": [
-      "elements[0].data.sources[0].url: its origin isn't one of this card's net.fetch origins"
-    ]
-  },
-  "invalid/card-fetch-url-secret-ref.json": {
-    "errors": [
-      "elements[0].data.sources[0].url: the url must be a fixed address. Secrets go in auth, not in the url."
-    ]
-  },
-  "invalid/card-fetch-url-template.json": {
-    "errors": [
-      "elements[0].data.sources[0].url: the url must be a fixed address. Secrets go in auth, not in the url."
-    ]
-  },
   "invalid/card-layout-key.json": {
     "errors": [
       "elements[0].layouts: \"4X3\" is not a size like \"4x3\" (lowercase x, 1 to 12)"
@@ -720,72 +645,6 @@
   "valid/card-example.json": {
     "canonicalSha256": "3514a59aa7c973881326771728dc20e45468f40812d6518b03449407b7f00570"
   },
-  "valid/card-fetch-auth-twice.json": {
-    "canonicalSha256": "a3b079ad9d03c2b7417e21405f37fdeaa7de9d481146d8800c9e458ab9a800ee",
-    "warnings": [
-      "elements[0].data.sources[0]: Authorization is set more than once (auth[0] and headers), so this source was skipped. Keep one."
-    ]
-  },
-  "valid/card-fetch-ha.json": {
-    "canonicalSha256": "4f611ccd2a6f57d4e6105b2aab8c80c8171a59ae2a74114a24df37942b2d12d3"
-  },
-  "valid/card-fetch-header-1025.json": {
-    "canonicalSha256": "02c99f78d48e65fc5c7b76c166f472e74eefd7d7fd4b58296679c85fea932714",
-    "warnings": [
-      "elements[0].data.sources[0].headers[\"X-Big\"]: the value is longer than 1 KB, so this source was skipped."
-    ]
-  },
-  "valid/card-fetch-header-caps.json": {
-    "canonicalSha256": "7950eeea042dacaaab071f0a410d3a5249685210533bbda7ea022fc151f912cc"
-  },
-  "valid/card-fetch-header-multibyte-1026.json": {
-    "canonicalSha256": "793bf7e20dcf25c3c9589b0ebfab6129221552c1bbf6c91a5f8ce2af27c24a3c",
-    "warnings": [
-      "elements[0].data.sources[0].headers[\"X-Name\"]: the value is longer than 1 KB, so this source was skipped."
-    ]
-  },
-  "valid/card-fetch-header-multibyte.json": {
-    "canonicalSha256": "a8ff84aed2ea0191b71aad4a00086ca73d7f3677e9ff97dffde5ec6c5db2ad3c"
-  },
-  "valid/card-fetch-header-name-twice.json": {
-    "canonicalSha256": "455bd1c36e43330b624c76e2b539f3ecbdea8e15865d6f26030e8f97d62277e4",
-    "warnings": [
-      "elements[0].data.sources[0]: x-api-key is set more than once (auth[0] and auth[1]), so this source was skipped. Keep one."
-    ]
-  },
-  "valid/card-fetch-header-secret-ref.json": {
-    "canonicalSha256": "3209c04204bae65fb78d8ba278864327a528fbf28a198d0ba2c17a373036569f",
-    "warnings": [
-      "elements[0].data.sources[0].headers[\"X-Example\"]: a header value must be fixed text. Secrets go in auth, not in headers, so this source was skipped."
-    ]
-  },
-  "valid/card-fetch-header-template.json": {
-    "canonicalSha256": "48ffdcbb6b18eb4b50afd85ab10d132da29c1d8d8dec94f8e59a4a900c3da5c5",
-    "warnings": [
-      "elements[0].data.sources[0].headers[\"X-Example\"]: a header value must be fixed text. Secrets go in auth, not in headers, so this source was skipped."
-    ]
-  },
-  "valid/card-fetch-headers-9.json": {
-    "canonicalSha256": "0689f67c99e5fa1c1c9848e5a31db582868866203b063e22fb90aa51686df26e",
-    "warnings": [
-      "elements[0].data.sources[0].headers: a source can set at most 8 headers, so this source was skipped. Keep 8 or fewer."
-    ]
-  },
-  "valid/card-fetch-origin-spellings.json": {
-    "canonicalSha256": "9facab2271892e2b7047562a7fe41002208a1cb47e096a58395630680976ff54"
-  },
-  "valid/card-fetch-query-in-url.json": {
-    "canonicalSha256": "e9c47a79456c1af1ba50bf38e3d1e02f2b11efe136395fd1428d430c51d25140",
-    "warnings": [
-      "elements[0].data.sources[0].auth[0]: query name \"appid\" is already in the url, so the source wasn't used."
-    ]
-  },
-  "valid/card-fetch-query-twice.json": {
-    "canonicalSha256": "8311fa892ac743799d8be55f9acab4d69b4a3c62f0f82a1890b63852d29ba415",
-    "warnings": [
-      "elements[0].data.sources[0]: appid is set more than once (auth[0] and auth[1]), so this source was skipped. Keep one."
-    ]
-  },
   "valid/card-header-false-openurl.json": {
     "canonicalSha256": "ae90d7ca5f55d31ae7523e2062e1746dd8b2c919e9b69f61224b8177d58cd4ea",
     "warnings": [
@@ -827,7 +686,7 @@
     "warnings": [
       "elements[0]: type \"banner\" isn't supported by this Reflow Launcher, so it was skipped. It stays in the file.",
       "elements[1]: type \"gauge\" isn't supported by this Reflow Launcher, so it was skipped. It stays in the file.",
-      "elements[2] needs feature level 9, but this Reflow Launcher supports up to 7, so it was skipped. It stays in the file. Update the app to show it.",
+      "elements[2] needs feature level 9, but this Reflow Launcher supports up to 6, so it was skipped. It stays in the file. Update the app to show it.",
       "pages[0].overrides: \"t-gone\" doesn't match any element, so it was ignored."
     ]
   },
@@ -882,10 +741,10 @@
   "valid/titlebar-preset.json": {
     "canonicalSha256": "07eca8cf0c0448a111655e7df997974a1ff0b4b2875f4d586f9fd264ae579af8"
   },
-  "valid/titlebar-requires-8.json": {
-    "canonicalSha256": "1764a1a82cbd23c12e2c973301a7f5ed7788203689ea5b0b1fe85b1a08aed89f",
+  "valid/titlebar-requires-7.json": {
+    "canonicalSha256": "6955f8cc1b66eaa171d25d87c9cd172854c345c4b74a684d611ad0ca063e9c75",
     "warnings": [
-      "elements[0] needs feature level 8, but this Reflow Launcher supports up to 7, so it was skipped. It stays in the file. Update the app to show it."
+      "elements[0] needs feature level 7, but this Reflow Launcher supports up to 6, so it was skipped. It stays in the file. Update the app to show it."
     ]
   },
   "valid/titlebar-shorthands.json": {

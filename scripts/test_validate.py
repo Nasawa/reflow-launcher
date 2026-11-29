@@ -206,46 +206,92 @@ class CardKinds(unittest.TestCase):
 
 
 class CardFetch(unittest.TestCase):
-    """#366 RW-7: net.fetch / data.sources rules agree with the Kotlin validator (same sentences, same fixtures)."""
-    def run_fixture(self, kind, name, ci=False):
-        raw = (FIX / kind / name).read_bytes()
-        return V.validate(raw, use_schema=False, ci=ci)
+    """#366 RW-7: net.fetch / data.sources rules. Fixtures live under configs/fetch/ and are parsed at FL_FETCH.
+    FEATURE_LEVEL stays 6, so the default path reports a requires:7 card as too new. Skip-class faults are a
+    phone warning and a CI error with the same sentence."""
+    FETCH = FIX / "fetch"
 
-    def test_valid_fixtures_have_no_errors_and_the_expected_warnings(self):
-        for name, want in {
-            "card-fetch-ha.json": [],
-            "card-fetch-origin-spellings.json": [],
-            "card-fetch-header-caps.json": [],
-            "card-fetch-header-multibyte.json": [],
-            "card-fetch-headers-9.json": ["elements[0].data.sources[0].headers: a source can set at most 8 headers, so this source was skipped. Keep 8 or fewer."],
-            "card-fetch-header-1025.json": ['elements[0].data.sources[0].headers["X-Big"]: the value is longer than 1 KB, so this source was skipped.'],
-            "card-fetch-header-multibyte-1026.json": ['elements[0].data.sources[0].headers["X-Name"]: the value is longer than 1 KB, so this source was skipped.'],
-            "card-fetch-auth-twice.json": ["elements[0].data.sources[0]: Authorization is set more than once (auth[0] and headers), so this source was skipped. Keep one."],
-            "card-fetch-header-name-twice.json": ["elements[0].data.sources[0]: x-api-key is set more than once (auth[0] and auth[1]), so this source was skipped. Keep one."],
-            "card-fetch-query-twice.json": ["elements[0].data.sources[0]: appid is set more than once (auth[0] and auth[1]), so this source was skipped. Keep one."],
-            "card-fetch-query-in-url.json": ['elements[0].data.sources[0].auth[0]: query name "appid" is already in the url, so the source wasn\'t used.'],
-        }.items():
-            tree, errs = self.run_fixture("valid", name)
-            self.assertEqual([], errs, name)
-            self.assertEqual(want, V.warnings(tree), name)
-            # CI mode keeps warnings as warnings for these (the file is valid); it only turns unknown kinds into errors.
-            self.assertEqual([], self.run_fixture("valid", name, ci=True)[1], name)
+    def at_fetch(self):
+        old = V.FEATURE_LEVEL
+        V.FEATURE_LEVEL = V.FL_FETCH
+        self.addCleanup(setattr, V, "FEATURE_LEVEL", old)
 
-    def test_invalid_fixtures_are_rejected_without_echoing_values(self):
-        for p in sorted((FIX / "invalid").glob("card-fetch-*.json")):
+    def raw(self, kind, name):
+        return (self.FETCH / kind / name).read_bytes()
+
+    def test_default_level_reports_a_fetch_card_needs_a_newer_version(self):
+        raw = self.raw("valid", "card-fetch-ha.json")
+        tree, errs = V.validate(raw, use_schema=False)
+        self.assertEqual([], errs)
+        msg = "elements[0] needs feature level 7, but this Reflow Launcher supports up to 6, so it was skipped. It stays in the file. Update the app to show it."
+        self.assertEqual([msg], V.warnings(tree))
+        self.assertEqual([], V.ci_errors(tree))
+
+    def test_cli_reports_a_fetch_card_needs_a_newer_version(self):
+        f = self.FETCH / "valid" / "card-fetch-ha.json"
+        p = subprocess.run([sys.executable, str(HERE / "validate.py"), "--no-schema", str(f)], capture_output=True, text=True)
+        self.assertEqual(0, p.returncode, p.stdout + p.stderr)
+        self.assertIn("needs feature level 7, but this Reflow Launcher supports up to 6", p.stdout)
+        self.assertIn("warning:", p.stdout)
+
+    def test_valid_fixtures_parse_fully_at_level_7(self):
+        self.at_fetch()
+        clean = {
+            "card-fetch-ha.json", "card-fetch-origin-spellings.json", "card-fetch-header-caps.json",
+            "card-fetch-header-multibyte.json", "card-fetch-origins-8.json", "card-fetch-secrets-8.json",
+            "card-fetch-auth-4.json", "card-fetch-sources-6.json",
+        }
+        skip = {
+            "card-fetch-headers-9.json": "elements[0].data.sources[0].headers: a source can set at most 8 headers, so this source was skipped. Keep 8 or fewer.",
+            "card-fetch-header-1025.json": 'elements[0].data.sources[0].headers["X-Big"]: the value is longer than 1 KB, so this source was skipped.',
+            "card-fetch-header-multibyte-1026.json": 'elements[0].data.sources[0].headers["X-Name"]: the value is longer than 1 KB, so this source was skipped.',
+            "card-fetch-auth-twice.json": "elements[0].data.sources[0]: Authorization is set more than once (auth[0] and headers), so this source was skipped. Keep one.",
+            "card-fetch-header-name-twice.json": "elements[0].data.sources[0]: x-api-key is set more than once (auth[0] and auth[1]), so this source was skipped. Keep one.",
+            "card-fetch-query-twice.json": "elements[0].data.sources[0]: appid is set more than once (auth[0] and auth[1]), so this source was skipped. Keep one.",
+            "card-fetch-query-in-url.json": 'elements[0].data.sources[0].auth[0]: query name "appid" is already in the url, so the source wasn\'t used.',
+            "card-fetch-header-template.json": 'elements[0].data.sources[0].headers["X-Example"]: a header value must be fixed text. Secrets go in auth, not in headers, so this source was skipped.',
+            "card-fetch-header-secret-ref.json": 'elements[0].data.sources[0].headers["X-Example"]: a header value must be fixed text. Secrets go in auth, not in headers, so this source was skipped.',
+            "card-fetch-header-control.json": 'elements[0].data.sources[0].headers["X-Example"]: a header value can\'t contain line breaks or other control characters, so this source was skipped.',
+        }
+        for p in sorted((self.FETCH / "valid").glob("card-fetch-*.json")):
+            tree, errs = V.validate(p.read_bytes(), use_schema=False, ci=False)
+            self.assertEqual([], errs, p.name)
+            # Phone-style warnings() do not include skip-class source faults; those are ci_errors.
+            self.assertEqual([], V.warnings(tree), p.name)
+            want = [] if p.name in clean else [skip[p.name]]
+            self.assertEqual(want, V.ci_errors(tree), p.name)
+            tree_ci, ci_errs = V.validate(p.read_bytes(), use_schema=False, ci=True)
+            self.assertEqual(want, ci_errs, p.name)
+            self.assertEqual([], V.warnings(tree_ci), p.name)
+
+    def test_invalid_fixtures_are_rejected_at_level_7(self):
+        self.at_fetch()
+        for p in sorted((self.FETCH / "invalid").glob("card-fetch-*.json")):
             _, errs = V.validate(p.read_bytes(), use_schema=False)
             self.assertTrue(errs, p.name)
 
     def test_specific_error_sentences(self):
+        self.at_fetch()
         want = {
             "card-fetch-requires-6.json": "elements[0].requires: a card that uses net.fetch or data.sources needs feature level 7 or higher",
             "card-fetch-secret-unlisted.json": "elements[0].data.sources[0].auth[0]: secret \"ha\" isn't listed in the net.fetch capability's secrets.",
             "card-fetch-reserved-header-auth.json": "elements[0].data.sources[0].auth[0]: header name \"Cookie\" isn't allowed.",
             "card-fetch-url-template.json": "elements[0].data.sources[0].url: the url must be a fixed address. Secrets go in auth, not in the url.",
             "card-fetch-url-secret-ref.json": "elements[0].data.sources[0].url: the url must be a fixed address. Secrets go in auth, not in the url.",
+            "card-fetch-origins-9.json": "elements[0].capabilities[1].origins: has 9 entries, at most 8 allowed",
+            "card-fetch-secrets-9.json": "elements[0].capabilities[1].secrets: has 9 entries, at most 8 allowed",
+            "card-fetch-sources-7.json": "elements[0].data.sources: has 7 entries, at most 6 allowed",
+            "card-fetch-auth-5.json": "elements[0].data.sources[0].auth: has 5 entries, at most 4 allowed",
         }
         for name, msg in want.items():
-            self.assertEqual([msg], self.run_fixture("invalid", name)[1], name)
+            self.assertEqual([msg], V.validate(self.raw("invalid", name), use_schema=False)[1], name)
+
+    def test_a_reject_fault_beats_a_skip_fault(self):
+        self.at_fetch()
+        tree, errs = V.validate(self.raw("invalid", "card-fetch-reject-and-skip.json"), use_schema=False, ci=True)
+        self.assertTrue(any("isn't listed in the net.fetch capability's secrets" in e for e in errs), errs)
+        # CI skip errors are only considered when there are no semantic errors.
+        self.assertFalse(any("skipped" in e for e in errs), errs)
 
     def test_canonical_origin(self):
         for s in ("https://ha.example", "https://ha.example:443/", "https://HA.EXAMPLE", "HTTPS://Ha.Example:443"):
@@ -257,6 +303,13 @@ class CardFetch(unittest.TestCase):
         for bad in ("https://ha.example/api", "https://u@ha.example", "ftp://ha.example", "https://ha.example:0", "https://ha.example:65536", "ha.example"):
             self.assertIsNone(V.canonical_origin(bad), bad)
         self.assertIsNone(V.origin_of_url("https://u@ha.example/x"))
+        self.assertEqual(V.canonical_origin("https://[::1]"), V.canonical_origin("https://[0:0:0:0:0:0:0:1]"))
+        self.assertEqual("https://[::1]:443", V.canonical_origin("https://[0:0:0:0:0:0:0:1]"))
+        self.assertEqual(V.canonical_origin("https://[2001:db8::1]"), V.canonical_origin("https://[2001:0db8:0000:0000:0000:0000:0000:0001]"))
+        self.assertEqual(V.canonical_origin("https://[::ffff:192.0.2.1]"), V.canonical_origin("https://[0:0:0:0:0:ffff:c000:201]"))
+        self.assertEqual("https://[::ffff:192.0.2.1]:443", V.canonical_origin("https://[::ffff:192.0.2.1]"))
+        self.assertIsNone(V.canonical_origin("https://[::1%lo]"))
+        self.assertIsNone(V.canonical_origin("https://[gggg::1]"))
 
     def test_query_names_are_decoded_like_the_phone(self):
         q = V.Card._query_names
@@ -265,6 +318,7 @@ class CardFetch(unittest.TestCase):
         self.assertEqual({"app%6", "app id"}, q("https://ha.example.com/x?app%6=1&app+id=2"))
 
     def test_no_message_repeats_a_value(self):
+        self.at_fetch()
         marker = "zq9-marker-text"
         card = {"id": "w-1", "type": "card", "requires": 7, "page": "home", "x": 0, "y": 0, "w": 4, "h": 3,
                 "capabilities": [{"kind": "net.fetch", "origins": ["https://ha.example.com"], "secrets": ["ha"]}],
@@ -274,22 +328,107 @@ class CardFetch(unittest.TestCase):
                     {"name": "a", "url": "https://ha.example.com/x", "headers": {"X-A": marker * 100}},
                     {"name": "a", "url": "https://ha.example.com/x", "headers": {"X-A": marker + "\r\n"}}):
             doc = {"schemaVersion": 1, "pages": [{"id": "home", "items": []}], "elements": [dict(card, data={"sources": [src]})]}
-            tree, errs = V.validate(json.dumps(doc).encode(), use_schema=False)
-            out = errs + (V.warnings(tree) if tree else [])
+            tree, errs = V.validate(json.dumps(doc).encode(), use_schema=False, ci=True)
+            out = errs + (V.warnings(tree) if tree else []) + (V.ci_errors(tree) if tree else [])
             self.assertTrue(out)
             self.assertFalse([m for m in out if marker in m], out)
+
+
+    def test_illegal_secret_names_use_the_nameless_sentence(self):
+        self.at_fetch()
+        nameless = "must be a secret name: lowercase letters, digits and hyphens, starting with a letter, up to 32 characters"
+        card_base = {"id": "w-1", "type": "card", "requires": 7, "page": "home", "x": 0, "y": 0, "w": 4, "h": 3,
+                     "layouts": {"1x1": [{"type": "text", "text": "hi"}]}}
+        for pasted in ("haEXTRA", "ha_PASTED_TOKEN", "eyJhbGciOiJIUzI1NiJ9", "Ghp_AbCdEf0123456789"):
+            listed = dict(card_base, capabilities=[{"kind": "net.fetch", "origins": ["https://ha.example.com"], "secrets": [pasted]}],
+                          data={"sources": [{"name": "usage", "url": "https://ha.example.com/x"}]})
+            auth = dict(card_base, capabilities=[{"kind": "net.fetch", "origins": ["https://ha.example.com"], "secrets": ["ha"]}],
+                        data={"sources": [{"name": "usage", "url": "https://ha.example.com/x", "auth": [{"secret": pasted, "as": "bearer"}]}]})
+            for doc in (listed, auth):
+                _, errs = V.validate(json.dumps({"schemaVersion": 1, "pages": [{"id": "home", "items": []}], "elements": [doc]}).encode(), use_schema=False)
+                self.assertTrue(errs, pasted)
+                self.assertTrue(all(e.endswith(nameless) for e in errs), (pasted, errs))
+                self.assertFalse(any(pasted in e for e in errs), (pasted, errs))
+
+    def test_percent_encoded_secret_ref_is_refused(self):
+        self.at_fetch()
+        url_msg = "elements[0].data.sources[0].url: the url must be a fixed address. Secrets go in auth, not in the url."
+        hdr_msg = 'elements[0].data.sources[0].headers["X-Example"]: a header value must be fixed text. Secrets go in auth, not in headers, so this source was skipped.'
+        tap_msg = "elements[0].layouts.1x1[0].tap.url: a link can't use a secret."
+        cap = {"id": "w-1", "type": "card", "requires": 7, "page": "home", "x": 0, "y": 0, "w": 4, "h": 3,
+               "capabilities": [{"kind": "net.fetch", "origins": ["https://ha.example.com"], "secrets": ["ha"]}],
+               "layouts": {"1x1": [{"type": "text", "text": "hi"}]}}
+        for ref in ("%24%7Bsecret:ha", "%24%7bsecret:ha", "$%7Bsecret:ha", "%24{secret:ha"):
+            src = {"name": "usage", "url": "https://ha.example.com/x?k=" + ref}
+            doc = {"schemaVersion": 1, "pages": [{"id": "home", "items": []}], "elements": [dict(cap, data={"sources": [src]})]}
+            self.assertEqual([url_msg], V.validate(json.dumps(doc).encode(), use_schema=False)[1], ref)
+            src = {"name": "usage", "url": "https://ha.example.com/x", "headers": {"X-Example": ref}}
+            _, herr = V.validate(json.dumps({"schemaVersion": 1, "pages": [{"id": "home", "items": []}], "elements": [dict(cap, data={"sources": [src]})]}).encode(), use_schema=False, ci=True)
+            self.assertEqual([hdr_msg], herr, ref)
+            tap = {"id": "w-1", "type": "card", "requires": 7, "page": "home", "x": 0, "y": 0, "w": 4, "h": 3,
+                   "capabilities": [{"kind": "ui.openUrl"}],
+                   "layouts": {"1x1": [{"type": "button", "label": "Go", "tap": {"kind": "ui.openUrl", "url": "https://ha.example.com/?k=" + ref}}]}}
+            self.assertEqual([tap_msg], V.validate(json.dumps({"schemaVersion": 1, "pages": [{"id": "home", "items": []}], "elements": [tap]}).encode(), use_schema=False)[1], ref)
+
+    def test_no_message_echoes_a_token_in_any_fetch_name_or_reference_field(self):
+        self.at_fetch()
+        token = "eyJhbGciOiJIUzI1NiJ9"
+        pages = [{"id": "home", "items": []}]
+        def pack(el):
+            return json.dumps({"schemaVersion": 1, "pages": pages, "elements": [el]}).encode()
+        base = {"id": "w-1", "type": "card", "requires": 7, "page": "home", "x": 0, "y": 0, "w": 4, "h": 3,
+                "layouts": {"1x1": [{"type": "text", "text": "hi"}]}}
+        fetch = {"kind": "net.fetch", "origins": ["https://ha.example.com"], "secrets": ["ha"]}
+        cases = [
+            dict(base, capabilities=[{"kind": "net.fetch", "origins": ["https://ha.example.com"], "secrets": [token]}],
+                 data={"sources": [{"name": "usage", "url": "https://ha.example.com/x"}]}),
+            dict(base, capabilities=[fetch],
+                 data={"sources": [{"name": "usage", "url": "https://ha.example.com/x", "auth": [{"secret": token, "as": "bearer"}]}]}),
+            dict(base, capabilities=[fetch],
+                 data={"sources": [{"name": token, "url": "https://ha.example.com/x"}]}),
+            dict(base, capabilities=[fetch],
+                 data={"sources": [{"name": "usage", "url": "https://ha.example.com/x", "auth": [{"secret": "ha", "as": "header", "name": token}]}]}),
+            dict(base, capabilities=[fetch],
+                 data={"sources": [{"name": "usage", "url": "https://ha.example.com/x", "auth": [{"secret": "ha", "as": "query", "name": token}]}]}),
+            dict(base, capabilities=[{"kind": "net.fetch", "origins": ["https://ha.example.com"]}],
+                 data={"sources": [{"name": "usage", "url": "https://ha.example.com/x", "headers": {token: "x"}}]}),
+            dict(base, capabilities=[fetch],
+                 data={"sources": [{"name": "usage", "url": "https://ha.example.com/x?k=${secret:" + token + "}"}]}),
+            dict(base, capabilities=[fetch],
+                 data={"sources": [{"name": "usage", "url": "https://ha.example.com/x?k=%24%7Bsecret:" + token}]}),
+            dict(base, capabilities=[fetch],
+                 data={"sources": [{"name": "usage", "url": "https://ha.example.com/x", "headers": {"X-Example": "${secret:" + token + "}"}}]}),
+            dict(base, capabilities=[fetch],
+                 data={"sources": [{"name": "usage", "url": "https://ha.example.com/x", "headers": {"X-Example": "%24%7Bsecret:" + token}}]}),
+            {"id": "w-1", "type": "card", "requires": 7, "page": "home", "x": 0, "y": 0, "w": 4, "h": 3,
+             "capabilities": [{"kind": "ui.openUrl"}],
+             "layouts": {"1x1": [{"type": "button", "label": "Go", "tap": {"kind": "ui.openUrl", "url": "https://ha.example.com/?k=${secret:" + token + "}"}}]}},
+            {"id": "w-1", "type": "card", "requires": 7, "page": "home", "x": 0, "y": 0, "w": 4, "h": 3,
+             "capabilities": [{"kind": "ui.openUrl"}],
+             "layouts": {"1x1": [{"type": "button", "label": "Go", "tap": {"kind": "ui.openUrl", "url": "https://ha.example.com/?k=%24%7Bsecret:" + token}}]}},
+        ]
+        out = []
+        for el in cases:
+            tree, errs = V.validate(pack(el), use_schema=False, ci=True)
+            out.extend(errs)
+            if tree:
+                out.extend(V.warnings(tree))
+                out.extend(V.ci_errors(tree))
+        self.assertTrue(out)
+        leaked = [m for m in out if token in m]
+        self.assertFalse(leaked, leaked)
 
 
 class AppWidgetLevel(unittest.TestCase):
     """#298 NW-1: appWidget is feature level 5 (level 3 retired); a level-4 app (v1.0.0) skips it and keeps its cells."""
     def test_level_matches_phone(self):
         kt = (ROOT / "app/src/main/java/dev/nasawa/configlauncher/config/Elements.kt").read_text()
-        self.assertEqual(7, V.FEATURE_LEVEL)
-        self.assertEqual(7, V.FL_FETCH)
+        self.assertEqual(6, V.FEATURE_LEVEL)
         self.assertEqual(6, V.FL_CARDS_READOUT)
+        self.assertEqual(7, V.FL_FETCH)
         self.assertIn("const val FL_CARDS_READOUT = 6", kt)
         self.assertIn("const val FL_FETCH = 7", kt)
-        self.assertIn("const val FEATURE_LEVEL = FL_FETCH", kt)
+        self.assertIn("const val FEATURE_LEVEL = FL_CARDS_READOUT", kt)
         self.assertEqual(5, V.ELEMENT_TYPES["appWidget"].LEVEL)
         self.assertEqual({"titleBar", "card", "appWidget"}, set(V.ELEMENT_TYPES))
 

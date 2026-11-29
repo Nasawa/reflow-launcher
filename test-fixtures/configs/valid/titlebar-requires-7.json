@@ -76,57 +76,17 @@
   },
   "elements": [
     {
-      "id": "w-example",
-      "type": "card",
-      "requires": 7,
-      "page": "home",
-      "x": 0,
-      "y": 1,
-      "w": 4,
-      "h": 3,
-      "layouts": {
-        "2x1": [
-          {
-            "type": "metric",
-            "label": "Monitors",
-            "value": "{data:monitors.summary}"
-          }
-        ]
-      },
-      "capabilities": [
-        {
-          "kind": "data.file"
-        },
-        {
-          "kind": "net.fetch",
-          "origins": [
-            "https://ha.example.com"
-          ],
-          "secrets": [
-            "ha"
-          ]
+      "id": "t-main",
+      "type": "titleBar",
+      "anchor": "top",
+      "content": {
+        "slots": {
+          "center": "{page}"
         }
-      ],
-      "data": {
-        "staleAfter": "PT15M",
-        "sources": [
-          {
-            "name": "usage",
-            "url": "https://ha.example.com/x",
-            "auth": [
-              {
-                "secret": "ha",
-                "as": "header",
-                "name": "x-api-key"
-              },
-              {
-                "secret": "ha",
-                "as": "header",
-                "name": "X-Api-Key"
-              }
-            ]
-          }
-        ]
+      },
+      "requires": 7,
+      "future": {
+        "a": 1
       }
     }
   ]

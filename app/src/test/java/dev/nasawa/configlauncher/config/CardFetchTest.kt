@@ -12,14 +12,18 @@ import org.junit.Test
 class CardFetchTest {
     private fun doc(card: String) =
         """{"schemaVersion":1,"grid":{"columns":4,"rows":12},"pages":[{"id":"home","items":[]}],"elements":[$card]}"""
-    private fun ok(s: String) = (ConfigCodec.decode(s) as? ParseResult.Ok)?.config ?: error("invalid: ${(ConfigCodec.decode(s) as ParseResult.Invalid).errors}")
-    private fun errors(s: String) = (ConfigCodec.decode(s) as ParseResult.Invalid).errors
+    // Structure tests pass FL_FETCH: FEATURE_LEVEL stays at 6, so the default path skips a requires:7 card.
+    private fun ok(s: String, level: Int = Elements.FL_FETCH) =
+        (ConfigCodec.decode(s, featureLevel = level) as? ParseResult.Ok)?.config
+            ?: error("invalid: ${(ConfigCodec.decode(s, featureLevel = level) as ParseResult.Invalid).errors}")
+    private fun errors(s: String, level: Int = Elements.FL_FETCH) =
+        (ConfigCodec.decode(s, featureLevel = level) as ParseResult.Invalid).errors
     private fun card(sources: String, origins: String = """["https://ha.example.com"]""", secrets: String? = """["ha"]""", requires: Int = 7) =
         """{"id":"w-1","type":"card","requires":$requires,"page":"home","x":0,"y":0,"w":4,"h":3,"capabilities":[{"kind":"data.file"},{"kind":"net.fetch","origins":$origins${secrets?.let { ""","secrets":$it""" } ?: ""}}],"data":{"sources":$sources},"layouts":{"1x1":[{"type":"text","text":"hi"}]}}"""
     private fun src(extra: String = "", url: String = "https://ha.example.com/api/states/sensor.example_status") =
         """[{"name":"usage","url":"$url"$extra}]"""
-    private fun warnings(c: String) = Elements.warnings(ok(doc(c)))
-    private fun sourceWarnings(c: String) = Card.sourceWarnings(ok(doc(c)).elements!![0], "elements[0]")
+    private fun warnings(c: String, level: Int = Elements.FL_FETCH) = Elements.warnings(ok(doc(c), level), featureLevel = level)
+    private fun sourceWarnings(c: String) = Card.sourceWarnings(ok(doc(c)).elements!![0], "elements[0]")  // unused helper kept for readability
 
     @Test fun theHomeAssistantRecipeAndAQuerySecretAreValidWithNoWarnings() {
         val c = card("""[{"name":"usage","url":"https://ha.example.com/api/states/sensor.example_status","every":"PT5M","auth":[{"secret":"ha","as":"bearer"}]},
@@ -54,12 +58,22 @@ class CardFetchTest {
         assertEquals(listOf("elements[0].requires: a card that uses net.fetch or data.sources needs feature level 7 or higher"), errors(doc(card(src(), requires = 4))))
     }
 
-    @Test fun anOlderLauncherSkipsAFetchCardAndKeepsItsCells() {
-        val c = ok(doc(card(src())))
-        val skip = Elements.skip(c.elements!![0], featureLevel = 6)
-        assertEquals(Elements.Skip.TooNew(7), skip)
+    @Test fun aFetchCardIsRefusedAtTheAdvertisedLevelWithTheExistingCopy() {
+        val raw = doc(card(src()))
+        // Default FEATURE_LEVEL is 6: the card is not loaded and never fetched.
+        val atDefault = ConfigCodec.decode(raw)
+        assertTrue(atDefault is ParseResult.Ok)
+        val c = (atDefault as ParseResult.Ok).config
+        assertEquals(Elements.Skip.TooNew(7), Elements.skip(c.elements!![0]))
         assertEquals(listOf("elements[0] needs feature level 7, but this Reflow Launcher supports up to 6, so it was skipped. It stays in the file. Update the app to show it."),
-            Elements.warnings(c, featureLevel = 6))
+            Elements.warnings(c))
+        assertTrue(Elements.shown(c).isEmpty())
+        assertEquals(12, Elements.reserved(c, "home").size)  // 4x3 cells kept
+        // The same file parses fully at FL_FETCH: no skip, no errors, the source is usable.
+        val atSeven = ok(raw)
+        assertEquals(null, Elements.skip(atSeven.elements!![0], featureLevel = Elements.FL_FETCH))
+        assertEquals(emptyList<String>(), Elements.warnings(atSeven, featureLevel = Elements.FL_FETCH))
+        assertEquals(1, Card.usableSources(atSeven.elements!![0]).size)
     }
 
     @Test fun sourcesNeedANetFetchCapability() {
@@ -163,9 +177,47 @@ class CardFetchTest {
         assertEquals(emptyList<String>(), warnings(card(src(""","headers":{"X-Example":"application/json"}"""), secrets = null)))
     }
 
-    @Test fun headerValuesCannotCarryLineBreaks() {
-        assertEquals(listOf("elements[0].data.sources[0].headers[\"X-Example\"]: a header value can't contain line breaks or other control characters"),
-            errors(doc(card(src(""","headers":{"X-Example":"a\r\nX-Evil: 1"}"""), secrets = null))))
+    @Test fun aControlCharacterInAHeaderValueSkipsTheSource() {
+        val msg = "elements[0].data.sources[0].headers[\"X-Example\"]: a header value can't contain line breaks or other control characters, so this source was skipped."
+        // JSON text (escaped): U+0000–U+001F (tab included) and U+007F are skip class, like the other header-value faults.
+        for (jsonVal in listOf("a\\r\\nX-Evil: 1", "a\\t1", "a\\u00011", "a\\u007F1")) {
+            val c = card(src(""","headers":{"X-Example":"$jsonVal"}"""), secrets = null)
+            val decoded = ConfigCodec.decode(doc(c), featureLevel = Elements.FL_FETCH)
+            assertTrue(jsonVal, decoded is ParseResult.Ok)
+            assertEquals(jsonVal, listOf(msg), warnings(c))
+        }
+        val crlf = "a\\r\\n"
+        val both = """[{"name":"bad","url":"https://ha.example.com/x","headers":{"X-Example":"$crlf"}},{"name":"ok","url":"https://ha.example.com/y"}]"""
+        val cfg = ok(doc(card(both, secrets = null)))
+        assertEquals(listOf(msg), warnings(card(both, secrets = null)))
+        assertEquals(listOf("ok"), Card.usableSources(cfg.elements!![0]).map { (it["name"] as JsonPrimitive).content })
+    }
+
+    @Test fun collectionCapsRejectAtOneOverAndAcceptAtTheLimit() {
+        val eightOrigins = (0..7).joinToString(",", "[", "]") { "\"https://o$it.example.com\"" }
+        val nineOrigins = (0..8).joinToString(",", "[", "]") { "\"https://o$it.example.com\"" }
+        assertEquals(emptyList<String>(), warnings(card(src(url = "https://o0.example.com/x"), origins = eightOrigins, secrets = null)))
+        assertEquals(listOf("elements[0].capabilities[1].origins: has 9 entries, at most 8 allowed"),
+            errors(doc(card(src(url = "https://o0.example.com/x"), origins = nineOrigins, secrets = null))))
+        val eightSecrets = (0..7).joinToString(",", "[", "]") { "\"s-$it\"" }
+        val nineSecrets = (0..8).joinToString(",", "[", "]") { "\"s-$it\"" }
+        assertEquals(emptyList<String>(), warnings(card(src(""","auth":[{"secret":"s-0","as":"bearer"}]"""), secrets = eightSecrets)))
+        assertEquals(listOf("elements[0].capabilities[1].secrets: has 9 entries, at most 8 allowed"),
+            errors(doc(card(src(""","auth":[{"secret":"s-0","as":"bearer"}]"""), secrets = nineSecrets))))
+        val fourAuth = (0..3).joinToString(",", "[", "]") { """{"secret":"ha","as":"header","name":"X-A$it"}""" }
+        assertEquals(emptyList<String>(), warnings(card(src(""","auth":$fourAuth"""))))
+        val six = (0..5).joinToString(",", "[", "]") { """{"name":"s$it","url":"https://ha.example.com/x"}""" }
+        assertEquals(emptyList<String>(), warnings(card(six, secrets = null)))
+        assertEquals(listOf("elements[0].data.sources: needs at least 1 entries"), errors(doc(card("[]", secrets = null))))
+    }
+
+    @Test fun aRejectFaultBeatsASkipFault() {
+        // Secret not listed (reject) plus nine headers and a template (skip): the file is rejected.
+        val headers = (0..8).joinToString(",", "{", "}") { "\"X-H$it\":\"v\"" }
+        val c = card(src(""","auth":[{"secret":"ha","as":"bearer"}],"headers":$headers"""), secrets = """["other"]""")
+        val errs = errors(doc(c))
+        assertTrue(errs.toString(), errs.any { "isn't listed in the net.fetch capability's secrets" in it })
+        assertTrue(errs.toString(), errs.none { "skipped" in it })
     }
 
     @Test fun skippedSourcesAreNeverUsable() {
@@ -195,10 +247,62 @@ class CardFetchTest {
             assertTrue("a message repeats the value: $errs", errs.none { v in it })
         }
         // A secret name is a short lowercase name: a pasted token is not a legal name, so it can't ride in `secrets` or `auth`.
+        val nameless = "must be a secret name: lowercase letters, digits and hyphens, starting with a letter, up to 32 characters"
         val token = "Ghp_AbCdEf0123456789"
-        assertTrue(errors(doc(card(src(), secrets = """["$token"]"""))).isNotEmpty())
-        assertTrue(errors(doc(card(src(""","auth":[{"secret":"$token","as":"bearer"}]""")))).isNotEmpty())
-        assertTrue(errors(doc(card(src(""","auth":[{"secret":"${"a".repeat(33)}","as":"bearer"}]""")))).isNotEmpty())
+        for (pasted in listOf("haEXTRA", "ha_PASTED_TOKEN", "eyJhbGciOiJIUzI1NiJ9", token)) {
+            val inList = errors(doc(card(src(), secrets = """["$pasted"]""")))
+            val inAuth = errors(doc(card(src(""","auth":[{"secret":"$pasted","as":"bearer"}]"""))))
+            assertTrue(pasted, inList.single().endsWith(nameless))
+            assertTrue(pasted, inAuth.single().endsWith(nameless))
+            assertTrue("echoed $pasted in $inList $inAuth", inList.none { pasted in it } && inAuth.none { pasted in it })
+        }
+        val tooLong = errors(doc(card(src(""","auth":[{"secret":"${"a".repeat(33)}","as":"bearer"}]"""))))
+        assertTrue(tooLong.toString(), tooLong.none { "a".repeat(33) in it })
+    }
+
+    @Test fun aPercentEncodedSecretRefIsRefusedInUrlHeadersAndTaps() {
+        val enc = listOf("%24%7Bsecret:ha", "%24%7bsecret:ha", "\$%7Bsecret:ha", "%24{secret:ha")
+        val urlMsg = "elements[0].data.sources[0].url: the url must be a fixed address. Secrets go in auth, not in the url."
+        val hdrMsg = "elements[0].data.sources[0].headers[\"X-Example\"]: a header value must be fixed text. Secrets go in auth, not in headers, so this source was skipped."
+        val tapMsg = "elements[0].layouts.1x1[0].tap.url: a link can't use a secret."
+        for (ref in enc) {
+            assertEquals(ref, listOf(urlMsg), errors(doc(card(src(url = "https://ha.example.com/x?k=$ref")))))
+            assertEquals(ref, listOf(hdrMsg), warnings(card(src(""","headers":{"X-Example":"$ref"}"""))))
+            val link = """{"id":"w-1","type":"card","requires":7,"page":"home","x":0,"y":0,"w":4,"h":3,"capabilities":[{"kind":"ui.openUrl"}],
+                "layouts":{"1x1":[{"type":"button","label":"Go","tap":{"kind":"ui.openUrl","url":"https://ha.example.com/?k=$ref"}}]}}"""
+            assertEquals(ref, listOf(tapMsg), errors(doc(link)))
+        }
+    }
+
+    @Test fun noMessageEchoesATokenInAnyFetchNameOrReferenceField() {
+        // Must-fix: a token-looking value in every name or secret-reference field never appears in a warning, error or status line.
+        val token = "eyJhbGciOiJIUzI1NiJ9"
+        val cases = listOf(
+            card(src(), secrets = """["$token"]"""),
+            card(src(""","auth":[{"secret":"$token","as":"bearer"}]""")),
+            card("""[{"name":"$token","url":"https://ha.example.com/x"}]"""),
+            card(src(""","auth":[{"secret":"ha","as":"header","name":"$token"}]""")),
+            card(src(""","auth":[{"secret":"ha","as":"query","name":"$token"}]""")),
+            card(src(""","headers":{"$token":"x"}"""), secrets = null),
+            card(src(url = "https://ha.example.com/x?k=\${'$'}{secret:$token}")),
+            card(src(url = "https://ha.example.com/x?k=%24%7Bsecret:$token")),
+            card(src(""","headers":{"X-Example":"\${'$'}{secret:$token}"}""")),
+            card(src(""","headers":{"X-Example":"%24%7Bsecret:$token"}""")),
+            """{"id":"w-1","type":"card","requires":7,"page":"home","x":0,"y":0,"w":4,"h":3,"capabilities":[{"kind":"ui.openUrl"}],
+                "layouts":{"1x1":[{"type":"button","label":"Go","tap":{"kind":"ui.openUrl","url":"https://ha.example.com/?k=\${'$'}{secret:$token}"}}]}}""",
+            """{"id":"w-1","type":"card","requires":7,"page":"home","x":0,"y":0,"w":4,"h":3,"capabilities":[{"kind":"ui.openUrl"}],
+                "layouts":{"1x1":[{"type":"button","label":"Go","tap":{"kind":"ui.openUrl","url":"https://ha.example.com/?k=%24%7Bsecret:$token"}}]}}""",
+        )
+        val out = mutableListOf<String>()
+        for ((i, c) in cases.withIndex()) {
+            val raw = if (c.trimStart().startsWith("{")) doc(c) else doc(c)
+            when (val r = ConfigCodec.decode(raw, featureLevel = Elements.FL_FETCH)) {
+                is ParseResult.Invalid -> out += r.errors
+                is ParseResult.Ok -> out += Elements.warnings(r.config, featureLevel = Elements.FL_FETCH)
+            }
+        }
+        assertTrue("expected faults, got nothing", out.isNotEmpty())
+        assertTrue("token leaked in: $out", out.none { token in it })
     }
 
     @Test fun noWarningOrErrorRepeatsAHeaderValueOrUrlText() {
@@ -209,7 +313,7 @@ class CardFetchTest {
             addAll(warnings(card(src(""","headers":{"X-A":"${marker.repeat(100)}"}"""), secrets = null)))
             addAll(errors(doc(card(src(url = "https://ha.example.com/$marker/{data:x}")))))
             addAll(errors(doc(card(src(url = "https://ha.example.com/x?k=${'$'}{secret:$marker}")))))
-            addAll(errors(doc(card(src(""","headers":{"X-A":"$marker\r\n"}"""), secrets = null))))
+            addAll(warnings(card(src(""","headers":{"X-A":"$marker\r\n"}"""), secrets = null)))
         }
         assertTrue(all.isNotEmpty())
         assertTrue(all.toString(), all.none { marker in it })

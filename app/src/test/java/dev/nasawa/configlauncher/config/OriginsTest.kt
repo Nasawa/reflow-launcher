@@ -36,6 +36,18 @@ class OriginsTest {
         }
     }
 
+    @Test fun compressedAndExpandedIpv6AreOneOrigin() {
+        assertEquals("https://[::1]:443", Origins.canonical("https://[::1]"))
+        assertEquals(Origins.canonical("https://[::1]"), Origins.canonical("https://[0:0:0:0:0:0:0:1]"))
+        assertEquals(Origins.canonical("https://[2001:db8::1]"), Origins.canonical("https://[2001:0db8:0000:0000:0000:0000:0000:0001]"))
+        assertEquals("https://[2001:db8::1]:443", Origins.canonical("https://[2001:0db8:0000:0000:0000:0000:0000:0001]"))
+        assertEquals(Origins.canonical("https://[::ffff:192.0.2.1]"), Origins.canonical("https://[0:0:0:0:0:ffff:c000:201]"))
+        assertEquals("https://[::ffff:192.0.2.1]:443", Origins.canonical("https://[::ffff:192.0.2.1]"))
+        assertEquals(Origins.ofUrl("http://[FE80:0:0:0:0:0:0:1]:8123/x"), Origins.canonical("http://[fe80::1]:8123"))
+        assertNull(Origins.canonical("https://[::1%lo]"))
+        assertNull(Origins.canonical("https://[gggg::1]"))
+    }
+
     @Test fun aUrlWithUserinfoOrNoHostHasNoOrigin() {
         assertNull(Origins.ofUrl("https://user@ha.example/x"))
         assertNull(Origins.ofUrl("https://ha.example@evil.example/x"))

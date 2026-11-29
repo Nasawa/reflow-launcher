@@ -27,7 +27,6 @@ object SchemaCopy {
         "47a233cc9ab7cd4914a6f6c13a5a5d43c36d02899aa448e2fc7d359c83aa3a95",   // #360 M1 readout keys (FL_CARDS_READOUT = 6)
         "5b83a41fee39a38ae6ea678a26cec9869ee0076dc6ba69482dd5499e4b3446a6",   // #361 data.asOf
         "7ec382323b8fa75dbfa7901389b63d740348f2ce557a23bfd807cbe4df7a2059",   // #364 ui.openDrawer
-        "f2ff178f1a7c51fa440f291da1332af94871d08ee9351e8482a63e1061b4f5e8",   // #366 M2 net.fetch, data.sources, auth, headers (FL_FETCH = 7)
     )
 
     enum class Outcome { WROTE, UPDATED, UP_TO_DATE, USER_CHANGED, FAILED }

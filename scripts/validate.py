@@ -19,7 +19,7 @@ keys (sorted), LF, trailing newline, UTF-8 without BOM; the deprecated `unsorted
 Item order and unspecified keys like `grid` are kept as written; only a phone edit changes those.
 Stdlib only, plus optional `jsonschema`.
 """
-import argparse, json, math, pathlib, re, sys
+import argparse, ipaddress, json, math, pathlib, re, sys
 from urllib.parse import unquote_plus
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
@@ -39,7 +39,7 @@ MAX_ELEMENTS = 32
 MAX_OVERRIDES = 32
 FL_CARDS_READOUT = 6       # Elements.kt: M1 readout keys on card (#360 RW-1)
 FL_FETCH = 7               # Elements.kt: M2 keys on card: net.fetch, data.sources, auth, headers (#366 RW-7 schema step)
-FEATURE_LEVEL = FL_FETCH   # 1 = #79 container, 2 = title bar, 3 = retired, 4 = card, 5 = appWidget (#298), 6 = FL_CARDS_READOUT, 7 = FL_FETCH
+FEATURE_LEVEL = FL_CARDS_READOUT  # advertised level; stays at 6 until fetch can run. FL_FETCH (7) is assigned; tests may pass it to skip/warnings/validate
 ELEMENT_TYPES = {}         # known element types, name -> class (Elements.types); filled below the classes
 PLACEMENT = ("page", "x", "y", "w", "h")
 TYPE = re.compile(r"^[a-zA-Z][a-zA-Z0-9]{0,31}$")
@@ -65,7 +65,11 @@ def _origin_build(scheme, authority):
         if tail and not tail.startswith(":"):
             return None
         port_text = tail[1:] if tail else None
-        if not _ORIGIN_IPV6.fullmatch(host):
+        if "%" in host:
+            return None
+        try:
+            host = "[" + ipaddress.IPv6Address(host[1:-1]).compressed + "]"
+        except ValueError:
             return None
     else:
         raw_host, colon, rest = authority.partition(":")
@@ -279,7 +283,8 @@ def _cps(s):
 
 
 class Run:
-    def __init__(self):
+    def __init__(self, feature_level=None):
+        self.feature_level = FEATURE_LEVEL if feature_level is None else feature_level
         self.errors, self.ids, self.items, self.columns, self.rows = [], {}, 0, 4, 5
         self.page_cells = {}   # page id -> {(x, y): path}, for grid-placed elements (#79 Stage 1)
         self.singles = {}      # type -> path of the first shown element (one titleBar per file)
@@ -314,7 +319,7 @@ class Run:
             self.err(f"{path}.{k}", f"longer than {mx or MAX_STRING} characters")
         if _cps(s) < mn:
             self.err(f"{path}.{k}", "must not be empty")
-        if rx is not None and not rx.match(s):
+        if rx is not None and not rx.fullmatch(s):
             self.err(f"{path}.{k}", f'"{s}" is not valid')
         return s
 
@@ -405,7 +410,7 @@ class Run:
         t = self.str(o, "type", path, rx=TYPE)
         self.int(o, "requires", path, 1)
         self.placement(o, path)
-        if t is None or skip(o) is not None or t not in ELEMENT_TYPES:
+        if t is None or skip(o, self.feature_level) is not None or t not in ELEMENT_TYPES:
             return
         kind = ELEMENT_TYPES[t]
         if kind.SINGLE:
@@ -1677,7 +1682,7 @@ class Card:
     URL = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*)://([^/?#]*)")
     FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.(png|jpg|jpeg|webp)$")
     HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
-    SECRET_REF = re.compile(r"\$\{secret:|\{secret:")
+    SECRET_REF = re.compile(r"\$\{secret:|\{secret:|(?:\$|%24)(?:\{|%7[Bb])secret:")
     TOKEN = re.compile(r"\{(data|fetch):[^}]*}")
     SECRET_NAME = re.compile(r"[a-z][a-z0-9-]{0,31}")
     SOURCE_NAME = re.compile(r"[a-z][a-z0-9]{0,15}")
@@ -2003,8 +2008,10 @@ class Card:
             if so is None:
                 continue
             r.keys(so, sp, set(Card.SOURCE_KEYS), ["name", "url"], x_keys=False)
-            n = r.str(so, "name", sp, mx=16, rx=Card.SOURCE_NAME)
-            if n is not None:
+            n = r.str(so, "name", sp, mx=16)
+            if n is not None and not Card._full(Card.SOURCE_NAME, n):
+                r.err(f"{sp}.name", "must be a source name: lowercase letters and digits, starting with a letter, up to 16 characters")
+            elif n is not None:
                 if n in names:
                     r.err(f"{sp}.name", f'duplicate source name "{n}"')
                 names.add(n)
@@ -2041,8 +2048,10 @@ class Card:
         if ao is None:
             return
         r.keys(ao, ap, set(Card.AUTH_KEYS), ["secret", "as"], x_keys=False)
-        secret = r.str(ao, "secret", ap, mx=32, rx=Card.SECRET_NAME)
-        if secret is not None and Card._full(Card.SECRET_NAME, secret) and secret not in secrets:
+        secret = r.str(ao, "secret", ap, mx=32)
+        if secret is not None and not Card._full(Card.SECRET_NAME, secret):
+            r.err(f"{ap}.secret", "must be a secret name: lowercase letters, digits and hyphens, starting with a letter, up to 32 characters")
+        elif secret is not None and secret not in secrets:
             r.err(ap, f'secret "{secret}" isn\'t listed in the net.fetch capability\'s secrets.')
         how = r.str(ao, "as", ap)
         if how is not None and how not in Card.AUTH_AS:
@@ -2074,8 +2083,6 @@ class Card:
                 r.err(kp, f'header name "{k}" isn\'t allowed.')
             if not _is_str(v):
                 r.err(kp, "must be a string")
-            elif any((ord(ch) < 0x20 and ch != "\t") or ord(ch) == 0x7f for ch in v):
-                r.err(kp, "a header value can't contain line breaks or other control characters")
 
     @staticmethod
     def layouts(r, ls, path, caps):
@@ -2483,7 +2490,6 @@ class Card:
                 if isinstance(nodes, list):
                     for i, n in enumerate(nodes):
                         walk(n, f"{path}.layouts.{k}[{i}]")
-        out.extend(Card.source_warnings(o, path))
         return out
 
     # ---- M2 source rules (section 5): a conflict skips only that source; the rest of the card and the file still load ----
@@ -2531,6 +2537,8 @@ class Card:
                     out.append(f'{sp}.headers["{k}"]: the value is longer than 1 KB, so this source was skipped.')
                 if Card._has_template(v):
                     out.append(f'{sp}.headers["{k}"]: a header value must be fixed text. Secrets go in auth, not in headers, so this source was skipped.')
+                if any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in v):
+                    out.append(f'{sp}.headers["{k}"]: a header value can\'t contain line breaks or other control characters, so this source was skipped.')
         # Header names (bearer is Authorization) are compared case-insensitively across auth[] and headers; query names across auth[].
         header_sites, query_sites = {}, {}
         auth = so.get("auth") if isinstance(so.get("auth"), list) else []
@@ -2703,10 +2711,12 @@ def _requires(o):
     return int(v) if isinstance(v, Num) and v.is_int() else None
 
 
-def skip(o):
-    """Elements.skip: ("level", n) when requires > FEATURE_LEVEL, ("type", t) for an unknown type, else None."""
+def skip(o, feature_level=None):
+    """Elements.skip: ("level", n) when requires > feature_level, ("type", t) for an unknown type, else None."""
+    if feature_level is None:
+        feature_level = FEATURE_LEVEL
     r = _requires(o)
-    if r is not None and r > FEATURE_LEVEL:
+    if r is not None and r > feature_level:
         return ("level", r)
     t = o.get("type")
     if not _is_str(t):
@@ -2717,13 +2727,15 @@ def skip(o):
     return ("kind", k) if k is not None else None
 
 
-def warnings(tree):
+def warnings(tree, feature_level=None):
     """Elements.warnings (ux.md §15.1): never reject the file; the phone puts them in status.json `warnings`."""
+    if feature_level is None:
+        feature_level = FEATURE_LEVEL
     out, els = [], tree.get("elements") or []
     for i, e in enumerate(els):
-        s = skip(e)
+        s = skip(e, feature_level)
         if s and s[0] == "level":
-            out.append(f"elements[{i}] needs feature level {s[1]}, but this Reflow Launcher supports up to {FEATURE_LEVEL}, "
+            out.append(f"elements[{i}] needs feature level {s[1]}, but this Reflow Launcher supports up to {feature_level}, "
                        "so it was skipped. It stays in the file. Update the app to show it.")
         elif s and s[0] == "kind":
             out.append(f'elements[{i}]: capability kind "{s[1]}" isn\'t supported by this Reflow Launcher, so the widget was skipped. '
@@ -2733,7 +2745,7 @@ def warnings(tree):
         elif e.get("type") in ELEMENT_TYPES:
             out.extend(ELEMENT_TYPES[e["type"]].warnings(e, f"elements[{i}]"))
     ids = {e["id"] for e in els if _is_str(e.get("id"))}
-    by_id = {e["id"]: e for e in els if isinstance(e, dict) and not skip(e) and _is_str(e.get("id"))}
+    by_id = {e["id"]: e for e in els if isinstance(e, dict) and not skip(e, feature_level) and _is_str(e.get("id"))}
     for j, p in enumerate(tree["pages"]):
         for k, v in (p.get("overrides") or {}).items():
             if k not in ids:
@@ -2762,25 +2774,33 @@ def infos(tree):
 
 
 def ci_errors(tree):
-    """#137: the phone skips a card whose capability kind it doesn't know (a warning); CI calls it an error so agents
-    catch typos. Writers of a new kind bump the feature level and set requires instead."""
+    """Stricter than the phone: #137 unknown capability kind, and #366 per-source skip faults (a phone warning
+    that drops only that source). Writers of a new kind bump the feature level and set requires instead."""
     out = []
     for i, e in enumerate(tree.get("elements") or []):
-        s = skip(e) if isinstance(e, dict) else None
+        if not isinstance(e, dict):
+            continue
+        s = skip(e)
         if s and s[0] == "kind":
             j = next(j for j, c in enumerate(e["capabilities"]) if isinstance(c, dict) and c.get("kind") == s[1])
             out.append(f'elements[{i}].capabilities[{j}].kind: unknown capability "{s[1]}". '
                        "Use " + ", ".join(Card.KINDS) + ".")
+        elif s is None and e.get("type") == "card":
+            # Skip-class source faults: the phone warns and drops the source; CI fails with the same sentence.
+            out.extend(Card.source_warnings(e, f"elements[{i}]"))
     return out
 
 
-def validate(raw, use_schema=True, ci=None):
+def validate(raw, use_schema=True, ci=None, feature_level=None):
     """Returns (tree or None, errors). Semantic (phone) errors first, then schema-only findings. [ci] (default: with
-    the schema) adds the checks that are stricter than the phone (ci_errors)."""
+    the schema) adds the checks that are stricter than the phone (ci_errors). [feature_level] defaults to FEATURE_LEVEL
+    (6); pass FL_FETCH to apply the net.fetch / data.sources rules."""
+    if feature_level is None:
+        feature_level = FEATURE_LEVEL
     tree, errors = parse(raw)
     if errors:
         return tree, errors
-    r = Run()
+    r = Run(feature_level)
     r.root(tree)
     errors = r.errors
     _too_large(tree, "", errors)

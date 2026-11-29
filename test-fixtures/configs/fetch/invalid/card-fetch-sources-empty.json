@@ -109,18 +109,7 @@
       ],
       "data": {
         "staleAfter": "PT15M",
-        "sources": [
-          {
-            "name": "usage",
-            "url": "https://ha.example.com/x",
-            "auth": [
-              {
-                "secret": "ha",
-                "as": "header"
-              }
-            ]
-          }
-        ]
+        "sources": []
       }
     }
   ]

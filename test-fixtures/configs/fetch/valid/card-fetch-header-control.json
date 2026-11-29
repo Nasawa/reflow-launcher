@@ -101,9 +101,6 @@
           "kind": "net.fetch",
           "origins": [
             "https://ha.example.com"
-          ],
-          "secrets": [
-            "ha"
           ]
         }
       ],
@@ -113,13 +110,9 @@
           {
             "name": "usage",
             "url": "https://ha.example.com/x",
-            "auth": [
-              {
-                "secret": "ha",
-                "as": "header",
-                "name": "Cookie"
-              }
-            ]
+            "headers": {
+              "X-Example": "a\r\nX-Evil: 1"
+            }
           }
         ]
       }

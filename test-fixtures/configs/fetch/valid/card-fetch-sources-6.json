@@ -101,6 +101,9 @@
           "kind": "net.fetch",
           "origins": [
             "https://ha.example.com"
+          ],
+          "secrets": [
+            "ha"
           ]
         }
       ],
@@ -108,11 +111,70 @@
         "staleAfter": "PT15M",
         "sources": [
           {
-            "name": "usage",
-            "url": "https://ha.example.com/x",
-            "headers": {
-              "X-Name": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
-            }
+            "name": "s0",
+            "url": "https://ha.example.com/api/states/sensor.example_status",
+            "every": "PT5M",
+            "auth": [
+              {
+                "secret": "ha",
+                "as": "bearer"
+              }
+            ]
+          },
+          {
+            "name": "s1",
+            "url": "https://ha.example.com/api/states/sensor.example_status",
+            "every": "PT5M",
+            "auth": [
+              {
+                "secret": "ha",
+                "as": "bearer"
+              }
+            ]
+          },
+          {
+            "name": "s2",
+            "url": "https://ha.example.com/api/states/sensor.example_status",
+            "every": "PT5M",
+            "auth": [
+              {
+                "secret": "ha",
+                "as": "bearer"
+              }
+            ]
+          },
+          {
+            "name": "s3",
+            "url": "https://ha.example.com/api/states/sensor.example_status",
+            "every": "PT5M",
+            "auth": [
+              {
+                "secret": "ha",
+                "as": "bearer"
+              }
+            ]
+          },
+          {
+            "name": "s4",
+            "url": "https://ha.example.com/api/states/sensor.example_status",
+            "every": "PT5M",
+            "auth": [
+              {
+                "secret": "ha",
+                "as": "bearer"
+              }
+            ]
+          },
+          {
+            "name": "s5",
+            "url": "https://ha.example.com/api/states/sensor.example_status",
+            "every": "PT5M",
+            "auth": [
+              {
+                "secret": "ha",
+                "as": "bearer"
+              }
+            ]
           }
         ]
       }

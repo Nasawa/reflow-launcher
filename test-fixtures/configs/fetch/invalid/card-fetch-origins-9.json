@@ -78,7 +78,7 @@
     {
       "id": "w-example",
       "type": "card",
-      "requires": 6,
+      "requires": 7,
       "page": "home",
       "x": 0,
       "y": 1,
@@ -100,10 +100,15 @@
         {
           "kind": "net.fetch",
           "origins": [
-            "https://ha.example.com"
-          ],
-          "secrets": [
-            "ha"
+            "https://o0.example.com",
+            "https://o1.example.com",
+            "https://o2.example.com",
+            "https://o3.example.com",
+            "https://o4.example.com",
+            "https://o5.example.com",
+            "https://o6.example.com",
+            "https://o7.example.com",
+            "https://o8.example.com"
           ]
         }
       ],
@@ -112,14 +117,7 @@
         "sources": [
           {
             "name": "usage",
-            "url": "https://ha.example.com/api/states/sensor.example_status",
-            "every": "PT5M",
-            "auth": [
-              {
-                "secret": "ha",
-                "as": "bearer"
-              }
-            ]
+            "url": "https://o0.example.com/x"
           }
         ]
       }

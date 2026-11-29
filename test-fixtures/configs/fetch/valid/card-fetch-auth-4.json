@@ -101,6 +101,9 @@
           "kind": "net.fetch",
           "origins": [
             "https://ha.example.com"
+          ],
+          "secrets": [
+            "ha"
           ]
         }
       ],
@@ -110,9 +113,28 @@
           {
             "name": "usage",
             "url": "https://ha.example.com/x",
-            "headers": {
-              "HOST": "x"
-            }
+            "auth": [
+              {
+                "secret": "ha",
+                "as": "header",
+                "name": "X-A0"
+              },
+              {
+                "secret": "ha",
+                "as": "header",
+                "name": "X-A1"
+              },
+              {
+                "secret": "ha",
+                "as": "header",
+                "name": "X-A2"
+              },
+              {
+                "secret": "ha",
+                "as": "header",
+                "name": "X-A3"
+              }
+            ]
           }
         ]
       }

@@ -16,16 +16,20 @@ import kotlinx.serialization.json.JsonPrimitive
  * Feature level 1 was the container release (no element type). Level 2 adds the title bar ([TitleBar]). Level 3 is
  * retired, never used (native-widgets.md §2.1: a level is fixed when its feature merges). Level 4 adds the dashboard
  * `card` ([Card], #137). Level 5 adds the hosted `appWidget` ([AppWidget], #298). Level 6 ([FL_CARDS_READOUT], #360)
- * adds the M1 readout keys on `card`. Level 7 ([FL_FETCH], #366 RW-7 schema step) adds `net.fetch`, `secrets`,
- * `data.sources`, `auth` and `headers` on `card`; the fetch runtime is RW-8. `windowOverrides` takes the next free number
- * when it lands.
+ * adds the M1 readout keys on `card`. [FL_FETCH] (7, #366 RW-7 schema step) is the level for `net.fetch`, `secrets`,
+ * `data.sources`, `auth` and `headers` on `card`. The parser and schema already know those keys; [FEATURE_LEVEL] stays
+ * at [FL_CARDS_READOUT] until the last of the fetch runtime (RW-8 / #368), consent (RW-10 / #370) and the secret store
+ * lands, so a release never advertises 7. A card with `requires` 7 is skipped with the usual "needs a newer version"
+ * warning and never shown. Tests may pass [FL_FETCH] to [skip], [warnings] or [ConfigCodec.decode] to exercise the
+ * rules. The fetch runtime is RW-8. `windowOverrides` takes the next free number when it lands.
  */
 object Elements {
     /** M1 readout keys on `card` (#360 RW-1). The next free integer when this merged. */
     const val FL_CARDS_READOUT = 6
     /** M2 keys on `card`: `net.fetch`, `data.sources`, `auth`, `headers` (reflow-widgets.md §3 C9, #366). Greater than [FL_CARDS_READOUT]. */
     const val FL_FETCH = 7
-    const val FEATURE_LEVEL = FL_FETCH
+    /** Advertised level of this release. Stays at [FL_CARDS_READOUT] until fetch can actually run. */
+    const val FEATURE_LEVEL = FL_CARDS_READOUT
     val TYPE = Regex("^[a-zA-Z][a-zA-Z0-9]{0,31}$")
     /** Grid-placement base block (docs/research/widgets.md §5.1). An element has these or `anchor`, never both. */
     val PLACEMENT = listOf("page", "x", "y", "w", "h")

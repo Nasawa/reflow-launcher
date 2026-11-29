@@ -56,7 +56,7 @@ class CardsLiveTest {
 
     @Test fun aSkippedCardIsStillTheUpdateTile() {
         val c = cfg(doc(card(id = "w-new", requires = 9, extra = """"title":"Future","future":1,"""), card(id = "w-live", y = 2)))
-        assertEquals(7, Elements.FEATURE_LEVEL)
+        assertEquals(6, Elements.FEATURE_LEVEL)
         assertTrue(Elements.skip(c.elements!![0]) is Elements.Skip.TooNew)
         val s = ConsentStore(tmp.newFolder(), clock = { 42L })
         s.settle(c)

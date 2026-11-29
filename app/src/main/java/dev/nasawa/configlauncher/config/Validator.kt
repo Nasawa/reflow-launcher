@@ -13,7 +13,8 @@ object Validator {
     private val CLS = Regex("^[A-Za-z0-9_.$]+$")
     private val CATEGORIES = setOf("game", "audio", "video", "image", "social", "news", "maps", "productivity", "accessibility", "undefined")
 
-    fun validate(root: JsonElement): List<String> = Run().apply { root(root); tooLarge(root, "") }.errors
+    fun validate(root: JsonElement, featureLevel: Int = Elements.FEATURE_LEVEL): List<String> =
+        Run(featureLevel).apply { root(root); tooLarge(root, "") }.errors
 
     /**
      * #113: a number outside the Double range anywhere (x- keys included) is an error. The rule came from the writer,
@@ -42,7 +43,7 @@ object Validator {
         fun arr(o: JsonObject, k: String, path: String, max: Int? = null, min: Int = 0): JsonArray?
     }
 
-    private class Run : Checks {
+    private class Run(val featureLevel: Int = Elements.FEATURE_LEVEL) : Checks {
         val errors = mutableListOf<String>()
         val ids = mutableMapOf<String, String>()
         var itemCount = 0
@@ -148,7 +149,7 @@ object Validator {
             int(o, "requires", path, 1)
             placement(o, path)
             if (type == null) return
-            val t = Elements.typeOf(o) ?: return
+            val t = Elements.typeOf(o, featureLevel) ?: return
             if (t.single) singles[t.name]?.let { err(path, "only one ${t.name} is allowed ($it is already one).") } ?: singles.put(t.name, path)
             t.validate(o, path, this)
             (o["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.let { shownIds.putIfAbsent(it, t) }

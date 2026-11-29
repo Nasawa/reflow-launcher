@@ -69,7 +69,7 @@ object Card : Elements.ElementType {
     private val FILE = Regex("^[A-Za-z0-9][A-Za-z0-9._-]*\\.(png|jpg|jpeg|webp)$")
     private val HEX = Regex("^#[0-9A-Fa-f]{6}$")
     /** Leftover secret-reference syntax (reflow-widgets.md §5 / §5.1). Auth-based checks are #366. */
-    private val SECRET_REF = Regex("\\\$\\{secret:|\\{secret:")
+    private val SECRET_REF = Regex("\\\$\\{secret:|\\{secret:|(?:\\\$|%24)(?:\\{|%7[Bb])secret:")
     private val TOKEN = Regex("\\{(data|fetch):[^}]*\\}")
     val SECRET_NAME = Regex("^[a-z][a-z0-9-]{0,31}$")
     val SOURCE_NAME = Regex("^[a-z][a-z0-9]{0,15}$")
@@ -293,7 +293,9 @@ object Card : Elements.ElementType {
             val sp = "$path.sources[$i]"
             val so = c.obj(e, sp) ?: return@forEachIndexed
             c.keys(so, sp, SOURCE_KEYS.toSet(), setOf("name", "url"), xKeys = false)
-            c.str(so, "name", sp, max = 16, re = SOURCE_NAME)?.let { if (!names.add(it)) c.err("$sp.name", "duplicate source name \"$it\"") }
+            val srcName = c.str(so, "name", sp, max = 16)
+            if (srcName != null && !SOURCE_NAME.matches(srcName)) c.err("$sp.name", "must be a source name: lowercase letters and digits, starting with a letter, up to 16 characters")
+            else if (srcName != null && !names.add(srcName)) c.err("$sp.name", "duplicate source name \"$srcName\"")
             c.str(so, "url", sp, max = MAX_URL, min = 1)?.let { sourceUrl(it, "$sp.url", caps, c) }
             c.str(so, "every", sp, max = 32, re = DURATION)
             c.arr(so, "auth", sp, max = MAX_AUTH)?.forEachIndexed { j, a -> auth(a, "$sp.auth[$j]", caps, c) }
@@ -311,8 +313,10 @@ object Card : Elements.ElementType {
     private fun auth(e: JsonElement, ap: String, caps: Caps, c: Validator.Checks) {
         val ao = c.obj(e, ap) ?: return
         c.keys(ao, ap, AUTH_KEYS.toSet(), setOf("secret", "as"), xKeys = false)
-        val secret = c.str(ao, "secret", ap, max = 32, re = SECRET_NAME)
-        if (secret != null && SECRET_NAME.matches(secret) && secret !in caps.secrets)
+        val secret = c.str(ao, "secret", ap, max = 32)
+        if (secret != null && !SECRET_NAME.matches(secret))
+            c.err("$ap.secret", "must be a secret name: lowercase letters, digits and hyphens, starting with a letter, up to 32 characters")
+        else if (secret != null && secret !in caps.secrets)
             c.err(ap, "secret \"$secret\" isn't listed in the net.fetch capability's secrets.")
         val how = c.str(ao, "as", ap)
         if (how != null && how !in AUTH_AS) { c.err("$ap.as", "must be bearer, header or query"); return }
@@ -336,7 +340,6 @@ object Card : Elements.ElementType {
             else if (reservedHeader(k)) c.err(kp, "header name \"$k\" isn't allowed.")
             val s = (v as? JsonPrimitive)?.takeIf { it.isString }?.content
             if (s == null) c.err(kp, "must be a string")
-            else if (s.any { it.code < 0x20 && it != '\t' || it.code == 0x7f }) c.err(kp, "a header value can't contain line breaks or other control characters")
         }
     }
 
@@ -665,6 +668,7 @@ object Card : Elements.ElementType {
                 val s = (v as? JsonPrimitive)?.takeIf { it.isString }?.content ?: continue
                 if (s.toByteArray(Charsets.UTF_8).size > MAX_HEADER_BYTES) out += "$sp.headers[\"$k\"]: the value is longer than 1 KB, so this source was skipped."
                 if (hasTemplate(s)) out += "$sp.headers[\"$k\"]: a header value must be fixed text. Secrets go in auth, not in headers, so this source was skipped."
+                if (s.any { it.code < 0x20 || it.code == 0x7f }) out += "$sp.headers[\"$k\"]: a header value can't contain line breaks or other control characters, so this source was skipped."
             }
         }
         // Header names (bearer is Authorization) are compared case-insensitively across auth[] and headers; query names across auth[].
