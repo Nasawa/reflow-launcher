@@ -81,7 +81,7 @@ Responsive: up to 3 `layouts` keyed by `"WxH"` with a **lowercase** `x` (e.g. `"
 - Why: prevents cross-widget reads by construction (confused deputy); agents cannot point card A at card B's file.
 - Size cap (proposal): 256 KiB per file; UTF-8 JSON only.
 - Agent writes → phone polls / reload (same spirit as `launcher.json`; exact interval later).
-- Root may include `updatedAt` (ISO-8601). Element may set `staleAfter` (ISO-8601 duration).
+- Root may include `updatedAt` (ISO-8601). Element may set `staleAfter` (ISO-8601 duration, at most `P30D`; a larger or overflowing value is the same load error as an unparseable one).
 
 ### Opt-in HTTPS fetch (stage after local)
 
