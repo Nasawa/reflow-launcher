@@ -223,7 +223,7 @@ Enforcement: runtime can only perform APIs listed in the **approved** manifest f
 
 Today §1: **No INTERNET** — launcher never fetches; security property against malicious config exfiltration.
 
-**Decided (Q-C1, Christopher 2026-10-19):** add `INTERNET` to the APK for **stage 5** (fetch runtime) only. He assumes it is necessary for `net.fetch`. Real control remains per-widget `net.fetch` approval (origin pins, no cookies, private-IP deny by default). Isolate fetch behind a feature flag / `requires`.
+**Decided (Q-C1, Christopher 2026-10-19):** add `INTERNET` to the APK for **stage 5** (fetch runtime) only. (`INTERNET` arrives with the #370 level-7 bump, not with the RW-8 runtime; reflow-widgets.md §6.5 and RW-8.) He assumes it is necessary for `net.fetch`. Real control remains per-widget `net.fetch` approval (origin pins, no cookies, private-IP deny by default). Isolate fetch behind a feature flag / `requires`.
 
 | Path | Needs our INTERNET? |
 |---|---|
@@ -294,7 +294,7 @@ Honest holes in "local files + opt-in URL fetch + per-widget manifest":
 
 ### Product answers — product answers landed (2026-10-19)
 
-- **Q-C1:** *(decided)* **Yes** — APK `INTERNET` for stage 5, gated by per-widget `net.fetch` approval; assumed necessary for fetch.
+- **Q-C1:** *(decided)* **Yes** (it arrives with the #370 level-7 bump) — APK `INTERNET` for stage 5, gated by per-widget `net.fetch` approval; assumed necessary for fetch.
 - **Q-C2:** *(decided)* **Yes** — ship dynamic widgets **local-data-only** first (stage 3); fetch in a later release.
 - **Q-C3:** *(decided)* **Yes** — users own what they knowingly approve; explicit per-origin allow including private/`http://`; clear prompt labelling. Consent/disclosure copy must note that http is less secure, that some local setups make https difficult for little gain, and that the user is responsible for their approvals.
 - **Q-C4:** *(decided)* **Keep** `author` as optional/recommended (cheap quote signal). If omitted, **hide** it — do not crash or show empty chrome.
