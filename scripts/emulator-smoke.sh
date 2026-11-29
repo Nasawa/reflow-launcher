@@ -16,7 +16,7 @@ mkdir -p smoke
 #   cold starts, with no assertion in the log: the job exited 255 on the first adb call after the loop).
 #   Each such call is retried up to SMOKE_ADB_TRIES (default 3) times, after `adb wait-for-device`, and the exit
 #   code and device state of every failed try are printed. If it still fails, the script exits with the adb code.
-#   Every wait on adb is bounded by `timeout 30`, so a dead adb server can't hang the job.
+#   Every wait on adb is bounded by `timeout 30` (the seed pushes and shell by SMOKE_SEED_TIMEOUT, default 60), so a dead adb server can't hang the job.
 # - If a try that wrote to OUT failed, the (partial) output is still searched for a crash: that is a TEST FAILURE,
 #   never INFRA, and is not retried.
 # - Before every cold start the package manager must answer `pm path` (the API 36 image restarted system_server in
@@ -69,11 +69,14 @@ cat > smoke/settings.xml <<'J'
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <map><boolean name="appOnly" value="true" /></map>
 J
+# Every adb call of the seed is bounded, as the reinstall is: an adb that has gone quiet (the API 36 image) must not hang the job
+# here, in the middle of a reseed. A timeout is exit 124, which is INFRA like any other adb loss (the seed is read back at the end).
+SMOKE_SEED_TIMEOUT="${SMOKE_SEED_TIMEOUT:-60}"
 seed() {
-  for f in launcher.json settings.xml; do adb push "smoke/$f" "/data/local/tmp/$f" >/dev/null; done
-  adb shell "run-as $PKG sh -c 'mkdir -p files/config/source shared_prefs && cp /data/local/tmp/launcher.json files/config/source/launcher.json && cp /data/local/tmp/settings.xml shared_prefs/settings.xml'"
+  for f in launcher.json settings.xml; do timeout "$SMOKE_SEED_TIMEOUT" adb push "smoke/$f" "/data/local/tmp/$f" >/dev/null || return $?; done
+  timeout "$SMOKE_SEED_TIMEOUT" adb shell "run-as $PKG sh -c 'mkdir -p files/config/source shared_prefs && cp /data/local/tmp/launcher.json files/config/source/launcher.json && cp /data/local/tmp/settings.xml shared_prefs/settings.xml'"
 }
-seed
+seed || { rc=$?; echo "INFRA: seeding $PKG failed (exit $rc)" >&2; exit "$rc"; }
 
 # The framework is up and the package manager knows $PKG. If boot finished but the package is gone (a restarted
 # system_server, a dropped install), put the APK and the seed back. 0 = ready, 1 = not ready after the waits.
@@ -89,7 +92,7 @@ device_ready() {
       reinstalled=1
       echo "INFRA: package $PKG is not known to the package manager after $k checks; reinstalling it and the seed" >&2
       timeout 120 adb install -r app/build/outputs/apk/debug/*.apk > smoke/reinstall.txt 2>&1 || true
-      grep -q "^Success" smoke/reinstall.txt && { seed || true; }
+      if grep -q "^Success" smoke/reinstall.txt; then seed || echo "INFRA: reseeding after the reinstall failed (exit $?); the seed is checked again at the end" >&2; fi
     fi
     sleep 2
   done
