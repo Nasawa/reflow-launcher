@@ -350,7 +350,7 @@
     <string name="reload_a11y_same">No new data</string>
     <!-- #369 RW-9 (Pragma, final): the plain snackbar (no action) when a refresh of a card's fetched data is refused. -->
     <string name="reload_too_soon">Just refreshed. Try again in a few seconds.</string>
-    <string name="reload_hour_cap">Refresh limit reached for this hour. Try again later.</string>
+    <string name="reload_hour_cap">Refresh limit reached. Try again later.</string>
     <string name="reload_action_a11y">Reload data</string>
     <string name="widget_action_reload">Reload data</string>
     <string name="tap_link_blocked">This link isn\'t allowed for this widget.</string>

@@ -84,10 +84,11 @@ object FetchWarnings {
 
     /**
      * The origin has had 60 fetches start in the last hour, so fetching from it pauses until the oldest one is more than an hour old. The 60 an hour
-     * is a rolling window (the last 3 600 000 ms), so the sentence says "in the last hour". (The load-time `every` warning is [dev.nasawa.configlauncher.config.Card].)
+     * is a rolling window (the last 3 600 000 ms) and counts every start, so the sentence says "in the last hour" and "the oldest of those" (Pragma's revision,
+     * 2026-11-29 15:57). (The load-time `every` warning is [dev.nasawa.configlauncher.config.Card].)
      */
     fun budgetReached(sourcePath: String, origin: String) =
-        """$sourcePath: "${shown(origin)}" was fetched 60 times in the last hour, so fetching from it pauses until the hour is up. Use a longer every on the sources that fetch from this site."""
+        """$sourcePath: "${shown(origin)}" was asked for data 60 times in the last hour, so fetching from it pauses until the oldest of those is an hour old. Use a longer every on the sources that fetch from this site."""
 
     sealed interface Why {
         data class Status(val code: Int) : Why

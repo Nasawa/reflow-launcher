@@ -51,8 +51,8 @@ object WidgetData {
         try { OffsetDateTime.parse(it).toInstant().toEpochMilli() } catch (_: Exception) { null }
     }
 
-    /** The longest `every` the default `staleAfter` reads (30 days, the validator's cap). */
-    private const val MAX_EVERY_MS = 30L * 86_400_000
+    /** The longest `every` the default `staleAfter` reads: the parser's own cap ([Card.MAX_DURATION_MS], 30 days), which [Card.durationMs] already enforces. */
+    private const val MAX_EVERY_MS = Card.MAX_DURATION_MS
 
     /**
      * `data.staleAfter` (`PnDTnHnMnS`, the [Card.DURATION] subset) in ms. Unset: **2x the smallest `every`** of the card's used sources (the interval the scheduler really
