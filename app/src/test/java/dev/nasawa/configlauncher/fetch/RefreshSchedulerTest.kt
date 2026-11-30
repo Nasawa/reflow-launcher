@@ -323,6 +323,55 @@ class RefreshSchedulerTest {
         assertTrue(w.calls.none { it.req.url.endsWith("/a") && it !== w.calls[0] })
     }
 
+    @Test fun aWaitFromTheNewerRunFreesTheGapAndTheNewestHourlySlotNotTheOldestOnes() {
+        // a starts at 0, b at 5000, and it is b (the NEWER run) that answers Wait at 6000. Its start goes, a's stays, so the gap is measured from a (0), and c may start at once.
+        val w = World(); w.sched.setSources(listOf(source("a"), source("b"), source("c")))
+        w.open(); w.advance(5_000); assertEquals(2, w.calls.size)
+        w.advance(1_000)
+        w.calls[1].done(Outcome.Wait(Waiting.SecretMissing, "w: needs a secret"))
+        assertEquals("a's start is 6 s old, so c starts now; removing the OLDEST start would have held it until 10000", 3, w.calls.size)
+        assertEquals(1_006_000L, w.calls[2].at)
+        assertEquals("c", w.calls[2].req.url.substringAfterLast('/'))
+    }
+
+    @Test fun aWaitOnTheNewestHourlyStartLeavesTheOldestStartCountingUntilItsOwnHourIsUp() {
+        // Three sources on one origin; the origin's 60th start answers Wait. Its start is refunded (59 count) and the FIRST start still expires an hour after it began.
+        // Refunding the oldest instead would leave the newest and the 5 s start counting, one slot short an hour on.
+        val w = World(); w.sched.setSources(listOf(source("a", every = 10 * hour), source("b", id = "w2", n = 1, every = 10 * hour), source("c", id = "w3", n = 2, every = 10 * hour)))
+        val t0 = w.now
+        w.open(); w.advance(5_000); w.ok(0); w.advance(5_000); assertEquals(3, w.calls.size); w.ok(1); w.ok(2)       // two in flight per origin at most, so a answers before c starts
+        var n = 3
+        while (n < 59) { w.advance(10_000); assertEquals(Reload.Started(1), w.sched.reload("w1")); w.ok(w.calls.size - 1); n++ }
+        assertEquals(59, w.calls.size)
+        w.advance(10_000); assertEquals(Reload.Started(1), w.sched.reload("w2")); assertEquals(60, w.calls.size)
+        w.calls[59].done(Outcome.Wait(Waiting.SecretMissing, "w: needs a secret"))                 // the newest start is refunded: 59 counted
+        w.advance(t0 + hour - w.now)                                                              // the very moment the first start (t0) is an hour old
+        assertEquals("two slots now: 59 minus the expired first", Reload.Started(1), w.sched.reload("w1"))
+        w.ok(w.calls.size - 1)
+        assertEquals("and the second", Reload.Started(1), w.sched.reload("w3"))
+    }
+
+    @Test fun aCancelledOrInertFetchStaysOffTheHourlyCountAndTheGap() {
+        // Gap: a starts at 0 and is cancelled at 1000; c (same origin) starts at once, not at 5000.
+        val g = World(); g.sched.setSources(listOf(source("a"), source("c")))
+        g.open(); assertEquals(1, g.calls.size)
+        g.advance(1_000); g.calls[0].done(Outcome.Cancelled)
+        assertEquals("the cancelled start doesn't hold the 5 s gap", 2, g.calls.size); assertEquals(1_001_000L, g.calls[1].at)
+        val i = World(); i.sched.setSources(listOf(source("a"), source("c")))
+        i.open(); i.advance(1_000); i.calls[0].done(Outcome.Inert)
+        assertEquals("nor does an inert one", 2, i.calls.size); assertEquals(1_001_000L, i.calls[1].at)
+        // Count: far more than 60 manual refreshes inside an hour, every one cancelled or inert, are never refused as AtCap.
+        val w = World(); w.sched.setSources(listOf(source("a", every = 10 * hour))); w.open()
+        w.calls[0].done(Outcome.Cancelled)
+        repeat(100) { k ->
+            w.advance(10_000)
+            assertEquals("refresh ${k + 1} inside the hour", Reload.Started(1), w.sched.reload("w1"))
+            w.calls.last().done(if (k % 2 == 0) Outcome.Cancelled else Outcome.Inert)
+        }
+        assertTrue("about 17 minutes of fake time, well inside one hour", w.now - 1_000_000L < hour)
+        assertEquals(101, w.calls.size)
+    }
+
     // ---- waiting sources ----
 
     @Test fun aRejectedOrWaitingSourceDoesNotFetchOrClimbTheLadderUntilUnblocked() {
@@ -660,11 +709,12 @@ class RefreshSchedulerTest {
         val hits = mutableListOf<String>()
         for (f in files) {
             var inBlock = false
+            val scan = CodeScan()
             f.readLines().forEachIndexed { i, raw ->
                 var line = raw
                 if (inBlock) { if ("*/" in line) { inBlock = false; line = line.substringAfter("*/") } else line = "" }
                 while ("/*" in line) { val rest = line.substringAfter("/*"); if ("*/" in rest) line = line.substringBefore("/*") + rest.substringAfter("*/") else { line = line.substringBefore("/*"); inBlock = true } }
-                line = line.substringBefore("//")
+                line = scan.code(line)
                 for (w in words) if (line.contains(w)) {
                     val allowed = w == "AlarmManager" && f.name == "AmbientSources.kt" && readOnlyAlarm.any { line.contains(it) }
                     if (!allowed) hits += "${f.relativeTo(root)}:${i + 1}: $w"
@@ -682,10 +732,10 @@ class RefreshSchedulerTest {
         val files = listOf("RefreshScheduler.kt", "SourcePlan.kt", "RefreshGates.kt").map { java.io.File(root, it) } + java.io.File(root, "../ui/AndroidRefreshPlatform.kt")
         assertTrue(files.all { it.isFile })
         val hits = mutableListOf<String>()
-        for (f in files) f.readLines().forEachIndexed { i, raw ->
-            val line = raw.substringBefore("//").let { if (it.trimStart().startsWith("*") || it.trimStart().startsWith("/**")) "" else it }
+        for (f in files) CodeScan().let { scan -> f.readLines().forEachIndexed { i, raw ->
+            val line = scan.code(raw).let { if (it.trimStart().startsWith("*") || it.trimStart().startsWith("/**")) "" else it }
             for (w in listOf("AlarmManager", "JobScheduler", "WorkManager", "JobService", "startForeground", ": Service(", "startService", "bindService", "extends Service", "PendingIntent", "WakeLock", "setExact", "setAlarmClock")) if (line.contains(w)) hits += "${f.name}:${i + 1}: $w"
-        }
+        } }
         assertEquals(emptyList<String>(), hits)
         val manifest = java.io.File(System.getProperty("repoRoot")!!, "app/src/main/AndroidManifest.xml").readText()
         assertFalse(manifest.contains("<service")); assertFalse(manifest.contains("WAKE_LOCK")); assertFalse(manifest.contains("SCHEDULE_EXACT_ALARM")); assertFalse(manifest.contains("RECEIVE_BOOT_COMPLETED"))
