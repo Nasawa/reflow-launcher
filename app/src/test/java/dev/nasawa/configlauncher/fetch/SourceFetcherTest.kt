@@ -96,6 +96,64 @@ class SourceFetcherTest {
         }
     }
 
+    // ---- RW-10 nits (Grace, #405): BOM, nested tokens, JSON whitespace only ----
+
+    private fun answer(body: ByteArray): Outcome {
+        val s = server { TestServer.response(200, body) }
+        return fetcher().fetch(req("http://ha.lan:${s.port}/x"))
+    }
+    private val bom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
+    private val nbsp = byteArrayOf(0xC2.toByte(), 0xA0.toByte())
+
+    @Test fun aLeadingByteOrderMarkIsIgnoredAndTheObjectAfterItIsTheAnswer() {
+        val d = answer(bom + """{"a":1}""".toByteArray()) as Outcome.Data
+        assertEquals("""{"a":1}""", d.json.toString())
+        assertTrue("the body keeps its bytes for the same-body check", d.body.size == 10)
+        assertTrue(answer(bom + " \n\t\r{}".toByteArray()) is Outcome.Data)
+    }
+    @Test fun aByteOrderMarkInFrontOfAnArrayAScalarOrNothingKeepsItsOwnFailure() {
+        fun why(b: ByteArray) = (answer(b) as Outcome.Failed).warning.substringAfter("the answer from \"http://ha.lan:").substringAfter("\" ")
+        val arr = why(bom + "[1]".toByteArray()); val sc = why(bom + "42".toByteArray()); val none = why(bom); val two = why(bom + bom + "{}".toByteArray())
+        assertTrue(arr, arr.startsWith("was a JSON array")); assertTrue(sc, sc.startsWith("wasn't a JSON object")); assertTrue(none, none.startsWith("wasn't valid JSON"))
+        assertTrue("only one BOM is dropped: a second is not JSON", two.startsWith("wasn't valid JSON"))
+        assertTrue("a BOM in the middle is not JSON", (answer("{\"a\":".toByteArray() + bom + "1}".toByteArray()) as Outcome.Failed).warning.contains("wasn't valid JSON"))
+    }
+
+    @Test fun aBareTokenAtAnyDepthFailsTheFetchAsNotJsonAndNeverReachesTheCard() {
+        val bad = listOf("""{"a":nope}""", """{"a":NaN}""", """{"a":-NaN}""", """{"a":Infinity}""", """{"a":-Infinity}""", """{"a":[1,NaN]}""", """{"a":{"b":{"c":yes}}}""",
+            """{"a":undefined}""", """{"a":01}""", """{"a":.5}""", """{"a":1.}""", """{"a":+1}""", """{"a":0x10}""", """{"a":'x'}""", """{"a":True}""", """{"a":NULL}""",
+            """{"NaN":nope}""", """[{"a":NaN}]""", """{"a":1,"b":2 x}""")
+        for (b in bad) {
+            val r = answer(b.toByteArray())
+            assertTrue("$b gave $r", r is Outcome.Failed && r.why == Failure.BadAnswer)
+            assertTrue("$b: ${(r as Outcome.Failed).warning}", r.warning.contains("wasn't valid JSON"))
+        }
+    }
+    @Test fun theWordsInsideStringsAndRealNumbersAndLiteralsAtDepthStillParse() {
+        val good = """{"a":"NaN","b":"nope","c":[1,-2.5e3,0,true,false,null,{"d":"Infinity","e":1E+2}],"f":{"g":{"h":-0.0}}}"""
+        val d = answer(good.toByteArray()) as Outcome.Data
+        assertEquals(good, d.json.toString())
+        // Not the file rules: a duplicate key, a deep nest and an escaped NUL are not what this check is about.
+        assertTrue(answer("""{"a":1,"a":2}""".toByteArray()) is Outcome.Data)
+        assertTrue(answer("""{"a":"x\u0000y"}""".toByteArray()) is Outcome.Data)
+        assertTrue(answer(("[".repeat(60) + "]".repeat(60)).let { """{"a":$it}""" }.toByteArray()) is Outcome.Data)
+    }
+
+    @Test fun aNoBreakSpaceBeforeAScalarIsNotJsonAndOnlyJsonWhitespaceIsTrimmed() {
+        fun failure(b: ByteArray) = (answer(b) as Outcome.Failed).warning.substringAfter("\" ")
+        val sp = nbsp + "42".toByteArray()
+        assertTrue(failure(sp), failure(sp).startsWith("wasn't valid JSON"))
+        assertTrue(failure("42".toByteArray() + nbsp).startsWith("wasn't valid JSON"))
+        assertTrue(failure(nbsp + "{}".toByteArray()).startsWith("wasn't valid JSON"))
+        assertTrue(failure("""{"a":""".toByteArray() + nbsp + "42}".toByteArray()).startsWith("wasn't valid JSON"))
+        for (ws in listOf("\u2003", "\u000B", "\u000C", "\u0085", "\u3000", "\u200B")) {
+            assertTrue("$ws", failure((ws + "42").toByteArray()).startsWith("wasn't valid JSON"))
+        }
+        // Space, tab, LF and CR are the JSON whitespace: a number around them is a number (so not an object), and an object around them is an answer.
+        assertTrue(failure(" \t\r\n42\r\n\t ".toByteArray()).startsWith("wasn't a JSON object"))
+        assertTrue(answer(" \t\r\n{\"a\":1}\r\n\t ".toByteArray()) is Outcome.Data)
+    }
+
     @Test fun aTooLargeAnswerAndAStatusAreFailuresWithTheirOwnReason() {
         val s = server { q -> if (q.target == "/big") TestServer.response(200, ByteArray(FetchClient.MAX_BODY + 1)) else TestServer.response(503, "x", reason = "Busy") }
         val big = "http://ha.lan:${s.port}/big"; val st = "http://ha.lan:${s.port}/st"
