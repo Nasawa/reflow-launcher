@@ -48,13 +48,34 @@ object CardChrome {
             if (spec.headerKey && spec.h > 1 && headerFits) Surface.None else Surface.Auto
     }
 
-    /** Stale means: the data says when it was written and `staleAfter` has passed, or the file is missing or unreadable. */
+    /**
+     * Stale means: the data says when it was written and `staleAfter` has passed, or the file is missing or unreadable.
+     *
+     * RW-9b (§5 C4, §7): a card with fetched sources adds one time per source that has answered: `data.asOf` (default `updatedAt`) read from that answer when it has a
+     * timestamp there, else the time the answer finished. **An `asOf` from the answer is never later than the time the answer finished** (a clock set ahead can't make
+     * data look newer than it is); an earlier one is honoured. The card shows the **oldest** of them and any file time, so it is stale as soon as any of its data is.
+     * A failed fetch keeps the last good answer and its time, so it goes stale on its own clock; nothing here is reset by a reload.
+     * The data file's `updatedAt` is clamped the same way, to no later than the time the file was read ([fileReadAt]): a future one counts as the read time, a past one is honoured.
+     * A source that has **never had a good answer** and whose attempt has failed ([FetchTimes.neverGood]) makes the card stale at once, with no as-of of its own.
+     */
     data class Freshness(val asOf: Instant?, val stale: Boolean, val problem: Boolean)
 
-    fun freshness(spec: CardSpec.Spec, env: Bindings.Env, problem: Boolean): Freshness {
-        val at = Bindings.asOf(env.data, spec.asOf?.let(Bindings::asOfPath) ?: "updatedAt", env.zone)
+    /**
+     * What the scheduler knows about a card's fetched sources, apart from their values (which are in [Bindings.Env.fetch]): [at] is when each source's last good answer
+     * finished, [neverGood] the sources whose attempts have failed without ever answering. Kept out of the [Bindings.Env] so an answer that changes only these (an identical
+     * body: the same values, a new time) doesn't change what the layout is drawn from, only the as-of and stale chrome.
+     */
+    data class FetchTimes(val at: Map<String, Instant> = emptyMap(), val neverGood: Set<String> = emptySet()) {
+        companion object { val None = FetchTimes() }
+    }
+
+    fun freshness(spec: CardSpec.Spec, env: Bindings.Env, problem: Boolean, times: FetchTimes = FetchTimes.None, fileReadAt: Instant? = null): Freshness {
+        val path = spec.asOf?.let(Bindings::asOfPath) ?: "updatedAt"
+        val file = Bindings.asOf(env.data, path, env.zone)?.let { if (fileReadAt != null) minOf(it, fileReadAt) else it }
+        val fetched = times.at.map { (name, finished) -> env.fetch[name]?.let { Bindings.asOf(it, path, env.zone) }?.let { minOf(it, finished) } ?: finished }
+        val at = (listOfNotNull(file) + fetched).minOrNull()
         val stale = WidgetData.isStale(at?.toEpochMilli(), spec.staleAfterMs, env.now.toEpochMilli())
-        return Freshness(at, stale || problem, problem)
+        return Freshness(at, stale || times.neverGood.isNotEmpty() || problem, problem)
     }
 
     /** `08:38` (24-hour) or `8:38 AM` (12-hour), in the phone's zone: the `as of` time (ux.md §17.9). */

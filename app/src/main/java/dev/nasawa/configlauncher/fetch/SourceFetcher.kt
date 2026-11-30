@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 
@@ -47,8 +48,8 @@ class SourceFetcher(
     enum class Failure { Refused, Unreachable, Tls, TimedOut, BadAnswer, BadRequest, Unapproved }
 
     sealed interface Outcome {
-        /** A 2xx answer that is a JSON object or array. [body] is the raw bytes (to tell an identical answer from a new one). Never logged. */
-        class Data(val json: JsonElement, val body: ByteArray, val logUrl: String) : Outcome { override fun toString() = "Outcome.Data" }
+        /** A 2xx answer that is a JSON object (an array or any other root is a failed fetch). [body] is the raw bytes (to tell an identical answer from a new one). Never logged. */
+        class Data(val json: JsonObject, val body: ByteArray, val logUrl: String) : Outcome { override fun toString() = "Outcome.Data" }
         /** Nothing was sent: the source is waiting. [warning] is the status.json sentence. */
         data class Wait(val why: Waiting, val warning: String) : Outcome
         /**
@@ -101,8 +102,15 @@ class SourceFetcher(
             else Prepared(url, r.headers, false)        // another origin: no secret, only the literal headers
         }
         return when (reply) {
-            is Reply.Ok -> parse(reply.body)?.let { Outcome.Data(it, reply.body, first.logUrl) }
-                ?: Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, origin, FetchWarnings.Why.NotJson))
+            is Reply.Ok -> when (val j = parse(reply.body)) {
+                is JsonObject -> Outcome.Data(j, reply.body, first.logUrl)
+                // An array (or any other root) can't be addressed by the path grammar: a failed fetch, so the last good answer and its time stay (RW-9b B2).
+                is JsonArray -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, origin, FetchWarnings.Why.NotObject))
+                // Valid JSON with a string, number, boolean or null at the top: not an object either.
+                is JsonElement -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, origin, FetchWarnings.Why.NotAnObject))
+                // Not UTF-8, not JSON, or empty.
+                null -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, origin, FetchWarnings.Why.NotJson))
+            }
             is Reply.Status ->
                 (if ((reply.code == 401 || reply.code == 403) && reply.carriedSecret) names.filter { secrets.markRejected(it, origin) } else emptyList())
                     .takeIf { it.isNotEmpty() }
@@ -131,10 +139,13 @@ class SourceFetcher(
         Reason.BadRedirect -> FetchWarnings.badRedirect(path)
     }
 
-    /** Strict UTF-8, then JSON with an object or array at the top; anything else is null. */
+    /** Strict UTF-8, then any JSON value (the caller keeps only an object); null when it isn't UTF-8 or isn't JSON. */
     private fun parse(body: ByteArray): JsonElement? = try {
         val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
             .decode(ByteBuffer.wrap(body)).toString()
-        Json.parseToJsonElement(text).takeIf { it is JsonObject || it is JsonArray }
+        // kotlinx reads a bare word (`nope`) as a string value, which is not JSON: a scalar root must be a quoted string, a JSON number, true, false or null.
+        Json.parseToJsonElement(text).takeIf { it !is JsonPrimitive || text.trim().let { s -> s.startsWith('"') || SCALAR.matches(s) } }
     } catch (_: Exception) { null }
+
+    private val SCALAR = Regex("true|false|null|-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?")
 }

@@ -53,4 +53,42 @@ class RefreshEndToEndTest {
         assertEquals(Reload.TooSoon, sched.reload("w1"))
         assertTrue(sched.warnings.value.isEmpty())
     }
+
+    @Test fun aJsonArrayAfterAGoodObjectIsAFailedFetchThatKeepsTheLastGoodValuesAndTheirTime() {
+        var body = """{"v":"good"}"""
+        val s = TestServer(null) { TestServer.json(body) }.also { servers += it }
+        val url = "http://ha.lan:${s.port}/x"
+        var now = 5_000_000L; var wall = 1_000L
+        val done = java.util.concurrent.LinkedBlockingQueue<Unit>()
+        val sched = RefreshScheduler(
+            { req, cb -> Thread { cb(fetcher.fetch(req)); done.add(Unit) }.start() },
+            { _, _ -> {} }, { now }, featureLevel = 7, wall = { wall },
+        )
+        sched.setSources(listOf(RefreshScheduler.Source("usage", "home", 15 * 60_000L, "elements[0].data.sources[0]", SourceRequest(0, "w1", "agent", 0, url, emptyMap(), emptyList(), setOf(Origins.ofUrl(url)!!)))))
+        sched.setGates(Gates(started = true, screenOn = true, keyguardUp = false, online = true, page = "home"))
+        assertNotNull(done.poll(10, TimeUnit.SECONDS))
+        assertEquals("""{"v":"good"}""", sched.snapshots.value.getValue("w1").getValue("usage").toString())
+        val good = sched.snapshots.value; val goodAt = sched.fetchedAt.value
+        assertEquals(mapOf("w1" to mapOf("usage" to 1_000L)), goodAt)
+
+        body = "[1,2,3]"; now += 11_000; wall = 99_000L
+        assertEquals(Reload.Started(1), sched.reload("w1"))
+        assertNotNull(done.poll(10, TimeUnit.SECONDS))
+        assertSame("the last good values stay", good, sched.snapshots.value)
+        assertEquals("and so does their time, not the time of the array", goodAt, sched.fetchedAt.value)
+        assertTrue("it had a good answer, so it is not a never-good source", sched.neverGood.value.isEmpty())
+        assertEquals(listOf(FetchWarnings.failed("elements[0].data.sources[0]", Origins.ofUrl(url)!!, FetchWarnings.Why.NotObject)), sched.warnings.value)
+    }
+
+    @Test fun anArrayAsTheVeryFirstAnswerIsAFailedAttemptSoTheSourceIsNeverGood() {
+        val s = TestServer(null) { TestServer.json("[1,2,3]") }.also { servers += it }
+        val url = "http://ha.lan:${s.port}/x"
+        val done = java.util.concurrent.LinkedBlockingQueue<Unit>()
+        val sched = RefreshScheduler({ req, cb -> Thread { cb(fetcher.fetch(req)); done.add(Unit) }.start() }, { _, _ -> {} }, { 5_000_000L }, featureLevel = 7)
+        sched.setSources(listOf(RefreshScheduler.Source("usage", "home", 15 * 60_000L, "elements[0].data.sources[0]", SourceRequest(0, "w1", "agent", 0, url, emptyMap(), emptyList(), setOf(Origins.ofUrl(url)!!)))))
+        sched.setGates(Gates(started = true, screenOn = true, keyguardUp = false, online = true, page = "home"))
+        assertNotNull(done.poll(10, TimeUnit.SECONDS))
+        assertTrue(sched.snapshots.value.isEmpty() && sched.fetchedAt.value.isEmpty())
+        assertEquals(mapOf("w1" to setOf("usage")), sched.neverGood.value)
+    }
 }

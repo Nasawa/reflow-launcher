@@ -125,4 +125,66 @@ class CardLinksTest {
         assertEquals("https://news.example.org", CardLinks.truncate("https://news.example.org", 10))
         assertEquals("https://a.example/x", CardLinks.truncate("https://a.example/x", 40))
     }
+
+    // ---- #369 RW-9b: tokens inside a URL, the literal dash, and a host written with a trailing dot ----
+
+    private fun tpl(template: String, data: String, source: String? = "status.example.com", allowed: Set<String> = emptySet()): Decision =
+        CardLinks.decide(template, CardFixtures.env(data), path, source) { it in allowed }
+
+    @Test fun aPartialTokenIsPercentEncodedAtTapTimeAndAWholeTokenStaysRaw() {
+        val data = """{"id":"a b/c?d#e","u":"https://status.example.com/raw path?x=1&y=%41"}"""
+        assertEquals(Decision.Open("https://status.example.com/d/a%20b%2Fc%3Fd%23e"), tpl("https://status.example.com/d/{data:id}", data))
+        // the whole value is the answer's own URL: not encoded, judged by the host rules
+        assertEquals(Decision.Open("https://status.example.com/raw path?x=1&y=%41"), tpl("{data:u}", data))
+    }
+
+    @Test fun aValueInsideAUrlCannotAddAHostUserInfoQueryOrFragment() {
+        val data = """{"v":"x@evil.example/","q":"1&admin=true#top","h":"evil.example/"}"""
+        assertEquals(Decision.Open("https://status.example.com/s?q=1%26admin%3Dtrue%23top"), tpl("https://status.example.com/s?q={data:q}", data))
+        // `@` in a value is encoded, so it is not user info
+        assertEquals(Decision.Open("https://status.example.com/x%40evil.example%2F"), tpl("https://status.example.com/{data:v}", data))
+        // in the host position the encoded value is not a host at all
+        val r = tpl("https://{data:h}.status.example.com/", data) as Decision.Refused
+        assertEquals(Warn.Host, r.warn)
+        // a whole-token URL with user info is still refused by the Q-D5 rule
+        assertEquals(Warn.Userinfo, (tpl("{data:u}", """{"u":"https://status.example.com@evil.example/"}""") as Decision.Refused).warn)
+    }
+
+    @Test fun aLiteralDashInTheUrlIsNotAMissingValue() {
+        assertEquals(Decision.Open("https://status.example.com/a—b"), tpl("https://status.example.com/a—b", "{}"))
+        assertEquals(Decision.Open("https://status.example.com/p/—"), tpl("https://status.example.com/p/—", "{}"))
+        // a token with no value still is
+        for (t in listOf("{data:nope}", "https://status.example.com/{data:nope}")) {
+            val r = tpl(t, "{}") as Decision.Refused
+            assertEquals(t, Warn.Empty, r.warn); assertEquals(CardLinks.Snackbar.Empty, r.snackbar)
+        }
+        // and so is an empty one
+        assertEquals(Warn.Empty, (tpl("{data:b}", "{\"b\":\"\"}") as Decision.Refused).warn)
+    }
+
+    @Test fun aHostWithATrailingDotNeverMatchesTheSourceOrAnAlwaysAllowEntryAndIsAskedAbout() {
+        val c = tpl("https://status.example.com./x", "{}") as Decision.Confirm
+        assertEquals("status.example.com", c.host)
+        assertTrue("not opened silently though it names the card's own source", tpl("https://status.example.com./x", "{}") is Decision.Confirm)
+        assertTrue(tpl("https://news.example.org./x", "{}", source = null, allowed = setOf("https://news.example.org")) is Decision.Confirm)
+        // the same names without the dot are unchanged
+        assertTrue(tpl("https://status.example.com/x", "{}") is Decision.Open)
+        assertTrue(tpl("https://news.example.org/x", "{}", source = null, allowed = setOf("https://news.example.org")) is Decision.Open)
+        // more than one dot is not a host
+        assertEquals(Warn.Host, (tpl("https://status.example.com../x", "{}") as Decision.Refused).warn)
+    }
+
+    @Test fun onlyAnExactlyOneTokenTemplateIsTakenRawAsAWholeUrl() {
+        // `https://{data:rest}`: the value's `/` is encoded, so it is one host label, not a host plus a path
+        val rest = tpl("https://{data:rest}", """{"rest":"status.example.com/admin"}""")
+        assertEquals(Warn.Host, (rest as Decision.Refused).warn)             // `status.example.com%2Fadmin` isn't a host
+        // a host token: the dot stays, the name is judged like any other host
+        assertEquals(Decision.Open("https://status.example.com/p"), tpl("https://{data:host}/p", """{"host":"status.example.com"}"""))
+        val other = tpl("https://{data:host}/p", """{"host":"evil.example"}""") as Decision.Confirm
+        assertEquals("evil.example", other.host)
+        // a value that tries to bring its own userinfo or path into the host position can't
+        assertEquals(Warn.Host, (tpl("https://{data:host}/p", """{"host":"x@evil.example"}""") as Decision.Refused).warn)
+        // exactly one token: the answer's own URL, raw
+        assertEquals(Decision.Open("https://status.example.com/a?b=c"), tpl("{data:u}", """{"u":"https://status.example.com/a?b=c"}"""))
+    }
 }

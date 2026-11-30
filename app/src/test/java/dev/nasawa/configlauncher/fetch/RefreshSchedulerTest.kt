@@ -323,6 +323,55 @@ class RefreshSchedulerTest {
         assertTrue(w.calls.none { it.req.url.endsWith("/a") && it !== w.calls[0] })
     }
 
+    @Test fun aWaitFromTheNewerRunFreesTheGapAndTheNewestHourlySlotNotTheOldestOnes() {
+        // a starts at 0, b at 5000, and it is b (the NEWER run) that answers Wait at 6000. Its start goes, a's stays, so the gap is measured from a (0), and c may start at once.
+        val w = World(); w.sched.setSources(listOf(source("a"), source("b"), source("c")))
+        w.open(); w.advance(5_000); assertEquals(2, w.calls.size)
+        w.advance(1_000)
+        w.calls[1].done(Outcome.Wait(Waiting.SecretMissing, "w: needs a secret"))
+        assertEquals("a's start is 6 s old, so c starts now; removing the OLDEST start would have held it until 10000", 3, w.calls.size)
+        assertEquals(1_006_000L, w.calls[2].at)
+        assertEquals("c", w.calls[2].req.url.substringAfterLast('/'))
+    }
+
+    @Test fun aWaitOnTheNewestHourlyStartLeavesTheOldestStartCountingUntilItsOwnHourIsUp() {
+        // Three sources on one origin; the origin's 60th start answers Wait. Its start is refunded (59 count) and the FIRST start still expires an hour after it began.
+        // Refunding the oldest instead would leave the newest and the 5 s start counting, one slot short an hour on.
+        val w = World(); w.sched.setSources(listOf(source("a", every = 10 * hour), source("b", id = "w2", n = 1, every = 10 * hour), source("c", id = "w3", n = 2, every = 10 * hour)))
+        val t0 = w.now
+        w.open(); w.advance(5_000); w.ok(0); w.advance(5_000); assertEquals(3, w.calls.size); w.ok(1); w.ok(2)       // two in flight per origin at most, so a answers before c starts
+        var n = 3
+        while (n < 59) { w.advance(10_000); assertEquals(Reload.Started(1), w.sched.reload("w1")); w.ok(w.calls.size - 1); n++ }
+        assertEquals(59, w.calls.size)
+        w.advance(10_000); assertEquals(Reload.Started(1), w.sched.reload("w2")); assertEquals(60, w.calls.size)
+        w.calls[59].done(Outcome.Wait(Waiting.SecretMissing, "w: needs a secret"))                 // the newest start is refunded: 59 counted
+        w.advance(t0 + hour - w.now)                                                              // the very moment the first start (t0) is an hour old
+        assertEquals("two slots now: 59 minus the expired first", Reload.Started(1), w.sched.reload("w1"))
+        w.ok(w.calls.size - 1)
+        assertEquals("and the second", Reload.Started(1), w.sched.reload("w3"))
+    }
+
+    @Test fun aCancelledOrInertFetchStaysOffTheHourlyCountAndTheGap() {
+        // Gap: a starts at 0 and is cancelled at 1000; c (same origin) starts at once, not at 5000.
+        val g = World(); g.sched.setSources(listOf(source("a"), source("c")))
+        g.open(); assertEquals(1, g.calls.size)
+        g.advance(1_000); g.calls[0].done(Outcome.Cancelled)
+        assertEquals("the cancelled start doesn't hold the 5 s gap", 2, g.calls.size); assertEquals(1_001_000L, g.calls[1].at)
+        val i = World(); i.sched.setSources(listOf(source("a"), source("c")))
+        i.open(); i.advance(1_000); i.calls[0].done(Outcome.Inert)
+        assertEquals("nor does an inert one", 2, i.calls.size); assertEquals(1_001_000L, i.calls[1].at)
+        // Count: far more than 60 manual refreshes inside an hour, every one cancelled or inert, are never refused as AtCap.
+        val w = World(); w.sched.setSources(listOf(source("a", every = 10 * hour))); w.open()
+        w.calls[0].done(Outcome.Cancelled)
+        repeat(100) { k ->
+            w.advance(10_000)
+            assertEquals("refresh ${k + 1} inside the hour", Reload.Started(1), w.sched.reload("w1"))
+            w.calls.last().done(if (k % 2 == 0) Outcome.Cancelled else Outcome.Inert)
+        }
+        assertTrue("about 17 minutes of fake time, well inside one hour", w.now - 1_000_000L < hour)
+        assertEquals(101, w.calls.size)
+    }
+
     // ---- waiting sources ----
 
     @Test fun aRejectedOrWaitingSourceDoesNotFetchOrClimbTheLadderUntilUnblocked() {
@@ -451,6 +500,63 @@ class RefreshSchedulerTest {
         w.advance(2 * min); w.ok(2); assertTrue(w.sched.warnings.value.isEmpty())
     }
 
+    // ---- #369 RW-9b: when each answer finished (the `as of` fallback), and nothing kept across a restart ----
+
+    private fun times(w: World) = w.sched.fetchedAt.value["w1"].orEmpty()
+
+    @Test fun everyGoodAnswerRecordsWhenItFinishedAnIdenticalBodyTooAndAFailureKeepsTheOldTime() {
+        val w = World(); w.sched.setSources(listOf(source(every = min))); w.open()
+        assertTrue("nothing before the first answer", w.sched.fetchedAt.value.isEmpty())
+        w.advance(5_000); w.ok(0, """{"v":1}""")
+        assertEquals(mapOf("usage" to 1_005_000L), times(w))
+        val snaps = w.sched.snapshots.value
+        w.advance(min); w.ok(1, """{"v":1}""")                      // the same body: no new snapshot, but the source is fresh again
+        assertSame(snaps, w.sched.snapshots.value)
+        assertEquals("the time moved though the body did not", w.now, times(w).getValue("usage"))
+        val good = times(w).getValue("usage")
+        w.advance(min); w.fail(2)
+        assertEquals("a failure leaves the last good time alone", good, times(w).getValue("usage"))
+        w.advance(10 * min); w.ok(3, """{"v":2}""")
+        assertEquals(w.now, times(w).getValue("usage"))
+    }
+
+    @Test fun theTimeIsPerSourceAndGoesWithARemovedSource() {
+        val w = World(); w.sched.setSources(listOf(source("a"), source("b", origin = "https://other.example"))); w.open()
+        w.ok(0); w.advance(1_000); w.ok(1)
+        assertEquals(setOf("a", "b"), times(w).keys)
+        assertTrue(times(w).getValue("b") > times(w).getValue("a"))
+        w.sched.setSources(listOf(source("a")))
+        assertEquals(setOf("a"), times(w).keys)
+        w.sched.setSources(emptyList())
+        assertTrue(w.sched.fetchedAt.value.isEmpty())
+    }
+
+    @Test fun belowLevelSevenNoTimeIsRecorded() {
+        val w = World(level = 6); w.sched.setSources(listOf(source())); w.open()
+        assertTrue(w.calls.isEmpty()); assertTrue(w.sched.fetchedAt.value.isEmpty())
+    }
+
+    @Test fun afterARestartTheCacheIsEmptyAndTheFirstGlanceFetchesAtOnce() {
+        // The last good answers live in memory only (authenticated data never goes to disk). A new process is a new scheduler: nothing to show, so it fetches the moment home is open.
+        val before = World(); before.sched.setSources(listOf(source("a"), source("b", origin = "https://other.example"))); before.open(); before.ok(0); before.ok(1)
+        assertFalse(before.sched.snapshots.value.isEmpty())
+        val after = World().also { it.now = before.now + 3 * hour }
+        after.sched.setSources(listOf(source("a"), source("b", origin = "https://other.example")))
+        assertTrue("empty cache", after.sched.snapshots.value.isEmpty() && after.sched.fetchedAt.value.isEmpty())
+        assertTrue("no timer and no fetch before home is open", after.calls.isEmpty() && after.live.isEmpty())
+        val glance = after.now
+        after.open()
+        assertEquals("one fetch per source at once, with no wait for a tick or jitter", listOf(glance, glance), after.calls.map { it.at })
+        after.ok(0); after.ok(1)
+        assertEquals(setOf("usage".let { "a" }, "b"), after.sched.snapshots.value.getValue("w1").keys)
+    }
+
+    @Test fun theSchedulerWritesNothingToDisk() {
+        val src = java.io.File(System.getProperty("repoRoot")!!, "app/src/main/java/dev/nasawa/configlauncher/fetch/RefreshScheduler.kt").readLines().map { it.substringBefore("//") }
+            .filterNot { it.trimStart().startsWith("*") || it.trimStart().startsWith("/**") }.joinToString("\n")
+        for (w in listOf("java.io", "java.nio", "File(", "filesDir", "cacheDir", "SharedPreferences", "DataStore", "openFileOutput", "writeText", "writeBytes", "FileOutputStream", "Room", "SQLite")) assertFalse("RefreshScheduler must not use $w", src.contains(w))
+    }
+
     @Test fun aSourceThatWasEditedStartsOverAndOneThatWasNotKeepsItsTimerAndAnswer() {
         val w = World(); w.sched.setSources(listOf(source("a"), source("b", id = "w2", n = 1, origin = "https://other.example"))); w.open(); w.ok(0); w.ok(1)
         w.advance(5 * min)
@@ -473,6 +579,122 @@ class RefreshSchedulerTest {
         assertEquals(1, n)
     }
 
+    // ---- #369 RW-9b: a source that has never had a good answer ----
+
+    @Test fun aSourceIsNeverGoodOnlyOnceItsFirstAttemptHasFailedAndAGoodAnswerClearsIt() {
+        val w = World(); w.sched.setSources(listOf(source(every = min))); w.open()
+        assertTrue("the first attempt is still running: not stale", w.sched.neverGood.value.isEmpty())
+        w.fail(0)
+        assertEquals(mapOf("w1" to setOf("usage")), w.sched.neverGood.value)
+        w.advance(2 * min); w.ok(1)
+        assertTrue("a good answer takes it out", w.sched.neverGood.value.isEmpty())
+        w.advance(min); w.fail(2)
+        assertTrue("a failure after a good answer keeps the last good data, so it is not never-good", w.sched.neverGood.value.isEmpty())
+    }
+
+    @Test fun anAttemptThatThrowsOrIsRefusedACredentialCountsButAWaitingSourceMadeNoAttempt() {
+        val thrown = RefreshScheduler({ _, _ -> error("boom") }, { _, _ -> {} }, { 0L }, featureLevel = 7)
+        thrown.setSources(listOf(source())); thrown.setGates(OPEN)
+        assertEquals(mapOf("w1" to setOf("usage")), thrown.neverGood.value)
+        val w = World(); w.sched.setSources(listOf(source())); w.open()
+        w.calls[0].done(Outcome.Wait(Waiting.SecretMissing, "elements[0].data.sources[0]: needs a secret"))
+        assertTrue("waiting for a secret or an OK: nothing was tried", w.sched.neverGood.value.isEmpty())
+        w.sched.unblock()
+        w.calls[1].done(Outcome.Rejected(listOf("ha"), listOf("elements[0].data.sources[0]: the server refused the secret")))
+        assertEquals("a 401 or 403 is an attempt that failed", mapOf("w1" to setOf("usage")), w.sched.neverGood.value)
+    }
+
+    @Test fun neverGoodIsPerSourceAndGoesWithARemovedOrReaddressedSource() {
+        val w = World(); w.sched.setSources(listOf(source("a"), source("b", origin = "https://other.example"))); w.open()
+        w.fail(0); w.ok(1)
+        assertEquals(mapOf("w1" to setOf("a")), w.sched.neverGood.value)
+        // a new address starts the mark over: the new source has made no attempt yet
+        w.sched.setSources(listOf(source("a", origin = "https://third.example"), source("b", origin = "https://other.example")))
+        assertTrue(w.sched.neverGood.value.isEmpty())
+        w.calls.last().done(Outcome.Failed(Failure.Unreachable, "elements[0].data.sources[0]: down"))
+        assertEquals(mapOf("w1" to setOf("a")), w.sched.neverGood.value)
+        w.sched.setSources(listOf(source("b", origin = "https://other.example")))
+        assertTrue("a removed source takes its mark", w.sched.neverGood.value.isEmpty())
+    }
+
+    @Test fun belowLevelSevenNothingIsNeverGood() {
+        val w = World(level = 6); w.sched.setSources(listOf(source())); w.open()
+        assertTrue(w.sched.neverGood.value.isEmpty())
+    }
+
+    // ---- #369 RW-9b ruling 2: the last good answer belongs to the address and credentials it came from ----
+
+    private fun edited(s: Source, url: String = s.request.url, headers: Map<String, String> = s.request.headers,
+                       auth: List<dev.nasawa.configlauncher.secrets.AuthPlacement.Auth> = s.request.auth, approved: Set<String> = s.request.approvedOrigins): Source =
+        Source(s.name, s.page, s.everyMs, s.sourcePath, SourceRequest(s.request.elementIndex, s.request.elementId, s.request.widget, s.request.sourceIndex, url, headers, auth, approved))
+
+    @Test fun aNewUrlHeadersAuthOrApprovedOriginDropsTheLastGoodAnswerAndItsTimeAtOnce() {
+        val base = source(every = 15 * min)
+        val bearer = listOf(dev.nasawa.configlauncher.secrets.AuthPlacement.Auth("ha", "bearer"))
+        val cases = mapOf<String, (Source) -> Source>(
+            "a.example to b.example" to { s -> edited(s, url = "https://b.example/usage", approved = setOf("https://b.example")) },
+            "the path" to { s -> edited(s, url = "https://ha.example/other") },
+            "a header" to { s -> edited(s, headers = mapOf("X-A" to "1")) },
+            "auth" to { s -> edited(s, auth = bearer) },
+            "approved origins" to { s -> edited(s, approved = setOf("https://ha.example", "https://cdn.example")) },
+        )
+        for ((name, edit) in cases) {
+            val w = World(); w.sched.setSources(listOf(base)); w.open(); w.ok(0)
+            assertTrue(name, w.sched.snapshots.value.isNotEmpty() && w.sched.fetchedAt.value.isNotEmpty())
+            w.sched.setSources(listOf(edit(base)))
+            // nothing has answered under the new address yet: the old site's data is gone already, not when the new fetch ends
+            assertTrue("$name: no answer under the new address", w.sched.snapshots.value.isEmpty())
+            assertTrue("$name: no time either", w.sched.fetchedAt.value.isEmpty())
+            w.advance(5_000)                                  // the origin gap, for the edits that keep the origin
+            assertEquals("$name: fetched again", 2, w.calls.size)
+            w.ok(1, """{"v":2}""")
+            assertEquals(name, 1, w.sched.snapshots.value.getValue("w1").size)
+        }
+    }
+
+    @Test fun aLateAnswerFromTheOldAddressIsNotPublishedUnderTheNewOne() {
+        val base = source(every = 15 * min); val w = World(); w.sched.setSources(listOf(base)); w.open()
+        w.sched.setSources(listOf(edited(base, url = "https://b.example/usage", approved = setOf("https://b.example"))))
+        w.ok(0, """{"v":"from a"}""")
+        assertTrue(w.sched.snapshots.value.isEmpty() && w.sched.fetchedAt.value.isEmpty())
+    }
+
+    @Test fun anEditThatKeepsTheIdentityKeepsTheLastGoodAnswerAndItsTime() {
+        val base = source(every = 15 * min); val w = World(); w.sched.setSources(listOf(base)); w.open(); w.ok(0)
+        val snaps = w.sched.snapshots.value; val at = w.sched.fetchedAt.value
+        w.sched.setSources(listOf(Source(base.name, base.page, 30 * min, base.sourcePath, base.request)))     // only `every` changed
+        assertSame(snaps, w.sched.snapshots.value); assertSame(at, w.sched.fetchedAt.value)
+    }
+
+    @Test fun reEnteringASecretKeepsTheLastGoodAnswerBecauseOnlyTheDeclarationIsCompared() {
+        // The identity is the auth DECLARATION (secret ref, how, header or query name). A secret's value is never in a SourceRequest, so replacing it can't change the identity.
+        val auth = { listOf(dev.nasawa.configlauncher.secrets.AuthPlacement.Auth("ha", "header", "X-Token"), dev.nasawa.configlauncher.secrets.AuthPlacement.Auth("k", "query", "key")) }
+        val base = source(every = 15 * min).let { edited(it, auth = auth(), headers = mapOf("Accept" to "application/json")) }
+        val w = World(); w.sched.setSources(listOf(base)); w.open(); w.ok(0)
+        val snaps = w.sched.snapshots.value; val at = w.sched.fetchedAt.value
+        // the user re-enters (or replaces) the secret: home calls unblock(); nothing is dropped and nothing is fetched early
+        w.sched.unblock()
+        assertSame(snaps, w.sched.snapshots.value); assertSame(at, w.sched.fetchedAt.value); assertEquals(1, w.calls.size)
+        // and a file reload that rebuilds the very same declaration, as new objects, keeps it too
+        w.sched.setSources(listOf(edited(source(every = 15 * min), auth = auth(), headers = mapOf("Accept" to "application/json"))))
+        assertSame(snaps, w.sched.snapshots.value); assertSame(at, w.sched.fetchedAt.value)
+        // a different declaration does drop it: another secret ref, another header name, another way
+        for ((name, a) in mapOf("secret ref" to listOf(dev.nasawa.configlauncher.secrets.AuthPlacement.Auth("ha2", "header", "X-Token"), auth()[1]),
+            "header name" to listOf(dev.nasawa.configlauncher.secrets.AuthPlacement.Auth("ha", "header", "X-Other"), auth()[1]),
+            "how" to listOf(dev.nasawa.configlauncher.secrets.AuthPlacement.Auth("ha", "bearer"), auth()[1]))) {
+            val x = World(); x.sched.setSources(listOf(base)); x.open(); x.ok(0)
+            x.sched.setSources(listOf(edited(source(every = 15 * min), auth = a, headers = mapOf("Accept" to "application/json"))))
+            assertTrue(name, x.sched.snapshots.value.isEmpty() && x.sched.fetchedAt.value.isEmpty())
+        }
+    }
+
+    @Test fun theNeverGoodMarkAndAnOldAnswerBothResetWhenTheIdentityChanges() {
+        val base = source(every = 15 * min); val w = World(); w.sched.setSources(listOf(base)); w.open(); w.fail(0)
+        assertFalse(w.sched.neverGood.value.isEmpty())
+        w.sched.setSources(listOf(edited(base, url = "https://b.example/usage", approved = setOf("https://b.example"))))
+        assertTrue(w.sched.neverGood.value.isEmpty())
+    }
+
     // ---- no background execution ----
 
     @Test fun noMainSourceFileSchedulesAnAlarmJobWorkServiceOrWakeLock() {
@@ -487,11 +709,12 @@ class RefreshSchedulerTest {
         val hits = mutableListOf<String>()
         for (f in files) {
             var inBlock = false
+            val scan = CodeScan()
             f.readLines().forEachIndexed { i, raw ->
                 var line = raw
                 if (inBlock) { if ("*/" in line) { inBlock = false; line = line.substringAfter("*/") } else line = "" }
                 while ("/*" in line) { val rest = line.substringAfter("/*"); if ("*/" in rest) line = line.substringBefore("/*") + rest.substringAfter("*/") else { line = line.substringBefore("/*"); inBlock = true } }
-                line = line.substringBefore("//")
+                line = scan.code(line)
                 for (w in words) if (line.contains(w)) {
                     val allowed = w == "AlarmManager" && f.name == "AmbientSources.kt" && readOnlyAlarm.any { line.contains(it) }
                     if (!allowed) hits += "${f.relativeTo(root)}:${i + 1}: $w"
@@ -509,10 +732,10 @@ class RefreshSchedulerTest {
         val files = listOf("RefreshScheduler.kt", "SourcePlan.kt", "RefreshGates.kt").map { java.io.File(root, it) } + java.io.File(root, "../ui/AndroidRefreshPlatform.kt")
         assertTrue(files.all { it.isFile })
         val hits = mutableListOf<String>()
-        for (f in files) f.readLines().forEachIndexed { i, raw ->
-            val line = raw.substringBefore("//").let { if (it.trimStart().startsWith("*") || it.trimStart().startsWith("/**")) "" else it }
+        for (f in files) CodeScan().let { scan -> f.readLines().forEachIndexed { i, raw ->
+            val line = scan.code(raw).let { if (it.trimStart().startsWith("*") || it.trimStart().startsWith("/**")) "" else it }
             for (w in listOf("AlarmManager", "JobScheduler", "WorkManager", "JobService", "startForeground", ": Service(", "startService", "bindService", "extends Service", "PendingIntent", "WakeLock", "setExact", "setAlarmClock")) if (line.contains(w)) hits += "${f.name}:${i + 1}: $w"
-        }
+        } }
         assertEquals(emptyList<String>(), hits)
         val manifest = java.io.File(System.getProperty("repoRoot")!!, "app/src/main/AndroidManifest.xml").readText()
         assertFalse(manifest.contains("<service")); assertFalse(manifest.contains("WAKE_LOCK")); assertFalse(manifest.contains("SCHEDULE_EXACT_ALARM")); assertFalse(manifest.contains("RECEIVE_BOOT_COMPLETED"))

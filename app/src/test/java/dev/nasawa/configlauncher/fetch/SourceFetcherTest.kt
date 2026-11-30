@@ -55,16 +55,36 @@ class SourceFetcherTest {
 
     // ---- data ----
 
-    @Test fun anObjectOrArrayAnswerIsData() {
+    @Test fun anObjectAnswerIsData() {
         val s = server { q -> if (q.target == "/arr") TestServer.json("[1,2]") else TestServer.json("""{"a":1}""") }
         val u = "http://ha.lan:${s.port}/obj?x=1"
         val d = fetcher().fetch(req(u)) as Outcome.Data
         assertTrue(d.json is JsonObject); assertEquals("""{"a":1}""", String(d.body)); assertEquals("http://ha.lan:${s.port}/obj", d.logUrl)
-        assertTrue((fetcher().fetch(req("http://ha.lan:${s.port}/arr")) as Outcome.Data).json is JsonArray)
     }
 
-    @Test fun anAnswerThatIsNotJsonWithAnObjectOrArrayRootIsAFailure() {
-        val bad = mapOf("/text" to "nope".toByteArray(), "/num" to "42".toByteArray(), "/str" to "\"x\"".toByteArray(), "/null" to "null".toByteArray(), "/empty" to ByteArray(0),
+    @Test fun anArrayAtTheTopIsAFailedFetchNotAnAnswer() {
+        val s = server { q -> TestServer.response(200, (if (q.target == "/arr") "[1,2,3]" else "{\"v\":\"good\"}").toByteArray()) }
+        val u = "http://ha.lan:${s.port}/arr"
+        val r = fetcher().fetch(req(u))
+        assertTrue("$r", r is Outcome.Failed && r.why == Failure.BadAnswer)
+        assertEquals(FetchWarnings.failed(src, o(u), FetchWarnings.Why.NotObject), (r as Outcome.Failed).warning)
+        assertEquals("""$src: the answer from "${o(u)}" was a JSON array, but Reflow reads only a JSON object, so the last good data is kept. Point the source at an endpoint that returns a JSON object.""", r.warning)
+        assertTrue("an object is still an answer", fetcher().fetch(req("http://ha.lan:${s.port}/obj")) is Outcome.Data)
+    }
+
+    @Test fun aScalarRootIsAFailedFetchWithTheWasntAJsonObjectSentence() {
+        val bodies = mapOf("/num" to "42", "/float" to "1.5", "/neg" to "-0.5e3", "/padded" to " 7 \n", "/str" to "\"x\"", "/true" to "true", "/false" to "false", "/null" to "null")
+        val s = server { q -> TestServer.response(200, bodies.getValue(q.target).toByteArray()) }
+        for (p in bodies.keys) {
+            val u = "http://ha.lan:${s.port}$p"
+            val r = fetcher().fetch(req(u))
+            assertTrue("$p $r", r is Outcome.Failed && r.why == Failure.BadAnswer)
+            assertEquals("""$src: the answer from "${o(u)}" wasn't a JSON object, so the last good data is kept. Point the source at an endpoint that returns a JSON object.""", (r as Outcome.Failed).warning)
+        }
+    }
+
+    @Test fun anAnswerThatIsNotValidJsonIsAFailureWithTheNotJsonSentence() {
+        val bad = mapOf("/text" to "nope".toByteArray(), "/empty" to ByteArray(0), "/word" to "yes".toByteArray(), "/nan" to "NaN".toByteArray(), "/lead" to "01".toByteArray(), "/trail" to "1.".toByteArray(), "/two" to "1 2".toByteArray(),
             "/latin1" to byteArrayOf('{'.code.toByte(), '"'.code.toByte(), 'a'.code.toByte(), '"'.code.toByte(), ':'.code.toByte(), '"'.code.toByte(), 0xE9.toByte(), '"'.code.toByte(), '}'.code.toByte()),
             "/trunc" to "{\"a\":".toByteArray())
         val s = server { q -> TestServer.response(200, bad.getValue(q.target)) }
@@ -72,7 +92,7 @@ class SourceFetcherTest {
             val u = "http://ha.lan:${s.port}$p"
             val r = fetcher().fetch(req(u))
             assertTrue("$p $r", r is Outcome.Failed && r.why == Failure.BadAnswer)
-            assertEquals(FetchWarnings.failed(src, o(u), FetchWarnings.Why.NotJson), (r as Outcome.Failed).warning)
+            assertEquals(p, FetchWarnings.failed(src, o(u), FetchWarnings.Why.NotJson), (r as Outcome.Failed).warning)
         }
     }
 
@@ -96,7 +116,10 @@ class SourceFetcherTest {
         assertEquals("$p: the server sent a redirect without a usable address, so it wasn't followed. Check the source address.", FetchWarnings.badRedirect(p))
         assertEquals("""$p: "https://ha.example.com" answered with HTTP 404, so the last good data is kept. Check the source address and that the server is working.""", FetchWarnings.failed(p, s, FetchWarnings.Why.Status(404)))
         assertEquals("""$p: the answer from "https://ha.example.com" was over 128 KB, so the last good data is kept. Use an endpoint that returns less data.""", FetchWarnings.failed(p, s, FetchWarnings.Why.TooLarge))
-        assertEquals("""$p: the answer from "https://ha.example.com" wasn't JSON with an object or array at the top, so the last good data is kept. Point the source at a JSON endpoint.""", FetchWarnings.failed(p, s, FetchWarnings.Why.NotJson))
+        // Pragma's #405 copy (RW-9b): the root must be a JSON object
+        assertEquals("""$p: the answer from "https://ha.example.com" wasn't valid JSON, so the last good data is kept. Point the source at an endpoint that returns a JSON object.""", FetchWarnings.failed(p, s, FetchWarnings.Why.NotJson))
+        assertEquals("""$p: the answer from "https://ha.example.com" was a JSON array, but Reflow reads only a JSON object, so the last good data is kept. Point the source at an endpoint that returns a JSON object.""", FetchWarnings.failed(p, s, FetchWarnings.Why.NotObject))
+        assertEquals("""$p: the answer from "https://ha.example.com" wasn't a JSON object, so the last good data is kept. Point the source at an endpoint that returns a JSON object.""", FetchWarnings.failed(p, s, FetchWarnings.Why.NotAnObject))
         assertEquals("""$p: the answer from "https://ha.example.com" used an encoding Reflow doesn't read, so the last good data is kept. Use an endpoint that returns uncompressed JSON.""", FetchWarnings.failed(p, s, FetchWarnings.Why.Encoded))
         assertEquals("""$p: the answer from "https://ha.example.com" was broken or cut off, so the last good data is kept. Check that the address is an HTTP endpoint and that the server is working.""", FetchWarnings.failed(p, s, FetchWarnings.Why.Broken))
         assertEquals("$p: the request couldn't be built, so nothing was sent. Check the source address and its header values.", FetchWarnings.failed(p, "", FetchWarnings.Why.BadRequest))
@@ -108,7 +131,7 @@ class SourceFetcherTest {
         val p = "elements[2].data.sources[0]"; val o = "https://ha.example.com:443"
         val all = listOf(FetchWarnings.metadata(p, o), FetchWarnings.unapproved(p, o), FetchWarnings.unapprovedHop(p, o), FetchWarnings.tlsFailed(p, o), FetchWarnings.badRedirect(p),
             FetchWarnings.publicAddress(p, o, true), FetchWarnings.resolvedPublic(p, o, true), FetchWarnings.unreachable(p, o)) +
-            listOf(FetchWarnings.Why.Status(500), FetchWarnings.Why.TooLarge, FetchWarnings.Why.NotJson, FetchWarnings.Why.Encoded, FetchWarnings.Why.Broken, FetchWarnings.Why.BadRequest, FetchWarnings.Why.Timeout).map { FetchWarnings.failed(p, o, it) }
+            listOf(FetchWarnings.Why.Status(500), FetchWarnings.Why.TooLarge, FetchWarnings.Why.NotJson, FetchWarnings.Why.NotObject, FetchWarnings.Why.NotAnObject, FetchWarnings.Why.Encoded, FetchWarnings.Why.Broken, FetchWarnings.Why.BadRequest, FetchWarnings.Why.Timeout).map { FetchWarnings.failed(p, o, it) }
         for (w in all) { assertFalse(w, "/api" in w || "?" in w || "Authorization" in w || "Bearer" in w) }
     }
 

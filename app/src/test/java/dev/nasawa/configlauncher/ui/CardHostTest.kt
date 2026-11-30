@@ -50,12 +50,12 @@ class CardHostTest {
         fun warnings() = status()["warnings"]!!.jsonArray.map { it.jsonPrimitive.content }
     }
 
-    private fun rig(source: String?, url: String, caps: String? = null): Rig = runBlocking {
+    private fun rig(source: String?, url: String, caps: String? = null, level: Int = dev.nasawa.configlauncher.config.Elements.FEATURE_LEVEL): Rig = runBlocking {
         val dir = tmp.newFolder()
         val src = LocalFileSource(dir); src.file.writeText(if (caps == null) doc(source) else doc(source, caps))
         val clock = longArrayOf(1_000_000)
         val consent = ConsentStore(tmp.newFolder())
-        val engine = ConfigEngine(src, LastGoodStore(tmp.newFolder()), 0, clock = { clock[0] }, consent = consent)
+        val engine = ConfigEngine(src, LastGoodStore(tmp.newFolder()), 0, clock = { clock[0] }, consent = consent, featureLevel = level)
         engine.poll(force = true)
         engine.consentReport().firstOrNull { it.id == "w-1" }?.let { consent.allow("w-1", it.lines, engine.state.value.config) }
         engine.consentChanged()
@@ -258,5 +258,81 @@ class CardHostTest {
         battery(14, charging = true, full = false, plugged = true)
         val e = r.host.env("w-1")
         assertEquals(14, e.batteryPercent); assertTrue(e.charging); assertFalse(e.full); assertTrue(e.plugged)
+    }
+
+    // ---- #369 RW-9b: the fetched answers reach the card's bindings, a link tap and a picture src, at level 7 only ----
+
+    private val answers = mapOf("w-1" to mapOf("usage" to Json.parseToJsonElement("""{"url":"https://status.example.com/from-fetch","ctx":79.4,"list":[1]}""")))
+
+    private fun at(r: Rig, level: Int) = CardHost(ctx, CoroutineScope(Dispatchers.Unconfined), r.engine, r.consent, minReloadMs = 0, featureLevel = level, startActivity = { r.opened += it; true }).also {
+        it.config = r.host.config; it.snapshots = r.host.snapshots; it.now = r.host.now; it.fetched = answers
+    }
+
+    @Test fun theFetchedAnswersAreBoundAtLevelSevenAndEmptyAtTheShippedLevel() {
+        val r = rig("https://status.example.com", "https://status.example.com/x")
+        val seven = at(r, dev.nasawa.configlauncher.config.Elements.FL_FETCH)
+        assertEquals(setOf("usage"), seven.env("w-1").fetch.keys)
+        assertEquals("79", Bindings.expand("{fetch:usage.ctx|round}", seven.env("w-1")).text)
+        assertEquals("a card with no answer yet is a missing path", Bindings.MISSING, Bindings.expand("{fetch:usage.ctx}", seven.env("w-2")).text)
+        // below level 7 nothing is bound, whatever the scheduler holds
+        val shipped = at(r, dev.nasawa.configlauncher.config.Elements.FEATURE_LEVEL)
+        assertTrue(shipped.env("w-1").fetch.isEmpty())
+        assertEquals(Bindings.MISSING, Bindings.expand("{fetch:usage.ctx}", shipped.env("w-1")).text)
+    }
+
+    @Test fun aLinkTemplateWithAFetchTokenResolvesAtTapTimeFromTheLatestAnswer() {
+        val r = rig("https://status.example.com", "https://status.example.com/x")
+        val h = at(r, dev.nasawa.configlauncher.config.Elements.FL_FETCH)
+        h.tap("w-1", CardSpec.Tap.OpenUrl("{fetch:usage.url}"), path)
+        assertEquals(listOf("https://status.example.com/from-fetch"), r.opened.map { it.data.toString() })
+        // the answer changes; the next tap follows it (nothing is cached with the card)
+        h.fetched = mapOf("w-1" to mapOf("usage" to Json.parseToJsonElement("""{"url":"https://status.example.com/newer"}""")))
+        h.tap("w-1", CardSpec.Tap.OpenUrl("{fetch:usage.url}"), path)
+        assertEquals("https://status.example.com/newer", r.opened.last().data.toString())
+        // a missing answer is an empty link: the empty snackbar and nothing opens
+        h.fetched = emptyMap(); r.opened.clear()
+        h.tap("w-1", CardSpec.Tap.OpenUrl("{fetch:usage.url}"), path)
+        assertTrue(r.opened.isEmpty())
+    }
+
+    @Test fun aPictureSrcSeesTheAnswersOnlyWhenHomeHasProvidedThem() {
+        val shipped = rig("https://status.example.com", "https://status.example.com/x")
+        shipped.engine.fetched = { answers }
+        assertTrue("the shipped level (${dev.nasawa.configlauncher.config.Elements.FEATURE_LEVEL}) binds nothing even when the scheduler has answers", shipped.engine.pictureEnv("w-1").fetch.isEmpty())
+        val r = rig("https://status.example.com", "https://status.example.com/x", level = dev.nasawa.configlauncher.config.Elements.FL_FETCH)
+        assertTrue("the default is inert", r.engine.pictureEnv("w-1").fetch.isEmpty())
+        r.engine.fetched = { answers }
+        assertEquals(setOf("usage"), r.engine.pictureEnv("w-1").fetch.keys)
+        assertTrue(r.engine.pictureEnv("w-2").fetch.isEmpty())
+    }
+
+    @Test fun aFetchTokenInsideALongerLinkIsPercentEncodedAtTapTime() {
+        val r = rig("https://status.example.com", "https://status.example.com/x")
+        val h = at(r, dev.nasawa.configlauncher.config.Elements.FL_FETCH)
+        h.fetched = mapOf("w-1" to mapOf("usage" to Json.parseToJsonElement("""{"id":"a b/c?d#e","u":"https://status.example.com/whole path"}""")))
+        h.tap("w-1", CardSpec.Tap.OpenUrl("https://status.example.com/d/{fetch:usage.id}"), path)
+        assertEquals("https://status.example.com/d/a%20b%2Fc%3Fd%23e", r.opened.last().data.toString())
+        // a token that is the whole URL is the answer's own and stays as it is
+        h.tap("w-1", CardSpec.Tap.OpenUrl("{fetch:usage.u}"), path)
+        assertEquals("https://status.example.com/whole path", r.opened.last().data.toString())
+        assertEquals(2, r.opened.size)
+    }
+
+    @Test fun theFetchTimesAndNeverAnsweredSourcesAreInertBelowLevelSeven() {
+        val r = rig("https://status.example.com", "https://status.example.com/x")
+        for ((level, bound) in listOf(dev.nasawa.configlauncher.config.Elements.FEATURE_LEVEL to false, dev.nasawa.configlauncher.config.Elements.FL_FETCH to true)) {
+            val h = at(r, level)
+            h.fetchedAt = mapOf("w-1" to mapOf("usage" to 1_000L)); h.neverGood = mapOf("w-1" to setOf("usage"))
+            val t = h.fetchTimes("w-1")
+            assertEquals("level $level", bound, t.at.isNotEmpty()); assertEquals("level $level", bound, t.neverGood.isNotEmpty())
+            assertEquals("level $level: the view carries them", t, h.view("w-1")!!.fetch)
+        }
+    }
+
+    @Test fun theViewCarriesWhenTheFileWasReadSoItsUpdatedAtCanBeClamped() {
+        val r = rig("https://status.example.com", "https://status.example.com/x")
+        val snap = r.host.snapshots.getValue("w-1")
+        assertEquals(Instant.ofEpochMilli(snap.goodAt ?: snap.readAt), r.host.view("w-1")!!.fileReadAt)
+        assertNull("a card with no file read has nothing to clamp to", r.host.view("w-2"))
     }
 }
