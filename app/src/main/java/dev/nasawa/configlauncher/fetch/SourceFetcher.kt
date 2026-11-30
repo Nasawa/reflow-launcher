@@ -48,7 +48,7 @@ class SourceFetcher(
     enum class Failure { Refused, Unreachable, Tls, TimedOut, BadAnswer, BadRequest, Unapproved }
 
     sealed interface Outcome {
-        /** A 2xx answer that is a JSON object or array. [body] is the raw bytes (to tell an identical answer from a new one). Never logged. */
+        /** A 2xx answer that is a JSON object (an array or any other root is a failed fetch). [body] is the raw bytes (to tell an identical answer from a new one). Never logged. */
         class Data(val json: JsonObject, val body: ByteArray, val logUrl: String) : Outcome { override fun toString() = "Outcome.Data" }
         /** Nothing was sent: the source is waiting. [warning] is the status.json sentence. */
         data class Wait(val why: Waiting, val warning: String) : Outcome

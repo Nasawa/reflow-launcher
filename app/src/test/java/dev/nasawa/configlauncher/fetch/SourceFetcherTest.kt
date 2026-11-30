@@ -79,7 +79,7 @@ class SourceFetcherTest {
             val u = "http://ha.lan:${s.port}$p"
             val r = fetcher().fetch(req(u))
             assertTrue("$p $r", r is Outcome.Failed && r.why == Failure.BadAnswer)
-            assertEquals("""$src: the answer from "${o(u)}" wasn't a JSON object, but Reflow reads only a JSON object, so the last good data is kept. Point the source at an endpoint that returns a JSON object.""", (r as Outcome.Failed).warning)
+            assertEquals("""$src: the answer from "${o(u)}" wasn't a JSON object, so the last good data is kept. Point the source at an endpoint that returns a JSON object.""", (r as Outcome.Failed).warning)
         }
     }
 
@@ -119,7 +119,7 @@ class SourceFetcherTest {
         // Pragma's #405 copy (RW-9b): the root must be a JSON object
         assertEquals("""$p: the answer from "https://ha.example.com" wasn't valid JSON, so the last good data is kept. Point the source at an endpoint that returns a JSON object.""", FetchWarnings.failed(p, s, FetchWarnings.Why.NotJson))
         assertEquals("""$p: the answer from "https://ha.example.com" was a JSON array, but Reflow reads only a JSON object, so the last good data is kept. Point the source at an endpoint that returns a JSON object.""", FetchWarnings.failed(p, s, FetchWarnings.Why.NotObject))
-        assertEquals("""$p: the answer from "https://ha.example.com" wasn't a JSON object, but Reflow reads only a JSON object, so the last good data is kept. Point the source at an endpoint that returns a JSON object.""", FetchWarnings.failed(p, s, FetchWarnings.Why.NotAnObject))
+        assertEquals("""$p: the answer from "https://ha.example.com" wasn't a JSON object, so the last good data is kept. Point the source at an endpoint that returns a JSON object.""", FetchWarnings.failed(p, s, FetchWarnings.Why.NotAnObject))
         assertEquals("""$p: the answer from "https://ha.example.com" used an encoding Reflow doesn't read, so the last good data is kept. Use an endpoint that returns uncompressed JSON.""", FetchWarnings.failed(p, s, FetchWarnings.Why.Encoded))
         assertEquals("""$p: the answer from "https://ha.example.com" was broken or cut off, so the last good data is kept. Check that the address is an HTTP endpoint and that the server is working.""", FetchWarnings.failed(p, s, FetchWarnings.Why.Broken))
         assertEquals("$p: the request couldn't be built, so nothing was sent. Check the source address and its header values.", FetchWarnings.failed(p, "", FetchWarnings.Why.BadRequest))
