@@ -214,8 +214,8 @@ class CardHostTest {
         r.host.clearSnack()
         r.engine.refetch = { RefreshScheduler.Reload.AtCap(setOf(origin)) }
         r.clock[0] += 2_000; r.host.reload("w-1")
-        assertEquals("Refresh limit reached for this hour. Try again later.", r.host.snack)
-        assertEquals("Refresh limit reached for this hour. Try again later.", ctx.getString(R.string.reload_hour_cap))
+        assertEquals("Refresh limit reached. Try again later.", r.host.snack)
+        assertEquals("Refresh limit reached. Try again later.", ctx.getString(R.string.reload_hour_cap))
         r.host.clearSnack()
         for (ok in listOf(RefreshScheduler.Reload.Started(1), RefreshScheduler.Reload.NotVisible, RefreshScheduler.Reload.NothingToFetch)) {
             r.engine.refetch = { ok }; r.clock[0] += 2_000; r.host.reload("w-1"); assertNull("$ok says nothing", r.host.snack)

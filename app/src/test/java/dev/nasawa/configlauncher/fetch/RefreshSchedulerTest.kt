@@ -131,6 +131,32 @@ class RefreshSchedulerTest {
         z.advance(min - 1); assertEquals(1, z.calls.size); z.advance(1); assertEquals(2, z.calls.size)
     }
 
+    @Test fun theSixtySecondFloorAppliesAfterTheJitterSoPT1MIsBetween60And66Seconds() {
+        // Before the fix PT1M could come back after 54 s (60 s less 10%). The floor is on the final interval.
+        for ((rnd, wantMs) in listOf(0.0 to 60_000L, 0.25 to 60_000L, 0.5 to 60_000L, 0.75 to 63_000L, 1.0 to 66_000L)) {
+            val w = World(rnd = rnd); w.sched.setSources(listOf(source(every = min))); w.open(); w.ok(0)
+            val ended = w.now
+            w.advance(wantMs - 1); assertEquals("rnd $rnd: nothing before ${wantMs / 1000} s", 1, w.calls.size)
+            w.advance(1); assertEquals("rnd $rnd: due at ${wantMs / 1000} s", 2, w.calls.size)
+            assertEquals(wantMs, w.calls[1].at - ended)
+            assertTrue("rnd $rnd", (w.calls[1].at - ended) in 60_000L..66_000L)
+        }
+        // An every under a minute is raised to a minute first, so it has the same floor; a long every is still jittered by 10% either way.
+        val z = World(rnd = 0.0); z.sched.setSources(listOf(source(every = 30_000))); z.open(); z.ok(0)
+        z.advance(min - 1); assertEquals(1, z.calls.size); z.advance(1); assertEquals(2, z.calls.size)
+        val l = World(rnd = 0.0); l.sched.setSources(listOf(source(every = 10 * min))); l.open(); l.ok(0)
+        l.advance(9 * min - 1); assertEquals(1, l.calls.size); l.advance(1); assertEquals(2, l.calls.size)
+    }
+
+    @Test fun theFloorAlsoHoldsForTheFirstBackoffStepAndAfterAFailure() {
+        val w = World(rnd = 0.0); w.sched.setSources(listOf(source(every = min))); w.open(); w.fail(0)
+        // x2 of a minute, jittered down 10%, is 108 s: well over the floor, and never under it.
+        w.advance(108_000 - 1); assertEquals(1, w.calls.size); w.advance(1); assertEquals(2, w.calls.size)
+        val c = World(rnd = 0.0); c.sched.setSources(listOf(source(every = min))); c.open(); c.advance(0)
+        c.calls[0].done(Outcome.Cancelled)
+        c.advance(min - 1); assertEquals("a cancelled run is retried after the floor, not 54 s", 1, c.calls.size); c.advance(1); assertEquals(2, c.calls.size)
+    }
+
     // ---- paused on stop, glance after hidden time ----
 
     @Test fun closingAGateStopsWhatIsInFlightSetsNoTimerAndDropsTheLateAnswer() {
@@ -206,7 +232,7 @@ class RefreshSchedulerTest {
         assertEquals("the hour is used up", 60, starts.count { it < starts.first() + hour })
         assertTrue("it carries on once the hour moves", starts.size > 100)
         // The exact sentence is pinned in FetchWarningsCopyTest; here the scheduler must produce it for the capped source, with that source's own path.
-        assertTrue(w.sched.warnings.value.toString(), w.sched.warnings.value.any { it.startsWith("elements[") && it.contains("""was fetched 60 times in the last hour, so fetching from it pauses until the hour is up.""") })
+        assertTrue(w.sched.warnings.value.toString(), w.sched.warnings.value.any { it.startsWith("elements[") && it.contains("""was asked for data 60 times in the last hour, so fetching from it pauses until the oldest of those is an hour old.""") })
     }
 
     @Test fun theHourlyBudgetIsPerOrigin() {
@@ -271,6 +297,32 @@ class RefreshSchedulerTest {
         w.advance(1); assertEquals(3, w.calls.size)
     }
 
+    @Test fun aWaitRefundsTheStartOfTheRunThatWaitedNotTheOriginsNewest() {
+        // Grace's repro: a starts at 0, b at 5000, a answers Wait at 6000. c (same origin, due all along) must not start until b's start is 5 s old.
+        val w = World(); w.sched.setSources(listOf(source("a"), source("b"), source("c")))
+        w.open(); assertEquals(1, w.calls.size)
+        w.advance(5_000); assertEquals("b starts after the 5 s gap", 2, w.calls.size)
+        w.advance(1_000)
+        w.calls[0].done(Outcome.Wait(Waiting.SecretMissing, "w: needs a secret"))
+        assertEquals("a's slot is free, but b started at 5000 so c waits for 10000", 2, w.calls.size)
+        w.advance(3_999); assertEquals(2, w.calls.size)
+        w.advance(1); assertEquals("c starts at b + 5 s", 3, w.calls.size)
+        assertEquals(listOf(0L, 5_000L, 10_000L).map { it + 1_000_000L }, w.calls.map { it.at })
+        assertEquals("c", w.calls[2].req.url.substringAfterLast('/'))
+    }
+
+    @Test fun aWaitRefundsOneStartFromTheHourlyCountAndOnlyItsOwn() {
+        // Two sources on one origin: a starts (0), b starts (5000), a waits (6000). 1 start counted for the hour, b's.
+        val w = World(); w.sched.setSources(listOf(source("a", every = min), source("b", every = min)))
+        w.open(); w.advance(5_000)
+        w.calls[0].done(Outcome.Wait(Waiting.SecretMissing, "w: needs a secret"))
+        // b answers; a is waiting and never fetches again. Over the next hour b starts at most once a minute, a hour-long run never exceeds 60, and a's refund didn't free a second slot.
+        w.ok(1)
+        val starts = w.run(hour).filter { it > w.calls[1].at }
+        assertTrue("b alone: about one a minute", starts.size in 55..60)
+        assertTrue(w.calls.none { it.req.url.endsWith("/a") && it !== w.calls[0] })
+    }
+
     // ---- waiting sources ----
 
     @Test fun aRejectedOrWaitingSourceDoesNotFetchOrClimbTheLadderUntilUnblocked() {
@@ -292,7 +344,7 @@ class RefreshSchedulerTest {
         w.open(); w.calls[0].done(Outcome.Wait(Waiting.SecretMissing, "w: needs a secret"))
         repeat(80) { w.sched.unblock(); w.calls.last().done(Outcome.Wait(Waiting.SecretMissing, "w: needs a secret")) }
         assertEquals(81, w.calls.size); assertEquals("every look was at the same moment", 1, w.calls.map { it.at }.toSet().size)
-        assertTrue("no 5 s gap or hourly cap was used up by looking", w.sched.warnings.value.none { it.contains("fetched 60 times") })
+        assertTrue("no 5 s gap or hourly cap was used up by looking", w.sched.warnings.value.none { it.contains("asked for data 60 times") })
         w.sched.unblock(); assertEquals(82, w.calls.size); w.ok(81); assertTrue(w.sched.warnings.value.isEmpty())
     }
 
@@ -318,6 +370,20 @@ class RefreshSchedulerTest {
         assertTrue(w.calls.last().at - t < 1_000)
         w.ok(1, """{"v":2}""")
         assertEquals("""{"v":2}""", (w.sched.snapshots.value.getValue("w1").getValue("a") as JsonObject).getValue("v").let { (it as JsonPrimitive).content })
+    }
+
+    @Test fun tooSoonWinsOverAtCap() {
+        val o = dev.nasawa.configlauncher.config.Origins.ofUrl("https://ha.example")!!
+        val w = World(); w.sched.setSources((1..4).map { source("s$it", id = "w$it", every = min, n = it) } + listOf(source("x", id = "wx", n = 9, origin = "https://ha.example", every = 10 * hour)))
+        w.open(); while (w.calls.size < 59) w.run(1_000)
+        assertEquals(59, w.calls.size)
+        assertEquals("the 60th start of the hour is this manual refresh", Reload.Started(1), w.sched.reload("wx"))
+        assertEquals(60, w.calls.size); w.ok(59)
+        // The origin is now at the cap, and the widget refreshed a moment ago: TooSoon is the answer, not AtCap.
+        w.advance(2_000); assertEquals(Reload.TooSoon, w.sched.reload("wx"))
+        w.advance(7_999); assertEquals(Reload.TooSoon, w.sched.reload("wx"))
+        w.advance(1); assertEquals("ten seconds later the cap is the reason", Reload.AtCap(setOf(o)), w.sched.reload("wx"))
+        assertEquals("nothing started", 60, w.calls.size)
     }
 
     @Test fun aManualRefreshCountsTowardTheSixtyAndIsRefusedAtTheCap() {
@@ -408,6 +474,35 @@ class RefreshSchedulerTest {
     }
 
     // ---- no background execution ----
+
+    @Test fun noMainSourceFileSchedulesAnAlarmJobWorkServiceOrWakeLock() {
+        // The whole main source set, ConfigLauncherApp.kt and the manifest included. The one allowed use is reading the next alarm for `{nextAlarm}` (AmbientSources.kt:
+        // `AlarmManager.getNextAlarmClock` and its changed broadcast); nothing schedules or sets one.
+        val root = java.io.File(System.getProperty("repoRoot")!!, "app/src/main")
+        val files = root.walkTopDown().filter { it.isFile && (it.extension == "kt" || it.extension == "java") }.toList()
+        assertTrue("walked the whole source set, not a few files", files.size > 100 && files.any { it.name == "ConfigLauncherApp.kt" } && files.any { it.name == "RefreshScheduler.kt" } && files.any { it.name == "MainActivity.kt" })
+        val words = listOf("AlarmManager", "ALARM_SERVICE", "JobScheduler", "WorkManager", "WorkRequest", "JobService", "startForeground", "ForegroundService", ": Service(", "extends Service", "startService",
+            "bindService", "PendingIntent", "WakeLock", "setExact", "setAlarmClock", "setInexactRepeating", "setRepeating", "setWindow(", "SCHEDULE_EXACT_ALARM", "USE_EXACT_ALARM")
+        val readOnlyAlarm = listOf("import android.app.AlarmManager", "AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED", "getSystemService(AlarmManager::class.java)?.nextAlarmClock")
+        val hits = mutableListOf<String>()
+        for (f in files) {
+            var inBlock = false
+            f.readLines().forEachIndexed { i, raw ->
+                var line = raw
+                if (inBlock) { if ("*/" in line) { inBlock = false; line = line.substringAfter("*/") } else line = "" }
+                while ("/*" in line) { val rest = line.substringAfter("/*"); if ("*/" in rest) line = line.substringBefore("/*") + rest.substringAfter("*/") else { line = line.substringBefore("/*"); inBlock = true } }
+                line = line.substringBefore("//")
+                for (w in words) if (line.contains(w)) {
+                    val allowed = w == "AlarmManager" && f.name == "AmbientSources.kt" && readOnlyAlarm.any { line.contains(it) }
+                    if (!allowed) hits += "${f.relativeTo(root)}:${i + 1}: $w"
+                }
+            }
+        }
+        assertEquals(emptyList<String>(), hits)
+        val manifest = java.io.File(root, "AndroidManifest.xml").readText()
+        for (w in listOf("<service", "WAKE_LOCK", "SCHEDULE_EXACT_ALARM", "USE_EXACT_ALARM", "RECEIVE_BOOT_COMPLETED", "FOREGROUND_SERVICE")) assertFalse("manifest has $w", manifest.contains(w))
+        assertEquals("the one receiver is the existing debug reload broadcast", 1, "<receiver".toRegex().findAll(manifest).count()); assertTrue(manifest.contains(".ReloadReceiver"))
+    }
 
     @Test fun theSchedulerCodeHasNoAlarmJobWorkManagerOrServiceAndNoRealClockOrThread() {
         val root = java.io.File(System.getProperty("repoRoot")!!, "app/src/main/java/dev/nasawa/configlauncher/fetch")

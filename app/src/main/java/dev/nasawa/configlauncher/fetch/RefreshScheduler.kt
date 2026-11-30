@@ -18,7 +18,7 @@ import kotlinx.serialization.json.JsonElement
  * - **Gates ([Gates.open]).** Home started, screen on, keyguard down, home not covered by the drawer or a sheet, a validated network, and
  *   Data Saver not restricting it. Any gate closing cancels what is in flight and sets no timer. A source also needs its card on the
  *   page that has **settled** ([Gates.page]); off-page sources fetch when their page settles.
- * - **Timer.** Each source is due at `max(every, 60 s)`, jittered by plus or minus 10%, counted from when its last fetch ended. One
+ * - **Timer.** Each source is due at `max(every, 60 s)`, jittered by plus or minus 10%, and then never under 60 s (the floor applies after the jitter), counted from when its last fetch ended. One
  *   wake-up covers all the sources (the next due time), and nothing is set while the gates are closed. A source that is already due when
  *   the gates open is fetched at once (the "glance"), one fetch per source.
  * - **Limits.** 2 in flight per canonical origin, 4 connections across the whole app, 5 s between starts to one origin, and at most 60
@@ -75,7 +75,7 @@ class RefreshScheduler(
         data object NotVisible : Reload
         /** Every source of the card is waiting (a secret or an OK), already in flight, or the card has none. */
         data object NothingToFetch : Reload
-        /** Every source that could run is on an origin that is at the hourly cap (60 starts in the last hour). [origins] are canonical. The snackbar says `Refresh limit reached for this hour. Try again later.` */
+        /** Every source that could run is on an origin that is at the hourly cap (60 starts in the last hour). [origins] are canonical. The snackbar says `Refresh limit reached. Try again later.` (TooSoon wins when both apply.) */
         data class AtCap(val origins: Set<String>) : Reload
     }
 
@@ -91,7 +91,8 @@ class RefreshScheduler(
         var budgetWarning: String? = null
     }
 
-    private class Run(val state: State) { @Volatile var dropped = false }
+    /** One fetch in flight. [startedAt] is its entry in the origin's start list, so a refund removes this run's start and no other. */
+    private class Run(val state: State, val startedAt: Long) { @Volatile var dropped = false }
 
     private val lock = Any()
     private var gates = Gates()
@@ -106,7 +107,7 @@ class RefreshScheduler(
     /** element id -> source name -> the last good answer. It changes only when an answer's body differs from the last one (no recompose for an identical answer). */
     val snapshots: StateFlow<Map<String, Map<String, JsonElement>>> = _snapshots
     private val _warnings = MutableStateFlow<List<String>>(emptyList())
-    /** The sentences for status.json `warnings`: the every clamp, a waiting or rejected secret, a failed fetch, a source held by the hourly cap. Empty once they clear. */
+    /** The sentences for status.json `warnings`: a waiting or rejected secret, a failed fetch, a source held by the hourly cap. Empty once they clear. (The `every` clamp is a load warning from the validator, not from here.) */
     val warnings: StateFlow<List<String>> = _warnings
 
     /** Replace the sources (a new file loaded). A source whose definition is unchanged keeps its timer, backoff and last answer. */
@@ -210,7 +211,7 @@ class RefreshScheduler(
             st.manual = false
             starts.getOrPut(src.origin) { ArrayDeque() }.addLast(now)
             lastStart[src.origin] = now
-            out += Run(st).also { st.running = it }
+            out += Run(st, now).also { st.running = it }
         }
         if (warned) publishWarnings()
         if (next == Long.MAX_VALUE) cancelWake()
@@ -248,14 +249,14 @@ class RefreshScheduler(
                     if (!same) _snapshots.value = _snapshots.value + (src.elementId to (_snapshots.value[src.elementId].orEmpty() + (src.name to outcome.json)))
                     st.due = now + jitter(base)
                 }
-                is Outcome.Wait -> { refund(src.origin); st.waiting = true; st.warnings = listOf(outcome.warning) }
+                is Outcome.Wait -> { refund(src.origin, r.startedAt); st.waiting = true; st.warnings = listOf(outcome.warning) }
                 is Outcome.Rejected -> { st.waiting = true; st.warnings = outcome.warnings }
                 is Outcome.Failed -> {
                     st.failures++; st.warnings = listOf(outcome.warning)
                     val mult = 1L shl minOf(st.failures, MAX_DOUBLINGS)
                     st.due = now + minOf(jitter(base * mult), maxOf(base, HOUR_MS))
                 }
-                Outcome.Cancelled, Outcome.Inert -> { refund(src.origin); st.due = now + jitter(base) }
+                Outcome.Cancelled, Outcome.Inert -> { refund(src.origin, r.startedAt); st.due = now + jitter(base) }
                 null -> { st.failures++; st.due = now + minOf(jitter(base * (1L shl minOf(st.failures, MAX_DOUBLINGS))), maxOf(base, HOUR_MS)) }
             }
             publishWarnings()
@@ -264,14 +265,18 @@ class RefreshScheduler(
         run(toStart)
     }
 
-    /** A start that found nothing to fetch (the source was waiting) doesn't count toward the 60 or the 5 s gap. */
-    private fun refund(origin: String) {
+    /**
+     * A start that found nothing to fetch (the source was waiting) doesn't count toward the 60 or the 5 s gap. It removes **that run's** start ([startedAt]),
+     * never the origin's newest: another source may have started since, and its start and its gap stay.
+     */
+    private fun refund(origin: String, startedAt: Long) {
         val q = starts[origin] ?: return
-        if (q.isNotEmpty()) q.removeLast()
+        q.remove(startedAt)
         q.lastOrNull()?.let { lastStart[origin] = it } ?: lastStart.remove(origin)
     }
 
-    private fun jitter(ms: Long): Long = (ms * (1.0 - JITTER + 2 * JITTER * random())).toLong()
+    /** The jittered interval, never under [MIN_EVERY_MS]: the 60 s floor applies after the jitter, so `PT1M` isn't shortened to 54 s. */
+    private fun jitter(ms: Long): Long = maxOf(MIN_EVERY_MS, (ms * (1.0 - JITTER + 2 * JITTER * random())).toLong())
 
     private fun publishSnapshots() {
         val live = states.values.map { it.source }

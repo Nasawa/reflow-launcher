@@ -369,6 +369,37 @@ class CardFetch(unittest.TestCase):
         self.assertEqual([], V.warnings(tree, feature_level=V.FL_FETCH))
         self.assertEqual(1, len(V.ci_errors(tree, feature_level=V.FL_FETCH)))
 
+    def test_every_and_stale_after_are_capped_at_p30d_and_share_cases_with_kotlin(self):
+        # #403 follow-up: larger than P30D, or an overflowing part, is the existing invalid-duration error (not saturated). Same cases as CardDurationCapTest.
+        cases = json.loads((HERE / "testdata" / "durations.json").read_text())["cases"]
+        self.assertGreater(len(cases), 20)
+        for c in cases:
+            self.assertEqual(c["ms"], V.Card.duration_ms(c["s"]), repr(c["s"]))
+        base = {"id": "w-1", "type": "card", "requires": 7, "page": "home", "x": 0, "y": 0, "w": 4, "h": 3,
+                "capabilities": [{"kind": "net.fetch", "origins": ["https://ha.example.com"]}],
+                "layouts": {"1x1": [{"type": "text", "text": "hi"}]}}
+
+        def errs(every, stale="PT5M"):
+            raw = json.dumps({"schemaVersion": 1, "pages": [{"id": "home", "items": []}], "elements": [dict(base, data={
+                "staleAfter": stale, "sources": [{"name": "a", "url": "https://ha.example.com/a", "every": every}]})]}).encode()
+            tree, e = V.validate(raw, use_schema=False, ci=True, feature_level=V.FL_FETCH)
+            if tree is not None:
+                V.warnings(tree, feature_level=V.FL_FETCH)       # must not raise for any value
+            return e
+
+        for c in cases:
+            s = c["s"]
+            if not s.startswith("P") or s.strip() != s:
+                continue
+            if c["ms"] is not None:
+                self.assertEqual([], errs(s), s)
+                self.assertEqual([], errs("PT5M", s), s)
+            else:
+                self.assertEqual([f'elements[0].data.sources[0].every: "{s}" is not valid'], errs(s), s)
+                self.assertEqual([f'elements[0].data.staleAfter: "{s}" is not valid'], errs("PT5M", s), s)
+        self.assertEqual([], errs("P30D"))
+        self.assertEqual(['elements[0].data.sources[0].every: "P30DT1S" is not valid'], errs("P30DT1S"))
+
     def test_cli_prints_the_every_clamp_as_a_warning_and_exits_zero(self):
         import tempfile
         card = {"id": "w-1", "type": "card", "requires": 7, "page": "home", "x": 0, "y": 0, "w": 4, "h": 3,
