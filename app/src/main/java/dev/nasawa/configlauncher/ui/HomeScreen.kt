@@ -945,9 +945,11 @@ fun HomeScreen(vm: HomeViewModel) {
                     // The engine checks the shown lines against the file it has loaded now; a changed card is refused.
                     if (vm.store.engine.allowConsent(o.prompt.id, o.lines)) {
                         scope.launch(kotlinx.coroutines.Dispatchers.IO) { vm.store.engine.consentChanged() }
+                        // RW-10 §6.5: the http OK follows `Allow` (one sheet per http secret line with no OK, in turn); a file load never opens it.
+                        vm.secretActions.afterAllow(consentText(o.prompt.title) ?: o.prompt.id, o.lines)
                     } else changedSnack = res.getString(R.string.consent_changed_snack, consentText(o.prompt.title) ?: o.prompt.id)
                 },
-                onDismiss = { consentOpen = null })
+                onDismiss = { consentOpen = null }, secrets = vm.secretActions)
         }
         if (updateHint) UpdateHintSheet { updateHint = false }
         hostedSheet?.let { t ->
@@ -1029,7 +1031,10 @@ fun HomeScreen(vm: HomeViewModel) {
             notice = changedSnack.takeIf { detailFor == null }, snack = consentSnacks.forReview(detailFor), onUndo = consentSnacks::undo)
         detailFor?.let { id ->
             val st = consentReport.firstOrNull { it.id == id }
-            val d = if (consent == null || st == null) null else ConsentUi.detail(ui.load.config, st, consent.entry(id))
+            // RW-10: a row's state is read again after an entry, a forget or an OK (secretVersion), never from the snapshot.
+            val secretVersion by vm.secretActions.version.collectAsStateWithLifecycle(0)
+            val d = if (consent == null || st == null) null else ConsentUi.detail(ui.load.config, st, consent.entry(id),
+                secretState = { n, o -> secretVersion.let { vm.secretActions.state(n, o) } })
             if (consent == null || d == null) { LaunchedEffect(id) { detailFor = null }; return@let }
             val installed by vm.installedApps.collectAsStateWithLifecycle()
             fun changed() { scope.launch(kotlinx.coroutines.Dispatchers.IO) { vm.store.engine.consentChanged() } }
@@ -1048,7 +1053,7 @@ fun HomeScreen(vm: HomeViewModel) {
                     before?.let { b -> { consent.undo(id, b, dev.nasawa.configlauncher.consent.Consent.Event.Kind.SiteRemoved) } }
                 },
                 onDismiss = { detailFor = null }, snack = consentSnacks.forDetail(id), onSnack = consentSnacks::show, onUndo = consentSnacks::undo,
-                notice = changedSnack)
+                notice = changedSnack, secrets = vm.secretActions)
         }
         if (titleBarSheet) TitleBarSheet(TitleBarEdits.state(ui.load.config),
             onToggle = { on -> TitleBarEdits.toggle(vm.store.shownConfig(), on)?.let(vm.store::edit) },
