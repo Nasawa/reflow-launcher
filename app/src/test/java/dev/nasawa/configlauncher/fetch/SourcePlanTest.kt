@@ -16,13 +16,17 @@ class SourcePlanTest {
     private fun card(id: String, page: String, sources: String, y: Int = 0, title: String? = null, origins: String = """["https://ha.example.com","https://api.example.com"]""") =
         """{"id":"$id","type":"card","requires":7,${title?.let { """"title":"$it",""" } ?: ""}"page":"$page","x":0,"y":$y,"w":4,"h":3,"capabilities":[{"kind":"data.file"},{"kind":"net.fetch","origins":$origins,"secrets":["ha"]}],"data":{"sources":$sources},"layouts":{"1x1":[{"type":"text","text":"hi"}]}}"""
 
+    private fun o(u: String) = dev.nasawa.configlauncher.config.Origins.ofUrl(u)!!
+    /** What the user approved for every card here (RW-10): both of the card's declared origins. */
+    private val both: (String) -> Set<String> = { setOf(o("https://ha.example.com"), o("https://api.example.com")) }
+
     @Test fun everySourceBecomesOneSourceWithItsOriginEveryAuthAndTheFilesIndexes() {
         val c = cfg(
             card("a", "home", """[{"name":"one","url":"https://ha.example.com/x","every":"PT5M","auth":[{"secret":"ha","as":"bearer"}],"headers":{"X-A":"b"}},
               {"name":"two","url":"https://api.example.com/y"}]""", title = "Usage"),
             card("b", "two", y = 0, sources = """[{"name":"three","url":"https://ha.example.com/z","every":"PT30S"}]"""),
         )
-        val s = SourcePlan.sources(c, 7)
+        val s = SourcePlan.sources(c, 7, both)
         assertEquals(listOf("one", "two", "three"), s.map { it.name })
         assertEquals(listOf("home", "home", "two"), s.map { it.page })
         assertEquals(listOf(5 * 60_000L, RefreshScheduler.DEFAULT_EVERY_MS, 30_000L), s.map { it.everyMs })
@@ -37,16 +41,39 @@ class SourcePlanTest {
 
     @Test fun aSourceWithASkipRuleIsNotInThePlanAndTheNextOneKeepsItsFileIndex() {
         val c = cfg(card("a", "home", """[{"name":"one","url":"https://ha.example.com/x","headers":{"X":"{data:a}"}},{"name":"two","url":"https://ha.example.com/y"}]"""))
-        val s = SourcePlan.sources(c, 7)
+        val s = SourcePlan.sources(c, 7, both)
         assertEquals(listOf("two"), s.map { it.name }); assertEquals("elements[0].data.sources[1]", s.single().sourcePath)
     }
 
     @Test fun aCardThePhoneMayNotFetchForIsLeftOut() {
         val c = cfg(card("a", "home", """[{"name":"one","url":"https://ha.example.com/x"}]"""), card("b", "home", """[{"name":"one","url":"https://ha.example.com/x"}]""", y = 4))
-        assertEquals(listOf("b"), SourcePlan.sources(c, 7) { it == "b" }.map { it.request.elementId })
+        assertEquals(listOf("b"), SourcePlan.sources(c, 7, both) { it == "b" }.map { it.request.elementId })
     }
 
     @Test fun belowLevelSevenThereAreNoSources() {
         assertEquals(emptyList<Any>(), SourcePlan.sources(cfg(card("a", "home", """[{"name":"one","url":"https://ha.example.com/x"}]""")), 6))
+    }
+
+    // ---- RW-10: approvedOrigins is exactly what the user approved ----
+
+    @Test fun approvedOriginsAreTheApprovedSetNotTheOnesTheCardDeclares() {
+        val c = cfg(card("a", "home", """[{"name":"one","url":"https://ha.example.com/x"},{"name":"two","url":"https://api.example.com/y"}]"""))
+        val s = SourcePlan.sources(c, 7, approved = { setOf(o("https://ha.example.com")) })
+        assertEquals("the card declares two origins, the user approved one", setOf(o("https://ha.example.com")), s[0].request.approvedOrigins)
+        assertEquals(setOf(o("https://ha.example.com")), s[1].request.approvedOrigins)
+    }
+
+    @Test fun nothingApprovedMeansNoOriginAndTheDefaultIsNothingToo() {
+        val c = cfg(card("a", "home", """[{"name":"one","url":"https://ha.example.com/x"}]"""))
+        assertEquals(emptySet<String>(), SourcePlan.sources(c, 7, approved = { emptySet() }).single().request.approvedOrigins)
+        assertEquals("no caller gets an origin by forgetting to say", emptySet<String>(), SourcePlan.sources(c, 7).single().request.approvedOrigins)
+    }
+
+    @Test fun eachCardGetsItsOwnApprovedSetAndHttpAndHttpsOfOneHostAreSeparate() {
+        val c = cfg(card("a", "home", """[{"name":"one","url":"https://ha.example.com/x"}]"""), card("b", "home", """[{"name":"one","url":"https://ha.example.com/x"}]""", y = 4))
+        val s = SourcePlan.sources(c, 7, approved = { id -> if (id == "a") setOf(o("http://ha.example.com")) else setOf(o("https://ha.example.com")) })
+        assertEquals(setOf(o("http://ha.example.com")), s[0].request.approvedOrigins)
+        assertEquals(setOf(o("https://ha.example.com")), s[1].request.approvedOrigins)
+        assertNotEquals(o("http://ha.example.com"), o("https://ha.example.com"))
     }
 }

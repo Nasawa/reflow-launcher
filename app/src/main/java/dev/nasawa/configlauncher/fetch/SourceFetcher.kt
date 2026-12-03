@@ -29,7 +29,6 @@ class SourceFetcher(
     private val clients: FetchClients,
     private val secrets: SecretStore,
     private val acks: HttpSecretAcks,
-    private val prompts: HttpSecretPrompts? = null,
     private val featureLevel: Int = Elements.FEATURE_LEVEL,
 ) {
     /**
@@ -91,7 +90,6 @@ class SourceFetcher(
         }
         val names = r.auth.map { it.secret }.distinct()
         if (http) names.firstOrNull { !acks.isAcknowledged(it, origin) }?.let { name ->
-            prompts?.request(HttpSecretPrompts.Prompt(r.widget, name, origin))
             return Outcome.Wait(Waiting.NeedsOk, FetchWarnings.waitingForOk(elementPath, r.widget, name))
         }
         var calls = 0

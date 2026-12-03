@@ -179,24 +179,21 @@ fun SecretEntrySheet(req: SecretEntry.Request, onSave: (CharSequence) -> SecretE
 }
 
 /**
- * `Forget secret` (§6.4): can't be undone, so it confirms. `Cancel` has initial focus and `Forget` is in the error
- * colour, as the widget `ForgetDialog`. The dialog shows the name and origin, never the value.
+ * `Forget secret` (RW-10, Pragma's final copy): can't be undone, so it confirms, as `Forget approval`. `Cancel` has initial focus and `Forget` is in the error colour. The body
+ * says which origin stops updating, plus (for an http origin) that the unencrypted OK goes too. The dialog shows the name and origin, never the value.
  */
 @Composable
 fun ForgetSecretDialog(name: String, origin: String, onForget: () -> Unit, onCancel: () -> Unit) {
     val cancelFocus = remember { FocusRequester() }
     val shown = SecretEntry.displayOrigin(origin)
-    val spoken = stringResource(R.string.secret_forget_a11y, name, shown)
+    val body = stringResource(R.string.secret_forget_body, shown) +
+        if (origin.startsWith("http://")) " " + stringResource(R.string.secret_forget_body_http) else ""
     AlertDialog(
         onDismissRequest = onCancel,
-        title = { Text(stringResource(R.string.secret_forget_title, name, shown)) },
-        text = { Text(stringResource(R.string.secret_forget_body)) },
-        dismissButton = { TextButton(onCancel, Modifier.focusRequester(cancelFocus)) { Text(stringResource(R.string.secret_forget_cancel)) } },
-        confirmButton = {
-            TextButton(onForget, Modifier.semantics { contentDescription = spoken }) {
-                Text(stringResource(R.string.secret_forget_confirm), color = MaterialTheme.colorScheme.error)
-            }
-        },
+        title = { Text(stringResource(R.string.secret_forget_title, name)) },
+        text = { Text(body) },
+        dismissButton = { TextButton(onCancel, Modifier.focusRequester(cancelFocus)) { Text(stringResource(R.string.forget_cancel)) } },
+        confirmButton = { TextButton(onForget) { Text(stringResource(R.string.forget_confirm), color = MaterialTheme.colorScheme.error) } },
     )
     LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; runCatching { cancelFocus.requestFocus() } }
 }

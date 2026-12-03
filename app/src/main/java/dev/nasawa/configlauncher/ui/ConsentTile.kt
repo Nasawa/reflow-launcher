@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -326,7 +327,8 @@ private fun LineList(header: String, lines: List<Line>, appLabel: (String) -> St
             Column(Modifier.padding(top = 6.dp).semantics(mergeDescendants = true) {
                 collectionItemInfo = CollectionItemInfo(i, 1, 0, 1)
             }) {
-                Text("· $shown", modifier = Modifier.clearAndSetSemantics { contentDescription = spoken })
+                if (l.kind == Line.Kind.Net) LineBody(l, appLabel, isNew, notes = true)
+                else Text("· $shown", modifier = Modifier.clearAndSetSemantics { contentDescription = spoken })
                 if (l.kind == Line.Kind.OpenSource) {
                     // Q-C3 / §17.5: the http note sits directly under the source line, with ▲ so it isn't colour-only;
                     // TalkBack reads it without the glyph (#158, Pragma).
@@ -349,4 +351,44 @@ internal fun lineText(l: Line, appLabel: (String) -> String): String = when (l.k
     Line.Kind.OpenApp -> stringResource(R.string.cap_open_app, appLabel(l.arg ?: ""))
     Line.Kind.OpenSource -> stringResource(R.string.cap_open_source, l.arg ?: "")
     Line.Kind.OpenAsk -> stringResource(R.string.cap_open_ask)
+    Line.Kind.Net -> netText(l.origins, expanded = false)
+    Line.Kind.Secret -> stringResource(R.string.cap_secret, l.arg ?: "", ConsentUi.netHost(l.origin ?: ""))
+}
+
+/** `Connect to a, b and c` (the locale's list format); more than three → `a, b, c and 2 more`, and [expanded] shows them all. */
+@Composable
+internal fun netText(origins: List<String>, expanded: Boolean): String {
+    val hosts = origins.map(ConsentUi::netHost)
+    val list = if (hosts.size <= 3 || expanded) joinList(hosts)
+        else stringResource(R.string.cap_list_more, hosts.take(3).joinToString(", "), hosts.size - 3)
+    return stringResource(R.string.cap_net, list)
+}
+
+/**
+ * A line's text; a `Connect to …` line over three origins is a button that opens and closes its full list. With [notes] (the prompt only) an http origin gets `cap_http_note`
+ * under it, then `cap_private_note` when the host is a literal local-network address or `localhost`. [isNew] writes `New: …` and speaks `new, …`.
+ */
+@Composable
+internal fun LineBody(l: Line, appLabel: (String) -> String, isNew: Boolean = false, style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyLarge, notes: Boolean = false) {
+    if (l.kind != Line.Kind.Net) {
+        Text("· " + lineText(l, appLabel), style = style)
+        return
+    }
+    var expanded by remember { androidx.compose.runtime.mutableStateOf(false) }
+    val many = l.origins.size > 3
+    val text = netText(l.origins, expanded)
+    val shown = if (isNew) stringResource(R.string.consent_new_prefix, text) else text
+    val spoken = if (isNew) stringResource(R.string.consent_new_a11y, text) else text
+    Text("· $shown", style = style, modifier = Modifier.then(if (many) Modifier.clickable(role = Role.Button) { expanded = !expanded } else Modifier)
+        .clearAndSetSemantics { contentDescription = spoken; if (many) role = Role.Button; if (many) onClick { expanded = !expanded; true } })
+    if (notes) l.origins.filter { it.startsWith("http://") }.forEach { o ->
+        val note = stringResource(R.string.cap_http_note, o)
+        Text("▲ $note", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 10.dp).clearAndSetSemantics { contentDescription = note })
+        if (ConsentUi.privateNote(o)) {
+            val priv = stringResource(R.string.cap_private_note, o)
+            Text("▲ $priv", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 10.dp).clearAndSetSemantics { contentDescription = priv })
+        }
+    }
 }

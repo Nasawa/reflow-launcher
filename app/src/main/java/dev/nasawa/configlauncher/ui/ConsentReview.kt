@@ -28,7 +28,7 @@ fun consentTime(t: Long): String =
     android.text.format.DateUtils.formatSameDayTime(t, System.currentTimeMillis(), java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).toString()
 
 /** The locale's list format (`a, b and c`). */
-private fun joinList(items: List<String>): String = android.icu.text.ListFormatter.getInstance().format(items)
+internal fun joinList(items: List<String>): String = android.icu.text.ListFormatter.getInstance().format(items)
 
 @Composable
 private fun secondary() = MaterialTheme.colorScheme.onSurfaceVariant
@@ -150,7 +150,7 @@ private fun ReviewRow(r: ConsentUi.Row, onClick: () -> Unit) {
             }
             Consent.State.Allowed -> if (r.chips.isNotEmpty()) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 r.chips.forEach { c ->
-                    Text(stringResource(if (c == ConsentUi.Chip.Show) R.string.chip_show else R.string.chip_open), style = MaterialTheme.typography.labelSmall,
+                    Text(stringResource(when (c) { ConsentUi.Chip.Show -> R.string.chip_show; ConsentUi.Chip.Open -> R.string.chip_open; ConsentUi.Chip.Internet -> R.string.chip_internet }), style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
                 }
             }
@@ -164,6 +164,7 @@ private fun nounText(n: ConsentUi.Noun) = stringResource(when (n) {
     ConsentUi.Noun.Data -> R.string.review_noun_data
     ConsentUi.Noun.Apps -> R.string.review_noun_apps
     ConsentUi.Noun.Links -> R.string.review_noun_links
+    ConsentUi.Noun.Internet -> R.string.review_noun_internet
 })
 
 // ---- Widget detail (§17.6) ----

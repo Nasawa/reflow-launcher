@@ -52,7 +52,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshSources() {
         if (Elements.FEATURE_LEVEL < Elements.FL_FETCH) return
         val allowed = store.engine.consentReport().filter { it.state == Consent.State.Allowed }.map { it.id }.toSet()
-        refresh.setSources(SourcePlan.sources(store.state.value.config) { it in allowed })
+        val consent = store.engine.consent
+        refresh.setSources(SourcePlan.sources(store.state.value.config, allowed = { it in allowed }, approved = { id -> consent?.approvedOrigins(id).orEmpty() }))
     }
 
     init {

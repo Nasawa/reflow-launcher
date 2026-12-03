@@ -2,6 +2,7 @@ package dev.nasawa.configlauncher.consent
 
 import dev.nasawa.configlauncher.config.Card
 import dev.nasawa.configlauncher.config.Elements
+import dev.nasawa.configlauncher.config.Origins
 import dev.nasawa.configlauncher.model.LauncherConfig
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -81,8 +82,30 @@ object Consent {
 
     private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
-    /** The card's lines, sorted and de-duplicated (its fingerprint). */
-    fun lines(card: JsonObject): List<String> {
+    /** RW-10 (reflow-widgets.md §6.1): `net.fetch <canonical origin>`, one per origin, and `secret <name> @ <canonical origin>`, one per declared secret and origin. */
+    const val NET = "net.fetch "
+    const val SECRET = "secret "
+    private const val AT = " @ "
+
+    fun netLine(origin: String) = "$NET$origin"
+    fun secretLine(name: String, origin: String) = "$SECRET$name$AT$origin"
+
+    /** The canonical origins of the `net.fetch` lines in [lines] (a card's lines or an approval ceiling). */
+    fun netOrigins(lines: Collection<String>): Set<String> = lines.filter { it.startsWith(NET) }.map { it.removePrefix(NET) }.toSet()
+
+    /** `(name, canonical origin)` of a `secret` line, or null for any other line. */
+    fun secretOf(line: String): Pair<String, String>? {
+        if (!line.startsWith(SECRET)) return null
+        val rest = line.removePrefix(SECRET)
+        val i = rest.indexOf(AT)
+        return if (i <= 0) null else rest.substring(0, i) to rest.substring(i + AT.length)
+    }
+
+    /**
+     * The card's lines, sorted and de-duplicated (its fingerprint). From [featureLevel] 7 (`FL_FETCH`) a `net.fetch` capability gives one `net.fetch` line
+     * per origin and one `secret` line per declared secret and origin, **from the capabilities only** (a source's `auth` adds nothing). Below 7 it is the bare kind, as before.
+     */
+    fun lines(card: JsonObject, featureLevel: Int = Elements.FEATURE_LEVEL): List<String> {
         val source = card.str("source")?.let(::canonicalSource)
         val out = sortedSetOf<String>()
         (card["capabilities"] as? JsonArray).orEmpty().forEach { c ->
@@ -93,14 +116,19 @@ object Consent {
                 // #364: silent and never listed; it opens the launcher's own drawer and reaches nothing.
                 "ui.openDrawer" -> {}
                 null -> {}
+                "net.fetch" -> if (featureLevel < Elements.FL_FETCH) out += kind else {
+                    val origins = (o["origins"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.let(Origins::canonical) }
+                    val secrets = (o["secrets"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+                    origins.forEach { og -> out += netLine(og); secrets.forEach { s -> out += secretLine(s, og) } }
+                }
                 else -> out += kind
             }
         }
         return out.toList()
     }
 
-    /** Lines that need the user's OK before the card goes live. In stage 3 only `ui.openUrl` with a `source`. */
-    fun needsOk(line: String): Boolean = line.startsWith("ui.openUrl ")
+    /** Lines that need the user's OK before the card goes live: `ui.openUrl` with a `source`, and (level 7) every `net.fetch` origin and `secret` line. */
+    fun needsOk(line: String): Boolean = line.startsWith("ui.openUrl ") || line.startsWith(NET) || line.startsWith(SECRET)
 
     /**
      * Phone data + Internet combination (ux.md §17.1): prompts once even when each part was approved alone. Stage 3
@@ -124,13 +152,13 @@ object Consent {
     }
 
     /** Cards this phone shows (skipped ones have no consent state), with their status.json path. */
-    fun cards(c: LauncherConfig): List<Pair<String, JsonObject>> = c.elements.orEmpty().mapIndexedNotNull { i, e ->
-        if (Elements.typeOf(e) == Card && e.str("id") != null) "elements[$i]" to e else null
+    fun cards(c: LauncherConfig, featureLevel: Int = Elements.FEATURE_LEVEL): List<Pair<String, JsonObject>> = c.elements.orEmpty().mapIndexedNotNull { i, e ->
+        if (Elements.typeOf(e, featureLevel) == Card && e.str("id") != null) "elements[$i]" to e else null
     }
 
-    fun report(c: LauncherConfig, entries: Map<String, Entry>): List<Status> = cards(c).map { (path, e) ->
+    fun report(c: LauncherConfig, entries: Map<String, Entry>, featureLevel: Int = Elements.FEATURE_LEVEL): List<Status> = cards(c, featureLevel).map { (path, e) ->
         val id = e.str("id")!!
-        val lines = lines(e)
+        val lines = lines(e, featureLevel)
         val (s, missing) = state(lines, entries[id])
         Status(id, path, e.str("title")?.takeIf { it.isNotBlank() } ?: id, s, lines, missing)
     }

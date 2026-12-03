@@ -30,9 +30,8 @@ class SourceFetcherTest {
     private val secrets by lazy { SecretStore(File(tmp.root, "secrets"), TestCipher()) }
     private val consent by lazy { File(tmp.root, "consent") }
     private val acks by lazy { HttpSecretAcks(consent) }
-    private val prompts by lazy { HttpSecretPrompts(acks) }
-    private fun fetcher(level: Int = 7, ssl: javax.net.ssl.SSLSocketFactory? = null, withPrompts: Boolean = true) =
-        SourceFetcher(FetchClients { FetchClient(level, dns, conn, ssl) }, secrets, acks, if (withPrompts) prompts else null, level)
+    private fun fetcher(level: Int = 7, ssl: javax.net.ssl.SSLSocketFactory? = null) =
+        SourceFetcher(FetchClients { FetchClient(level, dns, conn, ssl) }, secrets, acks, level)
 
     private fun o(url: String) = Origins.ofUrl(url)!!
     private fun req(url: String, auth: List<Auth> = emptyList(), headers: Map<String, String> = emptyMap(), approved: Set<String> = setOf(o(url)), n: Int = 3, widget: String = "agent") =
@@ -46,10 +45,10 @@ class SourceFetcherTest {
         val s = server { TestServer.json() }
         val u = "http://ha.lan:${s.port}/x"
         secrets.put("ha", o(u), marker)
-        val d = SourceFetcher(FetchClients { FetchClient(dns = dns, connector = conn) }, secrets, acks, prompts)   // the shipped default level
+        val d = SourceFetcher(FetchClients { FetchClient(dns = dns, connector = conn) }, secrets, acks)   // the shipped default level
         assertEquals(Outcome.Inert, d.fetch(req(u, bearer)))
         assertEquals(Outcome.Inert, fetcher(level = 6).fetch(req(u, bearer)))
-        assertNull(prompts.current.value); assertTrue(s.requests.isEmpty()); assertTrue(dns.calls.isEmpty()); assertTrue(conn.asked.isEmpty())
+        assertTrue(s.requests.isEmpty()); assertTrue(dns.calls.isEmpty()); assertTrue(conn.asked.isEmpty())
         assertFalse(secrets.isRejected("ha", o(u)))
     }
 
@@ -260,7 +259,7 @@ class SourceFetcherTest {
         val r = fetcher().fetch(req(u)) as Outcome.Failed
         assertEquals(Failure.Refused, r.why)
         assertEquals("""$src: "http://203.0.113.5" is a public address, so http isn't allowed there. Use https, or a host on your own network.""", r.warning)
-        assertNull(prompts.current.value); assertTrue(dns.calls.isEmpty()); assertTrue(conn.asked.isEmpty())
+        assertTrue(dns.calls.isEmpty()); assertTrue(conn.asked.isEmpty())
     }
 
     @Test fun theCheckOrderIsApprovedOriginThenLiteralAddressThenTheHttpOkThenTheAddressAtConnect() {
@@ -271,13 +270,13 @@ class SourceFetcherTest {
         // A literal public IP with a secret is refused WITHOUT asking for the OK.
         val r = fetcher().fetch(req(lit, bearer)) as Outcome.Failed
         assertEquals("""$src: "http://203.0.113.5" is a public address, so http isn't allowed there. Use https, or a host on your own network.""", r.warning)
-        assertNull(prompts.current.value); assertTrue(dns.calls.isEmpty()); assertTrue(conn.asked.isEmpty())
+        assertTrue(dns.calls.isEmpty()); assertTrue(conn.asked.isEmpty())
         // A name that resolves public still asks for the OK first, and is refused at connect once it is given.
         dns.set("example.com", "93.184.216.34")
         val u = "http://example.com/x"
         secrets.put("ha", o(u), marker)
         assertEquals(Outcome.Wait(Waiting.NeedsOk, """elements[3]: widget "agent" is waiting for your OK to send ha unencrypted on your network."""), fetcher().fetch(req(u, bearer)))
-        assertNotNull(prompts.current.value); assertTrue("example.com" !in dns.calls)
+        assertTrue("example.com" !in dns.calls)
         acks.acknowledge("ha", o(u))
         val c = fetcher().fetch(req(u, bearer)) as Outcome.Failed
         assertEquals("""$src: "http://example.com" resolved to a public address, so http isn't allowed there. Use https, or a host on your own network.""", c.warning)
@@ -348,12 +347,12 @@ class SourceFetcherTest {
     @Test fun anUnreachableHostGivesTheDirectConnectSentenceAndNeverAProxyFallback() {
         val closed = java.net.ServerSocket(0).use { it.localPort }
         val u = "http://ha.lan:$closed/x"
-        val refuse = SourceFetcher(FetchClients { FetchClient(7, dns, { _, _, _ -> throw java.io.IOException("no") }) }, secrets, acks, prompts, 7)
+        val refuse = SourceFetcher(FetchClients { FetchClient(7, dns, { _, _, _ -> throw java.io.IOException("no") }) }, secrets, acks, 7)
         val r = refuse.fetch(req(u)) as Outcome.Failed
         assertEquals(Failure.Unreachable, r.why)
         assertEquals("$src: Can't reach http://ha.lan:$closed. Reflow connects directly and doesn't use network proxies.", r.warning)
         // And a real closed port through the real connector (nothing listens on it).
-        val real = SourceFetcher(FetchClients { FetchClient(7) }, secrets, acks, prompts, 7)
+        val real = SourceFetcher(FetchClients { FetchClient(7) }, secrets, acks, 7)
         val lit = "http://127.0.0.1:$closed/x"
         val r2 = real.fetch(req(lit)) as Outcome.Failed
         assertEquals("$src: Can't reach http://127.0.0.1:$closed. Reflow connects directly and doesn't use network proxies.", r2.warning)
@@ -429,7 +428,7 @@ class SourceFetcherTest {
         val u = "http://ha.lan:${s.port}/x"
         val r = fetcher().fetch(req(u, bearer))
         assertEquals(Outcome.Wait(Waiting.SecretMissing, """elements[3]: widget "agent" needs the secret "ha" on this phone."""), r)
-        assertTrue(s.requests.isEmpty()); assertNull(prompts.current.value); assertTrue(conn.asked.isEmpty())
+        assertTrue(s.requests.isEmpty()); assertTrue(conn.asked.isEmpty())
     }
 
     @Test fun aRejectedSecretWaitsWithItsSentenceAndSendsNothing() {
@@ -447,14 +446,11 @@ class SourceFetcherTest {
         secrets.put("ha", o(u), marker)
         val r = fetcher().fetch(req(u, bearer))
         assertEquals(Outcome.Wait(Waiting.NeedsOk, """elements[3]: widget "agent" is waiting for your OK to send ha unencrypted on your network."""), r)
-        assertEquals(HttpSecretPrompts.Prompt("agent", "ha", o(u)), prompts.current.value)
-        assertTrue(s.requests.isEmpty()); assertTrue(dns.calls.isEmpty()); assertTrue(conn.asked.isEmpty())
-        // Cancel: still nothing is sent, and the sheet isn't asked again until the next load.
-        prompts.cancel(); assertNull(prompts.current.value)
-        assertTrue(fetcher().fetch(req(u, bearer)) is Outcome.Wait); assertNull(prompts.current.value); assertTrue(s.requests.isEmpty())
-        prompts.retry(); assertTrue(fetcher().fetch(req(u, bearer)) is Outcome.Wait); assertNotNull(prompts.current.value)
+        // RW-10 (#410): a fetch never opens the sheet, however often it runs (the sheet follows `Allow`, or the row's `Send unencrypted…`). Still nothing is sent.
+        repeat(3) { assertTrue(fetcher().fetch(req(u, bearer)) is Outcome.Wait) }
+        assertTrue(s.requests.isEmpty())
         // Send unencrypted: the next fetch goes out, with the secret.
-        prompts.send(); assertNull(prompts.current.value)
+        acks.acknowledge("ha", o(u))
         assertTrue(fetcher().fetch(req(u, bearer)) is Outcome.Data)
         assertEquals("Bearer $marker", s.requests.single().header("authorization"))
     }
@@ -491,7 +487,7 @@ class SourceFetcherTest {
         val u = "https://ha.example.com:${tls.port}/x"
         secrets.put("ha", o(u), marker)
         val r = fetcher(ssl = TestTls.client().socketFactory).fetch(req(u, bearer))
-        assertTrue(r.toString(), r is Outcome.Data); assertNull(prompts.current.value)
+        assertTrue(r.toString(), r is Outcome.Data)
         assertEquals("Bearer $marker", tls.requests.single().header("authorization"))
     }
 
@@ -499,7 +495,7 @@ class SourceFetcherTest {
         val s = server { TestServer.json() }
         val u = "http://ha.lan:${s.port}/x"
         secrets.put("ha", o(u), marker)
-        assertTrue(fetcher(withPrompts = false).fetch(req(u, bearer)) is Outcome.Wait); assertTrue(s.requests.isEmpty())
+        assertTrue(fetcher().fetch(req(u, bearer)) is Outcome.Wait); assertTrue(s.requests.isEmpty())
     }
 
     @Test fun eachPlacementIsSentAsDeclaredAndTheQuerySecretIsNeverInTheLogUrlOrAWarning() {
@@ -631,6 +627,5 @@ class SourceFetcherTest {
         val r = req(u, bearer)
         assertFalse(marker in r.toString()); assertFalse(marker in Prepared(u + "?k=$marker", mapOf("Authorization" to marker)).toString())
         assertFalse(marker in fetcher().fetch(r).toString())
-        assertFalse(marker in prompts.current.value.toString())
     }
 }

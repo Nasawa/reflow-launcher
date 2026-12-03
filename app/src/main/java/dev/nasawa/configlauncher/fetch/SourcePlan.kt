@@ -2,7 +2,6 @@ package dev.nasawa.configlauncher.fetch
 
 import dev.nasawa.configlauncher.config.Card
 import dev.nasawa.configlauncher.config.Elements
-import dev.nasawa.configlauncher.config.Origins
 import dev.nasawa.configlauncher.model.LauncherConfig
 import dev.nasawa.configlauncher.secrets.AuthPlacement
 import dev.nasawa.configlauncher.widgetdata.WidgetData
@@ -13,14 +12,16 @@ import kotlinx.serialization.json.JsonPrimitive
 /**
  * The sources of the loaded file that [RefreshScheduler] runs (#369 RW-9): every usable `data.sources[]` ([Card.usableSources]; a source with
  * a §5 skip rule is not here) of every card this launcher shows, for a card [allowed] to fetch. A card's [SourceFetcher.SourceRequest.approvedOrigins]
- * are its `net.fetch` capability's origins. **INTERIM:** RW-10's consent UI must narrow [SourceFetcher.SourceRequest.approvedOrigins] to exactly the origins the
- * user approved for that widget, before the level-7 bump (#370); until then a card whose existing consent state is Allowed may fetch every origin it lists.
+ * are **the origins the user approved for that widget** (RW-10, [approved]: the `net.fetch` lines of its approval ceiling, [dev.nasawa.configlauncher.consent.ConsentStore.approvedOrigins]),
+ * not the card's own `net.fetch` list. So a declared origin the user hasn't approved is never in it, and `Forget approval` (an empty ceiling) leaves nothing. The default [approved]
+ * is nothing: no caller gets an origin by forgetting to say.
  * Pure: no clock, no network.
  */
 object SourcePlan {
     private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
-    fun sources(config: LauncherConfig, featureLevel: Int = Elements.FEATURE_LEVEL, allowed: (elementId: String) -> Boolean = { true }): List<RefreshScheduler.Source> {
+    fun sources(config: LauncherConfig, featureLevel: Int = Elements.FEATURE_LEVEL, approved: (elementId: String) -> Set<String> = { emptySet() },
+                allowed: (elementId: String) -> Boolean = { true }): List<RefreshScheduler.Source> {
         if (featureLevel < Elements.FL_FETCH) return emptyList()
         val out = ArrayList<RefreshScheduler.Source>()
         config.elements.orEmpty().forEachIndexed { n, e ->
@@ -28,8 +29,7 @@ object SourcePlan {
             val id = e.str("id") ?: return@forEachIndexed
             val page = e.str("page") ?: return@forEachIndexed
             if (!allowed(id)) return@forEachIndexed
-            val origins = (e["capabilities"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.filter { it.str("kind") == "net.fetch" }
-                .flatMap { (it["origins"] as? JsonArray).orEmpty() }.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.let(Origins::ofUrl) }.toSet()
+            val origins = approved(id)
             val all = ((e["data"] as? JsonObject)?.get("sources") as? JsonArray).orEmpty()
             val usable = Card.usableSources(e)
             all.forEachIndexed { i, s ->

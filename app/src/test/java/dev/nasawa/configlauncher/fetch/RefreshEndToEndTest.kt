@@ -25,7 +25,7 @@ class RefreshEndToEndTest {
 
     private val dns = FakeDns().apply { set("ha.lan", "192.168.1.5") }
     private val fetcher by lazy {
-        SourceFetcher(FetchClients { FetchClient(7, dns, RoutedConnector()) }, SecretStore(File(tmp.root, "s"), TestCipher()), HttpSecretAcks(File(tmp.root, "c")), null, 7)
+        SourceFetcher(FetchClients { FetchClient(7, dns, RoutedConnector()) }, SecretStore(File(tmp.root, "s"), TestCipher()), HttpSecretAcks(File(tmp.root, "c")), 7)
     }
 
     @Test fun aManualRefreshReachesTheServerAtOnceAndTheAnswerIsPublishedWithoutTheClockMoving() {
