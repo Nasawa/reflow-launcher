@@ -1617,7 +1617,8 @@ class Bindings:
                 if at is None:
                     missing, text, number = True, "", None
                 else:
-                    sec = int((Bindings._as_aware(env["now"], env["zone"]) - Bindings._as_aware(at, env["zone"])).total_seconds())
+                    # #415: clamp a future timestamp at zero (`0s`). Provisional: follow Archimedes if he rules otherwise.
+                    sec = max(0, int((Bindings._as_aware(env["now"], env["zone"]) - Bindings._as_aware(at, env["zone"])).total_seconds()))
                     text = Bindings.format_duration(sec)
                     number = None
             elif name == "time":

@@ -211,6 +211,21 @@ fun ConsentSnackbar(s: ConsentSnack, onUndo: () -> Unit, modifier: Modifier = Mo
         action = s.undo?.let { { TextButton(onUndo, colors = snackbarActionColors()) { Text(stringResource(R.string.merge_undo)) } } },
     ) { Text(s.text) }
 
+/** #414: the http privacy note under a detail-page line. A link uses `cap_http_note_link`; a Connect or Secret line uses `cap_http_note` with the origin as the host. */
+@Composable
+private fun httpNotes(l: Line) {
+    val notes = when (l.kind) {
+        Line.Kind.OpenSource -> listOf(stringResource(R.string.cap_http_note_link, l.arg ?: "")).takeIf { l.http }.orEmpty()
+        Line.Kind.Net -> l.origins.filter { it.startsWith("http://") }.map { stringResource(R.string.cap_http_note, ConsentUi.netHost(it)) }
+        Line.Kind.Secret -> listOf(stringResource(R.string.cap_http_note, ConsentUi.netHost(l.origin ?: ""))).takeIf { l.http }.orEmpty()
+        else -> emptyList()
+    }
+    notes.forEach { note ->
+        Text("▲ $note", style = MaterialTheme.typography.bodySmall, color = secondary(),
+            modifier = Modifier.padding(start = 10.dp).clearAndSetSemantics { contentDescription = note })
+    }
+}
+
 /**
  * Header, `This widget can:`, history, `Approved on this phone:`, `Always allowed sites`, then Turn off / Allow and
  * `Forget approval`. Nothing here writes launcher.json: consent is device-local. [onTurnOff] and [onRemoveSite]
@@ -244,11 +259,8 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
                 Column(Modifier.semantics(mergeDescendants = true) {}) {
                     Text("· " + lineText(l, appLabel))
                     if (allowed) Text(stringResource(R.string.detail_status_allowed), style = MaterialTheme.typography.bodySmall, color = secondary(), modifier = Modifier.padding(start = 10.dp))
-                    if (l.http) {
-                        val note = stringResource(R.string.cap_http_note_link, l.arg ?: "")
-                        Text("▲ $note", style = MaterialTheme.typography.bodySmall, color = secondary(),
-                            modifier = Modifier.padding(start = 10.dp).clearAndSetSemantics { contentDescription = note })
-                    }
+                    // #414: only a link-tap line uses `cap_http_note_link`. Connect and Secret use `cap_http_note` with the origin, as the Allow sheet does.
+                    httpNotes(l)
                     if (rows != null && state != null) SecretStateText(state, key!!.second)
                 }
                 if (rows != null && state != null) SecretButtons(state, key!!.first, key.second,

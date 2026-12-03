@@ -86,6 +86,13 @@ class BindingsTest {
         // started_at 07:35 local, now 09:38 local → 2h 3m
         assertEquals("2h 3m", text("{data:started_at|since}"))
         assertEquals(Bindings.MISSING, text("{data:state|since}"))
+        // #415: a timestamp later than the injected clock is 0s, not a negative age. formatDuration itself still prints a minus for a negative duration.
+        assertEquals("0s", text("{data:started_at|since}", env(instant = Instant.parse("2026-11-28T14:34:35Z")))) // 25s before started_at
+        assertEquals("0s", text("{data:started_at|since}", env(instant = Instant.parse("2026-11-28T14:35:00Z")))) // equal
+        assertEquals("0s", text("{fetch:status.last_updated|since}", env(
+            fetch = mapOf("status" to Json.parseToJsonElement("""{"last_updated":"2026-11-28T09:38:25-07:00"}""").jsonObject),
+        )))
+        assertEquals("-1h", Bindings.formatDuration(-3600))
     }
 
     @Test fun twoFormattersLeftToRight() {

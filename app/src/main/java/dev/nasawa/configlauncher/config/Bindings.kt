@@ -502,7 +502,8 @@ object Bindings {
                     val at = parseTime(text, env.zone)
                     if (at == null) { missing = true; text = ""; number = null }
                     else {
-                        val sec = java.time.Duration.between(at, env.now).seconds
+                        // #415: clamp a future timestamp at zero (`0s`). Provisional: follow Archimedes if he rules otherwise.
+                        val sec = java.time.Duration.between(at, env.now).seconds.coerceAtLeast(0)
                         text = formatDuration(sec)
                         number = null
                     }

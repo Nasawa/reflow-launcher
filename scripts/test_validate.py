@@ -935,6 +935,15 @@ class Formatters(unittest.TestCase):
     def test_since_and_duration(self):
         self.assertEqual("9h 3m", V.Bindings.format_duration(9 * 3600 + 3 * 60))
         self.assertEqual("2h 3m", self.text("{data:started_at|since}"))
+        # #415: a timestamp later than the injected clock is 0s, not a negative age. format_duration itself still prints a minus.
+        from datetime import datetime
+        early = dict(self.env, now=datetime.fromisoformat("2026-11-28T14:34:35+00:00"))  # 25s before started_at
+        self.assertEqual("0s", self.text("{data:started_at|since}", early))
+        equal = dict(self.env, now=datetime.fromisoformat("2026-11-28T14:35:00+00:00"))
+        self.assertEqual("0s", self.text("{data:started_at|since}", equal))
+        fetched = dict(self.env, fetch={"status": {"last_updated": "2026-11-28T09:38:25-07:00"}})
+        self.assertEqual("0s", self.text("{fetch:status.last_updated|since}", fetched))
+        self.assertEqual("-1h", V.Bindings.format_duration(-3600))
 
     def test_missing_versus_empty_versus_default(self):
         missing = self.value("{data:missing}")
