@@ -28,8 +28,8 @@ class SecretActions(
     val enabled: Boolean get() = featureLevel >= Elements.FL_FETCH
 
     private val own = MutableStateFlow(0)
-    /** Bumps whenever a value or an acknowledgement changes through the person (a re-enter, a forget, an OK), so a row or a card status looks again. */
-    val version: Flow<Int> = combine(own, acks.version) { a, b -> a + b }
+    /** Bumps whenever a value or an acknowledgement changes through the person (a re-enter, a forget, an OK, or a 401 marking a value rejected), so a row or a card status looks again. */
+    val version: Flow<Int> = combine(own, acks.version, store.version) { a, b, c -> a + b + c }
 
     /** What the phone holds for a `(name, origin)`. Missing below level 7 is never asked: callers check [enabled]. */
     fun state(name: String, origin: String): SecretStates.State = SecretStates.state(store, acks, name, origin)

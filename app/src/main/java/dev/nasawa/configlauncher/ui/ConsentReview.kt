@@ -271,7 +271,7 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
                 Column(Modifier.padding(vertical = 2.dp)) {
                     Column(Modifier.semantics(mergeDescendants = true) {}) {
                         Text("· " + lineText(l, appLabel), style = MaterialTheme.typography.bodySmall)
-                        if (notUsed) Text(stringResource(R.string.detail_not_used), style = MaterialTheme.typography.bodySmall, color = secondary(), modifier = Modifier.padding(start = 10.dp))
+                        if (notUsed) Text(stringResource(if (key != null) R.string.secret_state_unused else R.string.detail_not_used), style = MaterialTheme.typography.bodySmall, color = secondary(), modifier = Modifier.padding(start = 10.dp))
                     }
                     // A secret the file no longer declares keeps its row while its value is stored, so it can still be forgotten.
                     if (rows != null && notUsed && key != null && (d.secrets[key] ?: SecretStates.State.Missing) != SecretStates.State.Missing)

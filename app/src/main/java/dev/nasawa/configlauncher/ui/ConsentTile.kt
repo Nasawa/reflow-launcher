@@ -312,7 +312,7 @@ fun ConsentSheet(prompt: ConsentUi.Prompt, appLabel: (String) -> String, onAllow
             if (prompt.broadened) {
                 LineList(stringResource(R.string.consent_new_header), prompt.newLines, appLabel, isNew = true)
                 if (prompt.already.isNotEmpty()) { Spacer(Modifier.height(12.dp)); LineList(stringResource(R.string.consent_already), prompt.already, appLabel, isNew = false) }
-            } else LineList(stringResource(R.string.consent_can), prompt.lines, appLabel, isNew = false)
+            } else LineList(stringResource(R.string.consent_can), ConsentUi.group(prompt.lines), appLabel, isNew = false)
             keys.forEach { k -> SecretBlock(k, fields.getValue(k), errors[k]) { errors = errors - k } }
             Spacer(Modifier.height(16.dp))
             Text(stringResource(R.string.consent_footer), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -426,11 +426,11 @@ internal fun LineBody(l: Line, appLabel: (String) -> String, isNew: Boolean = fa
     Text("· $shown", style = style, modifier = Modifier.then(if (many) Modifier.clickable(role = Role.Button) { expanded = !expanded } else Modifier)
         .clearAndSetSemantics { contentDescription = spoken; if (many) role = Role.Button; if (many) onClick { expanded = !expanded; true } })
     if (notes) l.origins.filter { it.startsWith("http://") }.forEach { o ->
-        val note = stringResource(R.string.cap_http_note, o)
+        val note = stringResource(R.string.cap_http_note, ConsentUi.netHost(o))
         Text("▲ $note", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 10.dp).clearAndSetSemantics { contentDescription = note })
         if (ConsentUi.privateNote(o)) {
-            val priv = stringResource(R.string.cap_private_note, o)
+            val priv = stringResource(R.string.cap_private_note, ConsentUi.netHost(o))
             Text("▲ $priv", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 10.dp).clearAndSetSemantics { contentDescription = priv })
         }

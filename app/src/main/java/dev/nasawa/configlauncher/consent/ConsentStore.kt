@@ -166,7 +166,8 @@ class ConsentStore(private val dir: File?, private val clock: () -> Long = Syste
      * RW-10: **exactly** the origins the user approved for [id]: the `net.fetch` lines of its approval ceiling, nothing declared in the file that isn't in it.
      * This is what a fetch may reach, so the card's own `net.fetch` list is never read for it. Empty before an approval, and again after `Forget approval`.
      */
-    @Synchronized fun approvedOrigins(id: String): Set<String> = Consent.netOrigins(entries[id]?.ceiling.orEmpty())
+    @Synchronized fun approvedOrigins(id: String): Set<String> =
+        if (featureLevel < Elements.FL_FETCH) emptySet() else Consent.netOrigins(entries[id]?.ceiling.orEmpty())
 
     @Synchronized fun isAlwaysAllowed(id: String, origin: String): Boolean = origin in entries[id]?.alwaysAllow.orEmpty()
 
