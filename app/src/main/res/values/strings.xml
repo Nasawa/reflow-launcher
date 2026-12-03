@@ -422,7 +422,7 @@
     <string name="secret_enter_missing">\"%1$s\" needs this secret on this phone before it can update.</string>
     <!-- %1$s = origin, %2$s = secret name -->
     <string name="secret_enter_rejected">%1$s rejected \"%2$s\". Enter a new value to try again.</string>
-    <string name="secret_field_label">Value for \"%1$s\"</string>
+    <string name="secret_field">Value for \"%1$s\"</string>
     <string name="secret_save">Save</string>
     <string name="secret_not_now">Not now</string>
     <!-- TalkBack only. -->

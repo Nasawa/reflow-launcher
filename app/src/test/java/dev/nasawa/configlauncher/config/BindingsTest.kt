@@ -201,12 +201,12 @@ class BindingsTest {
     private fun answers(vararg pairs: Pair<String, String>) = pairs.associate { (k, v) -> k to Json.parseToJsonElement(v) }
     private fun fetchEnv(vararg pairs: Pair<String, String>, level: Int = Elements.FL_FETCH) = env(fetch = Bindings.fetchEnv(answers(*pairs), level))
 
-    @Test fun fetchEnvIsEmptyBelowLevelSevenAndTheShippedDefaultIsInert() {
+    @Test fun fetchEnvIsEmptyBelowLevelSeven() {
         val a = answers("usage" to """{"state":"idle"}""")
         assertEquals(emptyMap<String, JsonObject>(), Bindings.fetchEnv(a, Elements.FL_CARDS_READOUT))
-        assertEquals(emptyMap<String, JsonObject>(), Bindings.fetchEnv(a))                  // FEATURE_LEVEL is 6
+        assertEquals(setOf("usage"), Bindings.fetchEnv(a).keys)                              // FEATURE_LEVEL is 7 since #370
         assertEquals(setOf("usage"), Bindings.fetchEnv(a, Elements.FL_FETCH).keys)
-        assertEquals(Bindings.MISSING, text("{fetch:usage.state}", env(fetch = Bindings.fetchEnv(a))))
+        assertEquals(Bindings.MISSING, text("{fetch:usage.state}", env(fetch = Bindings.fetchEnv(a, Elements.FL_CARDS_READOUT))))
         assertEquals(emptyMap<String, JsonObject>(), Bindings.fetchEnv(null, Elements.FL_FETCH))
     }
 

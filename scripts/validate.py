@@ -39,7 +39,7 @@ MAX_ELEMENTS = 32
 MAX_OVERRIDES = 32
 FL_CARDS_READOUT = 6       # Elements.kt: M1 readout keys on card (#360 RW-1)
 FL_FETCH = 7               # Elements.kt: M2 keys on card: net.fetch, data.sources, auth, headers (#366 RW-7 schema step)
-FEATURE_LEVEL = FL_CARDS_READOUT  # advertised level; stays at 6 until fetch can run. FL_FETCH (7) is assigned; tests may pass it to skip/warnings/validate
+FEATURE_LEVEL = FL_FETCH  # advertised level (#370: fetch can run); tests may pass another to skip/warnings/validate
 ELEMENT_TYPES = {}         # known element types, name -> class (Elements.types); filled below the classes
 PLACEMENT = ("page", "x", "y", "w", "h")
 TYPE = re.compile(r"^[a-zA-Z][a-zA-Z0-9]{0,31}$")
@@ -2841,7 +2841,7 @@ def ci_errors(tree, feature_level=None):
 def validate(raw, use_schema=True, ci=None, feature_level=None):
     """Returns (tree or None, errors). Semantic (phone) errors first, then schema-only findings. [ci] (default: with
     the schema) adds the checks that are stricter than the phone (ci_errors). [feature_level] defaults to FEATURE_LEVEL
-    (6); pass FL_FETCH to apply the net.fetch / data.sources rules."""
+    (7); pass FL_CARDS_READOUT (6) to check as the level-6 app did."""
     if feature_level is None:
         feature_level = FEATURE_LEVEL
     tree, errors = parse(raw)

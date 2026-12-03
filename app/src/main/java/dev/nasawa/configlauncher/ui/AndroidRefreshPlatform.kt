@@ -15,11 +15,9 @@ import dev.nasawa.configlauncher.fetch.RefreshGates
 /**
  * The real phone. Dynamic receivers and a default-network callback, registered only while [RefreshGates] listens.
  *
- * The network reads need `ACCESS_NETWORK_STATE`, which is not in the manifest at level 6: it moves with `INTERNET` in the #370 level-7 bump
- * (`rw8-manifest-for-bump.patch`). Nothing here runs below level 7 ([RefreshGates.start] registers nothing), and every read is inside a
+ * The network reads need `ACCESS_NETWORK_STATE`, which the #370 level-7 bump added to the manifest with `INTERNET`. Nothing here runs below level 7 ([RefreshGates.start] registers nothing), and every read is inside a
  * `runCatching`, so a phone without the permission reads as offline and fetches nothing. That is why lint's MissingPermission is suppressed.
  */
-// ACCESS_NETWORK_STATE is parked for the #370 bump (rw8-manifest-for-bump.patch), so lint's MissingPermission is suppressed until then.
 @android.annotation.SuppressLint("MissingPermission")
 class AndroidRefreshPlatform(private val context: Context) : RefreshGates.Platform {
     private val power get() = context.getSystemService(PowerManager::class.java)

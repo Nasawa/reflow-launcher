@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- #368 RW-8 (reflow-widgets.md §6.5). Cleartext is permitted here because this file can't express IP ranges; it is NOT the guard.
+     The guard is fetch/FetchClient.kt: plain http connects only to a LAN address (RFC 1918, link-local, loopback, ULA, CGNAT
+     100.64/10, and their IPv4-mapped and NAT64 forms), checked on the resolved and connected address of every request and
+     redirect hop. https uses the system trust store only: no user-added CAs, and a certificate Android doesn't trust is a failure,
+     never accepted silently. The InsecureBaseConfiguration lint is ignored on purpose, for that reason. -->
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+    <base-config cleartextTrafficPermitted="true" tools:ignore="InsecureBaseConfiguration">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

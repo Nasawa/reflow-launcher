@@ -45,7 +45,7 @@ class SourceFetcherTest {
         val s = server { TestServer.json() }
         val u = "http://ha.lan:${s.port}/x"
         secrets.put("ha", o(u), marker)
-        val d = SourceFetcher(FetchClients { FetchClient(dns = dns, connector = conn) }, secrets, acks)   // the shipped default level
+        val d = SourceFetcher(FetchClients { FetchClient(dev.nasawa.configlauncher.config.Elements.FL_CARDS_READOUT, dns, conn) }, secrets, acks, dev.nasawa.configlauncher.config.Elements.FL_CARDS_READOUT)   // the level before #370
         assertEquals(Outcome.Inert, d.fetch(req(u, bearer)))
         assertEquals(Outcome.Inert, fetcher(level = 6).fetch(req(u, bearer)))
         assertTrue(s.requests.isEmpty()); assertTrue(dns.calls.isEmpty()); assertTrue(conn.asked.isEmpty())

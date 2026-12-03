@@ -32,7 +32,7 @@ The working folder contains `launcher.json` (usually with `.configlauncher/` bes
 Root `elements[]` entry, not a page item: `{"id": "w-…", "type": "appWidget", "requires": 5, "page", "x", "y", "w", "h", "content": {"provider": {"package", "class"}}}`, optional `enabled`, `content.label` (≤ 40), `content.profile` (`personal` | `work`). Cells inside the grid, no overlap with items or elements. No `style` (rejected). Never invent a provider: use `widgets[]` in `apps.json` (`package`, `class`, `label`, `size` = default cells on this phone's grid, `minSize`, `maxSize`, `resize`, `configure`) and take `w`/`h` from `size`. The phone binds it silently when Android allows and no setup screen is needed; otherwise it shows `Tap to set up`. `status.json` `appWidgets` maps element ID → `bound` | `needsSetup` | `needsConfig` | `notInstalled` | `unsupported` | `failed`; setup states are fixed on the phone, not in the file. Size warnings use the current cell size, so landscape-only warnings after a rotation need no change. Older app versions skip it with an "Update the app" warning and keep its cells.
 
 ## Dashboard cards
-A `card` is a read-only readout in the root `elements` array (`requires` 6), drawn from a data file you write. The rules (shape, nodes, tokens, capabilities, limits) are in the folder's `AGENTS.md`; this section has the worked examples.
+A `card` is a read-only readout in the root `elements` array (`requires` 6, or 7 when the phone fetches the data, Example 3), drawn from a data file you write or, at level 7, from a source the phone fetches. The rules (shape, nodes, tokens, capabilities, limits) are in the folder's `AGENTS.md`; this section has the worked examples.
 
 **Where files go.** Create `.configlauncher/widgets-data/` first (it isn't there yet on a fresh folder). Write the data file before the card in `launcher.json`, or the phone warns that the data file is missing. The data file is `.configlauncher/widgets-data/<card id>.json` (UTF-8 object, `updatedAt` at the root, at most 256 KiB). Pictures are files you add (the phone doesn't create them) in `.configlauncher/widgets-data/<card id>/` (PNG, JPEG or WebP, still, at most 1 MiB and 2048 px; names of up to 80 ASCII letters, numbers, dashes, underscores and dots, never two dots in a row, starting with a letter or number). Commit `widgets-data/` with the layout: it is yours, unlike `status.json` and `apps.json`.
 
@@ -162,8 +162,23 @@ The phone supplies `{time}`, `{date}`, `{battery}`, `{batteryFraction}`, `{batte
 }
 ```
 
-### Home Assistant (needs a later version)
-This version can't fetch, so don't write `net.fetch`, `auth` or `data.sources` yet (the validator rejects `net.fetch`). Until then, write the Home Assistant values into the data file yourself. When fetching ships, the source is planned to carry `auth: [{ "secret": "ha", "as": "bearer" }]`, and the token stays on the phone. Use a **separate non-admin Home Assistant user** for that token, because a token can do anything its user can: in Home Assistant, Settings, People, add a non-admin user for the phone; sign in as that user, open the profile, create a long-lived access token, and use it as `ha`. Don't use an administrator account.
+### Example 3: Home Assistant, fetched by the phone (`net.fetch`, `requires` 7)
+Feature level 7 lets the **phone** fetch JSON for a card, so you don't write a data file for it. Use a page id that exists in the file (this example uses `ha`; add that page, or use another). The answer must be a JSON object, the phone fetches at most 60 times an hour per origin (use `every` of `PT5M` or longer for several sources on one host), and https needs a certificate Android trusts (no self-signed). The rules (`origins`, `secrets`, `data.sources`, `auth`, `headers`, limits, transport) are in the folder's `AGENTS.md`, section "Live data". A Home Assistant card is a plain JSON URL with the token as a bearer secret. The file holds only the secret's **name**, never its value.
+```json
+{
+  "id": "w-ha", "type": "card", "requires": 7, "page": "ha", "x": 0, "y": 0, "w": 4, "h": 2,
+  "title": "Example Co", "author": "agent",
+  "capabilities": [ { "kind": "net.fetch", "origins": ["https://ha.example.com"], "secrets": ["ha"] }, { "kind": "ui.reload" } ],
+  "data": { "staleAfter": "PT15M", "asOf": "last_updated", "sources": [
+    { "name": "status", "url": "https://ha.example.com/api/states/sensor.example_status", "every": "PT5M", "auth": [ { "secret": "ha", "as": "bearer" } ] }
+  ] },
+  "layouts": { "4x2": [ { "type": "metric", "label": "Status", "value": "{fetch:status.state}" }, { "type": "text", "role": "caption", "text": "updated {fetch:status.last_updated|since} ago" } ] }
+}
+```
+- **Use a separate non-admin Home Assistant user** for the phone's token, because a token can do anything its user can: in Home Assistant, Settings, People, add a non-admin user for the phone; sign in as that user, open the profile, create a long-lived access token, and use it as `ha`. Don't use an administrator account. A non-admin user is not necessarily read-only; its token may still be able to call services, so create it only for this phone, name it for the phone, and delete it in HA if the phone is lost.
+- **The user approves and enters the token on the phone.** On first load the card shows an `Allow` tile for `net.fetch https://ha.example.com` and the secret `ha`; the user approves it and types the token once (it stays on the phone, bound to that origin). Until then, or after a 401 or 403, the card shows `Needs a secret` or `Secret rejected` and keeps its last good values as stale. Read `.configlauncher/status.json` (`consent` and `warnings`) to see which, and tell the user; never ask for the token in chat.
+- **Optional, `secrets.import.json`** at the folder root, to save typing on a phone keyboard: `{"secrets": [{"name": "ha", "origin": "https://ha.example.com", "value": "..."}]}`. Write it just before you ask the user to open the launcher, add it to `.gitignore`, and don't commit or leave it synced: the phone lists the names and origins, imports on the user's choice and deletes the file. It is read only on load, reload or home resume. Rotate the token if the file was ever synced.
+- Several sources work too (up to 6, each its own `{fetch:<name>.<path>}`); a public JSON endpoint needs `net.fetch` and `sources` but no `auth` and no `secrets`. An app at level 6 or lower shows the `Update` tile for this card and keeps its cells.
 
 ## Never
 Private-space apps, user IDs or serials, work-profile items unless `apps.json` lists them, writes inside `.configlauncher/` other than `widgets-data/`, comments, unknown non-`x-` keys, `widget`/`text` items, files over 2 MiB.
