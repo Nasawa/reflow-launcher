@@ -1595,6 +1595,8 @@ These rules apply to every **grid-placed** element (`page`, `x`, `y`, `w`, `h`):
 | `titleBar` | None (anchored, not on the grid) | None |
 | `enabled: false`, or a grid element whose `type` this version skips | None (nothing is drawn; cells stay reserved) | None |
 
+A live `card` with a missing, rejected or stored secret adds **no** item-sheet action and no TalkBack custom action: secrets are managed on the detail page behind `Permissions` (§17.6).
+
 `Resize` (`menu_resize`, no ellipsis) sits right after the item's first action: after `Permissions` on a live `card`, after `Review` on a consent tile, and after `Edit layout` on an `appWidget`. It is not offered on apps, folders, shortcuts, `text` / `clock`, or the title bar. When TalkBack is on, that menu item opens the same stepper sheet as the `Resize…` custom action (§16.4).
 
 The title bar is turned off with `Show title bar` (§15.2), which writes `enabled: false` and never deletes it. A
@@ -1665,7 +1667,7 @@ The prompt groups capabilities by what they mean to a person, not by API. Each t
 | **Show** | `ui.openDrawer` (no fields on the capability; a tap may carry `keyboard`, default `true`) | The search bar recipe; a tile or button that opens the app drawer | No line in the prompt, the review list or the detail: it is silent and reaches nothing outside the launcher (#364) | **No** (Show tier, silent). The keyboard comes up unless the tap says `keyboard: false`; with TalkBack or a hardware keyboard it is the same as the drawer (focus only, §18.6) |
 | **Open** | `ui.openApp` (`packages`) | Tap to open an app (the drawer is `ui.openDrawer`, above) | `Open Signal when you tap it` (the app label; the package if it isn't installed) | **No**, same rule as title-bar tap targets |
 | **Open** | `ui.openUrl` (bare, no fields) + the card's **`source`** (its data source site: `"https://status.example.com"`, `"http://nas.example"`, or a bare host = https; exact match, IDNA, no subdomains, no port, path or user info). Both **confirmed by Archimedes** in [#146](https://github.com/Nasawa/reflow-launcher/pull/146) (Q-D5) | Tap to open a link in the browser | `Open links to its source, status.example.com, when you tap it` + `Links to other sites ask you each time.` An http source is written in full (`http://nas.example`) with `cap_http_note_link` under it. Without `source`: `Open links when you tap it, asking you each time` (review list and detail, and in the prompt when another line makes the widget prompt; on its own it never prompts) | **Yes, when it has a `source`** (approve the source once; a new or changed `source` → `Needs your OK again`). Without `source` there's nothing to pre-approve, so `ui.openUrl` needs no Allow prompt and every tap confirms (§17.9). Removing `source` likewise needs no prompt (no `needsApprovalAgain`), since every tap then confirms. Both matches [#146](https://github.com/Nasawa/reflow-launcher/pull/146) (3237674). Taps to any host other than the approved source **always** show the confirm sheet, unless the user ticked `Always allow` for that host on this phone (Q-D5) |
-| **Internet** (feature level 7, `FL_FETCH`, in a later release: Christopher's Q-C1/Q-C2, #117) | `net.fetch` (`origins`: full `https://host[:port]` or `http://host[:port]`, approved by name; literal URLs only) | Fetch from named origins | `Connect to status.example.com and status.example.com` (https hosts shown without `https://`, with `:port` only when it isn't 443; more than 3 → `and 2 more`, expandable). An http origin is always written in full, `Connect to http://nas.example:3001`, followed by `cap_http_note`: `The connection to http://nas.example:3001 isn't private. Others on your network could see or change it. Only allow this if you trust this network. You're choosing a less secure connection.` Private-network origins get `cap_private_note` and self-signed ones `cap_tofu_note` (§17.13) | **Yes** |
+| **Internet** (feature level 7, `FL_FETCH`, in a later release: Christopher's Q-C1/Q-C2, #117) | `net.fetch` (`origins`: full `https://host[:port]` or `http://host[:port]`, approved by name; literal URLs only) | Fetch from named origins | `Connect to status.example.com and status.example.com` (https hosts shown without `https://`, with `:port` only when it isn't 443; more than 3 → `and 2 more`, expandable). An http origin is always written in full, `Connect to http://nas.example:3001`, followed by `cap_http_note`: `The connection to http://nas.example:3001 isn't private. Others on your network could see or change it. Only allow this if you trust this network. You're choosing a less secure connection.` An `http://` origin whose host is a literal private IP or `localhost` also gets `cap_private_note` (never for https, and not for `.lan` / `.local` / `.home.arpa` names, which can't be judged before connect), and self-signed ones `cap_tofu_note` (§17.13). **Ceiling lines:** each origin is `net.fetch <canonical origin>`, and each declared secret × declared origin is `secret <name> @ <canonical origin>` (from the capabilities only); both need the OK, and `http://host` and `https://host` are separate approvals (reflow-widgets.md §6.1) | **Yes** |
 | **Phone data** (later, no v1 kinds) | — (future `phone.*`) | Calendar, notification counts | `Read your calendar` · `See notification counts` | **Yes.** After `Allow`, Android may ask for its own permission too |
 | **Act** (later, no v1 kinds) | — | Write back to the data file, toggles, webhooks. In v1 buttons only Open | `Change values in widgets-data/w-status.json` | **Yes** |
 | **Never offered** | — (not in the schema) | Send SMS, place calls, read contacts or messages, mic, camera, location, VPN or tunnel control, run code | — | The schema has no kind for these (the iappyx lesson: one bridge for every widget). One written anyway is an unknown kind: the phone skips that element (§17.3), and `validate.py` reports it |
@@ -1804,7 +1806,7 @@ Long-press: the item sheet with the title, `Widget · from launcher.json`, then 
 **Review list** (`Widget permissions`, full screen, from all of the above). Sections, each hidden when empty:
 1. `Needs your OK (2)`: one row per widget with the title, `Page 2 · 4 × 3`, a one-line summary (`New: Internet,
    links`) and the source (`in launcher.json · 10:42`, with ` · says "agent"` only when `author` is present). Tap → prompt.
-2. `Allowed (5)`: title and capability chips (`Show`, `Open`, `Internet`). Tap → detail.
+2. `Allowed (5)`: title and capability chips (`Show`, `Open`, `Internet`). Tap → detail. A `net.fetch` or `secret` line counts as `Internet`: there is no secret noun in the `New: …` summary and no secret chip.
 3. `Turned off (1)`.
 4. `Android widgets (3)`: hosted AppWidgets, read-only, `Allowed by Android` (A5). Tap → App info.
 
@@ -1860,7 +1862,9 @@ A bottom sheet (not a dialog, so it can scroll and show a preview), opened only 
   mismatch ends the sheet without a decision (the store refuses `Allow`, or the sheet closes on its own because the
   card changed or left the file), the snackbar `consent_changed_snack` says so: `"Example Co" changed. Review it
   again.` (§17.13). It has no action, and TalkBack announces it.
-- After `Allow`, Android runtime permissions follow if needed, one system dialog per permission, but only those that
+- **Secrets on the sheet.** Each declared secret × origin is one block under the capability lines (`secret_need`, `secret_stays`, the field; reflow-widgets.md §6.1). An empty field still approves the origin, and the widget waits for the value.
+- **http OK follows `Allow`.** When the widget has an http `secret` line with no acknowledgement, the one-time sheet (`http_secret_*`, unchanged) opens right after `Allow`; several secrets get one sheet each in turn, and `Cancel` leaves that row waiting and moves on, before any Android runtime permission dialog. `Cancel` leaves the widget live and waiting; the OK is then asked from the secret's row on the detail page (§17.6). A file load never opens it, and a widget waiting only on it is a live card, not a tile.
+- After `Allow` (and the http OK sheet, if any), Android runtime permissions follow if needed, one system dialog per permission, but only those that
   are missing. If one is denied, the widget is live, the affected bindings show `—`, and the detail shows `Android
   permission off: Calendar` with `Open settings`.
 
@@ -1885,6 +1889,7 @@ Widget detail (from the review list, or item sheet → `Review` / `Permissions`)
 - `This widget can:` with the same lines as the prompt, each with a status (`Allowed`, `Android permission off`).
 - **History** (last 5 consent-relevant changes on this phone, quiet: never a badge or dot): `10:42 · No longer asks to
   connect to status.example.com`, `10:15 · Always allowed news.example.org`, `Yesterday · Allowed`.
+- **Secret rows** (only for a widget with `secret` lines; no new screen, no item-sheet action: the path is long-press → `Permissions`). Each secret line in `This widget can:` (`cap_secret`) shows a state under it and an action: a saved value has **no state line** and the buttons `Replace` and `Forget secret`; `Not entered yet` has `Enter`; `Rejected by <origin>` has `Enter`; `Waiting for your OK to send it unencrypted` has `Send unencrypted…`. `Enter` and `Replace` open the re-enter sheet for that one secret (no picker, no queue; several secrets means several rows). `Send unencrypted…` opens the http OK sheet. A secret the file no longer declares shows `Not used now` (`secret_state_unused`) and keeps its row while its value is stored. The live card shows the status in its `as of` slot (`Needs a secret`, `Secret rejected` or `Waiting for your OK`), with last-good data kept and stale; TalkBack appends it in lowercase after a comma (`…, needs a secret`) without repeating the title, and adds no custom action. All strings are in §17.13.
 - `Approved on this phone:` the full approved set, including lines the current version no longer uses (secondary
   text, `not used now`).
 - **`Always allowed sites`** (shown only when there's at least one): each host the user ticked `Always allow` for, in
@@ -1909,6 +1914,7 @@ Widget detail (from the review list, or item sheet → `Review` / `Permissions`)
   "<Title>"?`): every line is listed under `This widget can:` and nothing under `Already allowed`. **No file write.**
   The approval is also GC'd when the element leaves the file (§17.2). The history list is kept, since it's the record
   of what happened on this phone.
+- **`Forget secret`** (text button, `error` colour, on a `Value saved` secret row). It deletes the stored value and the http acknowledgement for that `(name, origin)` only. It **confirms first and has no Undo**, like `Forget approval`: the confirm says the secret is shared, so every widget that sends it to that origin stops updating until a new value is entered, and that an http origin will ask again. `Cancel` has initial focus, `Forget secret` is in the `error` colour. After it: a snackbar with no Undo, the row reads `Not entered yet`, the widget stays live and shows stale values. It doesn't touch `Always allowed sites`, the approved set or `Turn off`, and **it writes no History row** (no new History events for secrets: a secret line added or removed uses the existing `Allowed` and `No longer asks` rows). Copy: the `secret_forget_*` rows in §17.13 (an http origin appends `secret_forget_body_http`). **No file write.** A secret whose widget has left the file and whose approval was forgotten has no row (accepted gap, reflow-widgets.md §6.4).
 - Turning off or forgetting never revokes Android runtime permissions the launcher holds (other widgets may use them). The detail
   links `Open settings` for that.
 
@@ -2361,6 +2367,25 @@ field and the bare `ui.openUrl` are confirmed by Archimedes in [#146](https://gi
 | `http_secret_title` | `Send "%1$s" unencrypted?` | 1 = secret name | R · M2 | One-time http acknowledgement title |
 | `http_secret_body` | `"%1$s" wants to send the secret "%2$s" to %3$s. The connection isn't private. Others on your network could see or change it. Only allow this if you trust this network. You're choosing a less secure connection.` | 1 = widget title or element id, 2 = secret name, 3 = origin (`http://…`) | R · M2 | Acknowledgement body |
 | `http_secret_send` / `http_secret_cancel` | `Send unencrypted` / `Cancel` | — | R · M2 | Buttons; `Cancel` is the initial focus |
+| `cap_secret` | `Send the secret "%1$s" to %2$s` | 1 = name, 2 = origin (as `cap_net`: https without scheme/`:443`, http in full) | R · M2 | `This widget can:`, `Approved on this phone:`, `history_no_longer` |
+| `secret_state_missing` | `Not entered yet` | — | R · M2 | Under the line |
+| `secret_state_rejected` | `Rejected by %1$s` | 1 = origin | R · M2 | Under the line |
+| `secret_state_waiting` | `Waiting for your OK to send it unencrypted` | — | R · M2 | Under the line (http OK cancelled) |
+| `secret_state_unused` | `Not used now` | — | R · M2 | `Approved on this phone:` line the widget no longer declares |
+| `secret_replace` | `Replace` | — | R · M2 | Row button, value saved. A saved secret has no state line: `Replace` implies it |
+| `secret_enter` | `Enter` | — | R · M2 | Row button, missing or rejected; opens the re-enter sheet |
+| `http_secret_review` | `Send unencrypted…` | — | R · M2 | Row button, waiting; opens the `http_secret_*` sheet |
+| `secret_forget` | `Forget secret` | — | R · M2 | Row text button, `error` colour (saved, or unused with a stored value) |
+| `secret_replace_a11y` / `secret_enter_a11y` / `http_secret_review_a11y` | `Replace %1$s for %2$s` / `Enter %1$s for %2$s` / `Send unencrypted %1$s for %2$s` | 1 = name, 2 = origin | A · M2 | `contentDescription` |
+| `secret_forget_a11y` | `Forget secret %1$s for %2$s. Can't be undone.` | 1 = name, 2 = origin | A · M2 | `contentDescription` |
+| `secret_forget_title` | `Forget "%1$s"?` | 1 = name | R · M2 | Confirm title |
+| `secret_forget_body` | `The value is deleted from this phone. Every widget that sends it to %1$s stops updating until you enter it again.` | 1 = origin | R · M2 | Confirm body |
+| `secret_forget_body_http` | `You'll also be asked again before it's sent unencrypted.` | — | R · M2 | Appended to the body for an http origin |
+| `forget_confirm` / `forget_cancel` | `Forget` / `Cancel` (reused) | — | R · M2 | Buttons; `Cancel` has initial focus |
+| `secret_forget_snack` | `Secret forgotten.` | — | R · M2 | Snackbar, 4 s, no Undo, no History row |
+| `card_secret_missing` | `Needs a secret` | — | R · M2 | Live card, in the `as of` slot; last-good data stays, stale |
+| `card_secret_rejected` | `Secret rejected` | — | R · M2 | Same |
+| `card_http_waiting` | `Waiting for your OK` | — | R · M2 | Same |
 | `pin_title` | `Trust this certificate?` | — | R · M2 | First-pin sheet title (RW-11) |
 | `pin_body` | `%1$s uses a certificate Android doesn't trust. Check that this fingerprint matches your server before you trust it.` | 1 = origin | R · M2 | First-pin body |
 | `pin_sha_label` | `SHA-256` | — | R · M2 | Label above the fingerprint |
