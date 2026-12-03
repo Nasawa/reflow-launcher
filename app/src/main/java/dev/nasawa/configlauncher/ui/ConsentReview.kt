@@ -340,7 +340,7 @@ private fun SecretStateText(state: SecretStates.State, origin: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = secondary(), modifier = Modifier.padding(start = 10.dp))
 }
 
-/** `Replace` + `Forget secret` (saved), `Enter` (missing, rejected) or `Send unencrypted…` (waiting for the http OK). Each says its name and origin to TalkBack. */
+/** Main action first, then `Forget secret` on every row with a stored value: `Replace` (saved), `Enter` (rejected), `Send unencrypted…` (waiting for the http OK); a missing row has `Enter` only. Each says its name and origin to TalkBack. */
 @Composable
 private fun SecretButtons(state: SecretStates.State, name: String, origin: String, onEnter: () -> Unit, onSend: () -> Unit, onForget: () -> Unit) {
     val shown = SecretEntry.displayOrigin(origin)
@@ -351,13 +351,16 @@ private fun SecretButtons(state: SecretStates.State, name: String, origin: Strin
                 TextButton(onEnter, Modifier.semantics { contentDescription = a11y }) { Text(stringResource(R.string.secret_replace)) }
                 ForgetSecretButton(name, origin, onForget)
             }
+            // No stored value (Missing): `Enter` only. A Rejected or Waiting row has a stored value, so `Forget secret` follows its main action (Pragma's ruling).
             SecretStates.State.Missing, SecretStates.State.Rejected -> {
                 val a11y = stringResource(R.string.secret_row_enter_a11y, name, shown)
                 TextButton(onEnter, Modifier.semantics { contentDescription = a11y }) { Text(stringResource(R.string.secret_enter)) }
+                if (state == SecretStates.State.Rejected) ForgetSecretButton(name, origin, onForget)
             }
             SecretStates.State.Waiting -> {
                 val a11y = stringResource(R.string.http_secret_review_a11y, name, shown)
                 TextButton(onSend, Modifier.semantics { contentDescription = a11y }) { Text(stringResource(R.string.http_secret_review)) }
+                ForgetSecretButton(name, origin, onForget)
             }
         }
     }

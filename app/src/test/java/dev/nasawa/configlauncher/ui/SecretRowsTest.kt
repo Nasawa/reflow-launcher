@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -94,6 +95,12 @@ class SecretRowsTest {
     /** A line inside a merged group (its state and `Allowed` are read with it). */
     private fun seeIn(s: String) = assertTrue(s, rule.onAllNodes(androidx.compose.ui.test.hasText(s, substring = true)).fetchSemanticsNodes().isNotEmpty())
     private fun none(s: String) = rule.onAllNodesWithText(s).assertCountEquals(0)
+    /** The row buttons' labels, top to bottom then left to right (a row of buttons is laid out in order). */
+    private fun buttonsInOrder(): List<String> = rule.onAllNodes(androidx.compose.ui.test.hasClickAction().and(androidx.compose.ui.test.hasContentDescription(" ha for ", substring = true)))
+        .fetchSemanticsNodes().sortedWith(compareBy({ it.boundsInRoot.top.toInt() }, { it.boundsInRoot.left })).map { n ->
+            (n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription)?.firstOrNull()).orEmpty() }
+        .map { d -> when { d.startsWith("Enter ") -> "Enter"; d.startsWith("Replace ") -> "Replace"; d.startsWith("Send unencrypted ") -> "Send unencrypted…"; d.startsWith("Forget secret") -> "Forget secret"; else -> d } }
+
     private fun bump() { rule.runOnIdle { tick++ }; rule.waitForIdle() }
 
     // ---- states and their actions ----
@@ -103,6 +110,7 @@ class SecretRowsTest {
         seeIn("Send the secret \"ha\" to ha.example.com"); see("Not entered yet"); see("Enter")
         none("Replace"); none("Forget secret"); none("Send unencrypted…")
         rule.onNodeWithContentDescription("Enter ha for https://ha.example.com").assertExists()
+        assertEquals("Enter only: no stored value, nothing to forget", listOf("Enter"), buttonsInOrder())
     }
 
     @Test fun enteringFromTheRowSavesAndTheRowBecomesReplaceAndForgetWithNoStateLine() {
@@ -120,7 +128,8 @@ class SecretRowsTest {
 
     @Test fun aRejectedSecretNamesTheOriginAndOffersEnterWithTheRejectedBody() {
         val c = cfg(); store.put("ha", https, marker); store.markRejected("ha", https); page(c, allowed(c))
-        see("Rejected by https://ha.example.com"); see("Enter"); none("Forget secret"); none("Replace")
+        see("Rejected by https://ha.example.com"); see("Enter"); see("Forget secret"); none("Replace")
+        assertEquals("the main action first, then Forget secret", listOf("Enter", "Forget secret"), buttonsInOrder())
         rule.onNodeWithText("Enter").performClick(); rule.waitForIdle()
         see("https://ha.example.com rejected \"ha\". Enter a new value to try again.")
         rule.onNode(hasSetTextAction()).performTextInput("fresh"); rule.onNodeWithText("Save").performClick(); rule.waitForIdle(); bump()
@@ -130,13 +139,40 @@ class SecretRowsTest {
 
     @Test fun aSecretWaitingForTheHttpOkOffersSendUnencryptedWhichAsksForTheSheetAndNothingElse() {
         val c = cfg(doc(origins = """["http://192.168.1.5"]""")); store.put("ha", http, marker); page(c, allowed(c))
-        see("Waiting for your OK to send it unencrypted"); see("Send unencrypted…"); none("Forget secret"); none("Replace")
+        see("Waiting for your OK to send it unencrypted"); see("Send unencrypted…"); see("Forget secret"); none("Replace")
+        assertEquals("the main action first, then Forget secret", listOf("Send unencrypted…", "Forget secret"), buttonsInOrder())
         assertNull(prompts.current.value)
         rule.onNodeWithText("Send unencrypted…").performClick(); rule.waitForIdle()
         assertEquals(HttpSecretPrompts.Prompt("Example Co", "ha", http), prompts.current.value)
         assertFalse("asking is not acknowledging", acks.isAcknowledged("ha", http))
         prompts.send(); bump()
         none("Waiting for your OK to send it unencrypted"); see("Replace"); see("Forget secret")
+    }
+
+    @Test fun aSavedRowHasReplaceThenForgetSecret() {
+        val c = cfg(); store.put("ha", https, marker); page(c, allowed(c))
+        assertEquals(listOf("Replace", "Forget secret"), buttonsInOrder())
+    }
+
+    @Test fun forgetFromARejectedRowDeletesTheValueAndTheRowBecomesMissingWithEnterOnly() {
+        val c = cfg(); store.put("ha", https, marker); store.markRejected("ha", https); page(c, allowed(c))
+        rule.onNodeWithText("Forget secret").performClick(); rule.waitForIdle()
+        rule.onNodeWithText("Forget").performClick(); rule.waitForIdle(); bump()
+        assertFalse(store.has("ha", https)); see("Not entered yet"); assertEquals(listOf("Enter"), buttonsInOrder())
+    }
+
+    @Test fun forgetFromAWaitingRowClearsTheValueAndTheHttpOkAndAsksNothing() {
+        // A stored value with no OK for its http origin is Waiting. Forget removes the value and (always) any OK for that pair, and leaves other secrets' OKs.
+        val c = cfg(doc(origins = """["http://192.168.1.5"]""")); val s = allowed(c)
+        store.put("ha", http, marker); page(c, s)
+        assertEquals(SecretStates.State.Waiting, actions.state("ha", http))
+        acks.acknowledge("other", http)                                  // another secret's OK on the same origin must survive
+        rule.onNodeWithText("Forget secret").performClick(); rule.waitForIdle()
+        see("Forget \"ha\"?"); rule.onNodeWithText("Forget").performClick(); rule.waitForIdle(); bump()
+        assertFalse(store.has("ha", http)); assertFalse(acks.isAcknowledged("ha", http)); assertTrue(acks.isAcknowledged("other", http))
+        assertNull(prompts.current.value)
+        see("Secret forgotten."); see("Not entered yet"); assertEquals(listOf("Enter"), buttonsInOrder())
+        assertEquals(setOf(http), s.approvedOrigins("w-1"))
     }
 
     @Test fun twoSecretsEachHaveTheirOwnRowAndOpenTheirOwnSheetWithNoPicker() {
