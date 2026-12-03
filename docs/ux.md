@@ -1652,7 +1652,7 @@ Assumptions A1–A5, all **✅ resolved** in the [#116 comment](https://github.c
   not a best guess.
 - ✅ **A4** Dashboard data comes from **one file per widget** at `.configlauncher/widgets-data/<elementId>.json`
   (`data.file`, card feature level 4, Q-A5). The agent fetches on its own machine and writes the file, so the launcher
-  can stay offline. The launcher doesn't fetch from the internet yet; `net.fetch` arrives in a later release
+  can stay offline. At feature level 7 the launcher can also fetch (`net.fetch`, reflow-widgets.md §5, §6); the agent can still fetch on its own machine and write the file
   (Q-C1/Q-C2, #117). Phone data and Act have no v1 kinds.
 - ✅ **A5** Hosted AppWidgets (§16) are **outside this model**. Android's bind consent (§16.3) covers them, and the
   provider app holds its own permissions. They are listed in the review screen as read-only `Allowed by Android` (Q-A8).
@@ -2154,7 +2154,7 @@ builds S3-C from it.
 - **Where:** **R** = `strings.xml` (localisable). **C** = English built in code for `status.json`, not `strings.xml`,
   per §15 ("status.json text is code"). **A** = TalkBack-only (a `contentDescription`, state description or
   announcement, never shown).
-- **Stage:** S3 = ships in S3-C. S5 = ships with `net.fetch` (Q-C1/Q-C2: later release). Later = no v1 kind.
+- **Stage:** S3 = ships in S3-C. S5 = ships with `net.fetch` (Q-C1/Q-C2: ships at level 7). Later = no v1 kind.
 - Escape `'` and `"` as usual in `strings.xml`. `%1$s` placeholders are already-formatted text: titles and hosts are
   bidi- and zero-width-stripped, and hosts are normalised to punycode (§17.1).
 

@@ -163,7 +163,7 @@ The phone supplies `{time}`, `{date}`, `{battery}`, `{batteryFraction}`, `{batte
 ```
 
 ### Example 3: Home Assistant, fetched by the phone (`net.fetch`, `requires` 7)
-Feature level 7 lets the **phone** fetch JSON for a card, so you don't write a data file for it. The rules (`origins`, `secrets`, `data.sources`, `auth`, `headers`, limits, transport) are in the folder's `AGENTS.md`, section "Live data". A Home Assistant card is a plain JSON URL with the token as a bearer secret. The file holds only the secret's **name**, never its value.
+Feature level 7 lets the **phone** fetch JSON for a card, so you don't write a data file for it. Use a page id that exists in the file (this example uses `ha`; add that page, or use another). The answer must be a JSON object, the phone fetches at most 60 times an hour per origin (use `every` of `PT5M` or longer for several sources on one host), and https needs a certificate Android trusts (no self-signed). The rules (`origins`, `secrets`, `data.sources`, `auth`, `headers`, limits, transport) are in the folder's `AGENTS.md`, section "Live data". A Home Assistant card is a plain JSON URL with the token as a bearer secret. The file holds only the secret's **name**, never its value.
 ```json
 {
   "id": "w-ha", "type": "card", "requires": 7, "page": "ha", "x": 0, "y": 0, "w": 4, "h": 2,
@@ -172,10 +172,10 @@ Feature level 7 lets the **phone** fetch JSON for a card, so you don't write a d
   "data": { "staleAfter": "PT15M", "asOf": "last_updated", "sources": [
     { "name": "status", "url": "https://ha.example.com/api/states/sensor.example_status", "every": "PT5M", "auth": [ { "secret": "ha", "as": "bearer" } ] }
   ] },
-  "layouts": { "4x2": [ { "type": "metric", "label": "Status", "value": "{fetch:status.state}" }, { "type": "text", "role": "caption", "text": "{relative}" } ] }
+  "layouts": { "4x2": [ { "type": "metric", "label": "Status", "value": "{fetch:status.state}" }, { "type": "text", "role": "caption", "text": "updated {fetch:status.last_updated|since} ago" } ] }
 }
 ```
-- **Use a separate non-admin Home Assistant user** for the phone's token, because a token can do anything its user can: in Home Assistant, Settings, People, add a non-admin user for the phone; sign in as that user, open the profile, create a long-lived access token, and use it as `ha`. Don't use an administrator account.
+- **Use a separate non-admin Home Assistant user** for the phone's token, because a token can do anything its user can: in Home Assistant, Settings, People, add a non-admin user for the phone; sign in as that user, open the profile, create a long-lived access token, and use it as `ha`. Don't use an administrator account. A non-admin user is not necessarily read-only; its token may still be able to call services, so create it only for this phone, name it for the phone, and delete it in HA if the phone is lost.
 - **The user approves and enters the token on the phone.** On first load the card shows an `Allow` tile for `net.fetch https://ha.example.com` and the secret `ha`; the user approves it and types the token once (it stays on the phone, bound to that origin). Until then, or after a 401 or 403, the card shows `Needs a secret` or `Secret rejected` and keeps its last good values as stale. Read `.configlauncher/status.json` (`consent` and `warnings`) to see which, and tell the user; never ask for the token in chat.
 - **Optional, `secrets.import.json`** at the folder root, to save typing on a phone keyboard: `{"secrets": [{"name": "ha", "origin": "https://ha.example.com", "value": "..."}]}`. Write it just before you ask the user to open the launcher, add it to `.gitignore`, and don't commit or leave it synced: the phone lists the names and origins, imports on the user's choice and deletes the file. It is read only on load, reload or home resume. Rotate the token if the file was ever synced.
 - Several sources work too (up to 6, each its own `{fetch:<name>.<path>}`); a public JSON endpoint needs `net.fetch` and `sources` but no `auth` and no `secrets`. An app at level 6 or lower shows the `Update` tile for this card and keeps its cells.

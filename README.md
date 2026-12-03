@@ -12,8 +12,8 @@ on your phone and the file updates. Edit the file on your computer (or let an ag
   Android's system folder picker, and you can revoke it.
 - **Internet, only with your approval (feature level 7).** The app declares `INTERNET`. It connects only for a card
   you have approved, and only to the origins you approved on that card (each shown by name, https by default; plain
-  http only to an address on your own network). Requests are GET only, with no cookies and no redirects off the
-  approved path. A secret (a token) you type or import stays on the phone, encrypted with a key that never leaves
+  http only to an address on your own network). Requests are GET only, with no cookies. Redirects are followed only to
+  origins you approved, at most three, and a secret is never sent to a different origin. A secret (a token) you type or import stays on the phone, encrypted with a key that never leaves
   it, and is sent only to the origin it was saved for. Nothing is sent anywhere else, there is no analytics, and a
   file that asks for a new origin or secret waits for your OK again. Your agent can still fetch for you and write
   the result into the folder instead.
@@ -152,7 +152,7 @@ Shape in brief:
 - **Elements and the title bar.** Root `elements[]` holds non-app elements. This launcher (feature level 7) knows
   `titleBar`: one per file, `anchor: "top"`, slots `start` / `center` / `end` with templates such as `{page}`,
   `{time:HH:mm}` or `{date:EEE d MMM}`, and an optional `style`. `pages[].overrides["<id>"]` can change `enabled`,
-  `content` or `style` on one page. Unknown element types and elements whose `requires` is above 6 are skipped with a
+  `content` or `style` on one page. Unknown element types and elements whose `requires` is above 7 are skipped with a
   warning and kept in the file. See [docs/design/title-bar.md](docs/design/title-bar.md).
 - **Dashboard cards.** `type: "card"` (grid-placed; `requires: 4`, or `requires: 6` when it uses readout keys) is parsed and validated, and its cells stay reserved.
   Every build asks for approval on the phone (the consent tile), then draws the card live

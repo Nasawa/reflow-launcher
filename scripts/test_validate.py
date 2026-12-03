@@ -1207,6 +1207,15 @@ class AgentKitDocs(unittest.TestCase):
             self.assertNotIn("validator rejects", text)
             self.assertNotIn("needs a later version", text)
             self.assertNotIn("Home Assistant card needs a later", text)
+        # #370 review: the limits an agent can't see from the schema.
+        for needle in ("60 times an hour per origin", "at most one per 5 seconds", "`PT15M`", "`P30D`", "JSON object", "self-signed",
+                       "2× the smallest `every`", "at most 3 hops", "a secret is dropped on a hop to another origin"):
+            self.assertIn(needle, agents, needle)
+        self.assertNotIn("default `PT30M`)", agents)
+        self.assertNotIn("(use 6; don't guess", agents)
+        for text in (agents, skill):
+            self.assertNotIn('"text": "{relative}" } ] }\n}\n```\n\n## Limits', text)
+            self.assertIn("{fetch:status.last_updated|since}", text) if "w-ha" in text else None
         self.assertIn("anything inside `.configlauncher/` except `widgets-data/`", agents)
         self.assertIn("create the array if the file doesn't have one", agents)
         self.assertIn("Do commit `.configlauncher/widgets-data/`", (ROOT / "README.md").read_text())
