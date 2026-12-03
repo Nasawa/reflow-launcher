@@ -330,8 +330,7 @@ add(I,'appwidget-provider-x-key.json',m(els(_aw(content={'provider':{'package':'
 add(I,'appwidget-label-41.json',m(els(_aw(content={'provider':{'package':'com.example.weather','class':'.W'},'label':'x'*41}))),'invalid, B2: label is at most 40 characters','both','native-widgets.md §2.2','#298')
 add(I,'appwidget-overlap.json',m(els(_aw(), _aw(id='w-two', x=1))),'invalid, B2: two appWidgets in one cell','kotlin','native-widgets.md §2.3','#298')
 add(I,'appwidget-outside-grid.json',m(els(_aw(x=3))),'invalid, B2: x + w past the grid','kotlin','native-widgets.md §2.3','#298')
-# #366 RW-7 schema step: M2 keys at FL_FETCH (7). Written under fetch/ (not valid/ or invalid/) until the
-# FEATURE_LEVEL bump PR, so check_schema.py and the level-6 loops stay green without the schema JSON hunk.
+# #366 RW-7 schema step: M2 keys at FL_FETCH (7), in valid/ and invalid/ since the #370 bump.
 def _fetch(sources, origins=('https://ha.example.com',), secrets=('ha',), requires=7, **kw):
     cap={'kind':'net.fetch','origins':list(origins)}
     if secrets is not None: cap['secrets']=list(secrets)

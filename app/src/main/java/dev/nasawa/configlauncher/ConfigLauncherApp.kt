@@ -34,8 +34,8 @@ class ConfigLauncherApp : Application() {
     /** RW-10: what the consent screens do with secrets (rows, entry, Forget, the http OK follow-on). Inert below FL_FETCH. */
     val secretActions by lazy { dev.nasawa.configlauncher.consent.SecretActions(secrets, httpSecretAcks, httpSecretPrompts) }
     /**
-     * #368 RW-8: the fetch runtime, for the scheduler (RW-9). Built at the default feature level, so it is inert (nothing is
-     * resolved, connected, prompted for or sent) until #370 raises `FEATURE_LEVEL` to 7. No runtime flag.
+     * #368 RW-8: the fetch runtime, for the scheduler (RW-9). Built at the default feature level (7, `FL_FETCH`). It stays inert (nothing is
+     * resolved, connected, prompted for or sent) for a client built at a lower level. No runtime flag.
      */
     val fetchClients by lazy { dev.nasawa.configlauncher.fetch.FetchClients { dev.nasawa.configlauncher.fetch.FetchClient() } }
     val fetcher by lazy { dev.nasawa.configlauncher.fetch.SourceFetcher(fetchClients, secrets, httpSecretAcks) }

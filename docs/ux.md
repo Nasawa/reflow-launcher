@@ -2469,7 +2469,7 @@ Dashboard widgets (§17). All answered by Christopher; the original recommendati
 - ✅ **Q-D2** (accepted as recommended) Approval per widget as a whole, or per capability (e.g. allow the calendar but not the internet)? [Whole
   widget in the first release. Partial grants leave half-working cards that are hard to explain.]
 - ~~**Q-D3**~~ ✅ Answered by Christopher's Q-C1/Q-C2 in #117 (25a7d36): ship local data first (stage 3), and add
-  INTERNET with `net.fetch` in a later release (stage 5). Original question kept for the record: The schema now has `net.fetch` (exact origins, https by default, feature level 6; was proposed as 5 before #186 took level 5 for `windowOverrides`). Should the launcher ship it? It
+  INTERNET with `net.fetch` in a later release (stage 5; it shipped at level 7, #370). Original question kept for the record: The schema now has `net.fetch` (exact origins, https by default, feature level 6; was proposed as 5 before #186 took level 5 for `windowOverrides`). Should the launcher ship it? It
   means adding the **INTERNET permission to the whole app**, for every user and every widget, which breaks the README's
   "no network access" promise even for people who never allow a fetch. [Ship level 4 first: your agent fetches on its
   own machine and writes `.configlauncher/widgets-data/<id>.json`, as a file-fed status card already could. Turn on

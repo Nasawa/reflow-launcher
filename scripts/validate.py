@@ -2841,7 +2841,7 @@ def ci_errors(tree, feature_level=None):
 def validate(raw, use_schema=True, ci=None, feature_level=None):
     """Returns (tree or None, errors). Semantic (phone) errors first, then schema-only findings. [ci] (default: with
     the schema) adds the checks that are stricter than the phone (ci_errors). [feature_level] defaults to FEATURE_LEVEL
-    (6); pass FL_FETCH to apply the net.fetch / data.sources rules."""
+    (7); pass FL_CARDS_READOUT (6) to check as the level-6 app did."""
     if feature_level is None:
         feature_level = FEATURE_LEVEL
     tree, errors = parse(raw)
