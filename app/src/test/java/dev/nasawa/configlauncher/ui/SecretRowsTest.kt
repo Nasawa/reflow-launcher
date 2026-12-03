@@ -356,4 +356,32 @@ class SecretRowsTest {
         rule.runOnIdle { h.secretTick++ }; rule.waitForIdle()
         rule.onAllNodes(androidx.compose.ui.test.hasText("Needs a secret"), useUnmergedTree = true).assertCountEquals(0)
     }
+
+    // ---- #414: the detail page's http note follows the line kind ----
+
+    @Test fun aConnectLineOnTheDetailPageUsesTheConnectionNoteWithTheOrigin() {
+        val c = cfg(doc(origins = """["http://192.168.1.5"]""", secrets = "[]"))
+        page(c, allowed(c))
+        seeIn("Connect to http://192.168.1.5")
+        assertEquals(1, count("The connection to http://192.168.1.5 isn't private"))
+        assertEquals(0, count("Links to http://192.168.1.5 aren't private"))
+    }
+
+    @Test fun aSecretLineOnTheDetailPageUsesTheConnectionNoteWithTheOriginNotTheSecretName() {
+        val c = cfg(doc(origins = """["http://192.168.1.5"]"""))
+        page(c, allowed(c))
+        seeIn("Send the secret \"ha\" to http://192.168.1.5")
+        // The Connect line and the Secret line each carry the connection note; neither uses the link wording or the secret name as the host.
+        assertEquals(2, count("The connection to http://192.168.1.5 isn't private"))
+        assertEquals(0, count("Links to ha aren't private"))
+        assertEquals(0, count("Links to http://192.168.1.5 aren't private"))
+    }
+
+    @Test fun aLinkLineOnTheDetailPageKeepsTheLinkNote() {
+        val c = cfg("""{"schemaVersion":1,"grid":{"columns":4,"rows":12},"pages":[{"id":"home","items":[]}],"elements":[{"id":"w-1","type":"card","requires":6,"page":"home","x":0,"y":0,"w":4,"h":3,"title":"Example Co","source":"http://news.example.org","capabilities":[{"kind":"ui.openUrl"}],"layouts":{"1x1":[{"type":"text","text":"hi"}]}}]}""")
+        page(c, allowed(c))
+        seeIn("Open links to its source, http://news.example.org, when you tap it")
+        assertEquals(1, count("Links to http://news.example.org aren't private"))
+        assertEquals(0, count("The connection to http://news.example.org isn't private"))
+    }
 }
