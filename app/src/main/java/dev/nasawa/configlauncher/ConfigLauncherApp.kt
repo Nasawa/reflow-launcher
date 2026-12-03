@@ -17,7 +17,7 @@ class ConfigLauncherApp : Application() {
         ConfigStore(this, scope, widgetHost).also { s ->
             // #367: the import prompt's warnings ride the engine's Warnings list and status.json; its checks run after each forced load.
             s.engine.extraWarnings = { secretImport.warnings() }
-            s.afterForcedLoad = { secretImport.check(); httpSecretPrompts.retry() }   // #368: a cancelled http-secret prompt may ask again after a load
+            s.afterForcedLoad = { secretImport.check() }
         }
     }
     /** #366 RW-7: device-local secret values, sealed by an AndroidKeyStore key, in `filesDir/secrets/` (excluded from backup). */
@@ -31,12 +31,14 @@ class ConfigLauncherApp : Application() {
     /** #368 RW-8: the http-secret acknowledgements (device-local, in `consent/`, excluded from backup) and the sheet's prompt queue. */
     val httpSecretAcks by lazy { dev.nasawa.configlauncher.fetch.HttpSecretAcks(java.io.File(filesDir, "consent")) }
     val httpSecretPrompts by lazy { dev.nasawa.configlauncher.fetch.HttpSecretPrompts(httpSecretAcks) }
+    /** RW-10: what the consent screens do with secrets (rows, entry, Forget, the http OK follow-on). Inert below FL_FETCH. */
+    val secretActions by lazy { dev.nasawa.configlauncher.consent.SecretActions(secrets, httpSecretAcks, httpSecretPrompts) }
     /**
      * #368 RW-8: the fetch runtime, for the scheduler (RW-9). Built at the default feature level, so it is inert (nothing is
      * resolved, connected, prompted for or sent) until #370 raises `FEATURE_LEVEL` to 7. No runtime flag.
      */
     val fetchClients by lazy { dev.nasawa.configlauncher.fetch.FetchClients { dev.nasawa.configlauncher.fetch.FetchClient() } }
-    val fetcher by lazy { dev.nasawa.configlauncher.fetch.SourceFetcher(fetchClients, secrets, httpSecretAcks, httpSecretPrompts) }
+    val fetcher by lazy { dev.nasawa.configlauncher.fetch.SourceFetcher(fetchClients, secrets, httpSecretAcks) }
     /**
      * #369 RW-9: when each source fetches (foreground only, no alarm, job, worker or service). A fetch runs on a pool thread, the one wake-up
      * is a coroutine delay in this process, and the clock is `elapsedRealtime`. Inert at the default feature level, so at level 6 it sets

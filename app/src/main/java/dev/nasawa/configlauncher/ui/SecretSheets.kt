@@ -111,6 +111,21 @@ fun SecretField(state: TextFieldState, name: String, modifier: Modifier = Modifi
 }
 
 /**
+ * §6.2: no autofill dropdown, no password-manager save prompt for anything in the sheet window this is called in. Marked on the window's own decor view (an ancestor of the
+ * compose view), which is what the Autofill framework checks; restored when the sheet leaves.
+ */
+@Composable
+internal fun NoAutofill() {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val target = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.decorView ?: view.rootView
+        val was = target.importantForAutofill
+        target.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        onDispose { target.importantForAutofill = was }
+    }
+}
+
+/**
  * The re-enter sheet (§6.1): `Enter "ha"`, the origin and widget, why it opened, a masked field, `Save` · `Not now`.
  * [onSave] is given the typed text and returns what to do next ([SecretEntry.Next]); the sheet closes only on [SecretEntry.Next.Close].
  * `FLAG_SECURE` on the sheet's window (no screenshot, no recents thumbnail, no screen share). Focus starts on the field.
@@ -134,15 +149,8 @@ fun SecretEntrySheet(req: SecretEntry.Request, onSave: (CharSequence) -> SecretE
         properties = ModalBottomSheetProperties(securePolicy = SecureFlagPolicy.SecureOn),
         modifier = Modifier.semantics { paneTitle = spokenHeading },
     ) {
-        val view = LocalView.current
-        DisposableEffect(view) {
-            // §6.2: no autofill dropdown, no password-manager save prompt for anything in this window. Marked on the sheet
-            // window's own decor view (an ancestor of the compose view), which is what the Autofill framework checks.
-            val target = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.decorView ?: view.rootView
-            val was = target.importantForAutofill
-            target.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-            onDispose { target.importantForAutofill = was; field.clearText() }
-        }
+        NoAutofill()
+        DisposableEffect(field) { onDispose { field.clearText() } }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
             Text(heading, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
             Text(stringResource(R.string.secret_enter_for, origin, req.widgetTitle), style = MaterialTheme.typography.bodySmall,
@@ -179,24 +187,21 @@ fun SecretEntrySheet(req: SecretEntry.Request, onSave: (CharSequence) -> SecretE
 }
 
 /**
- * `Forget secret` (§6.4): can't be undone, so it confirms. `Cancel` has initial focus and `Forget` is in the error
- * colour, as the widget `ForgetDialog`. The dialog shows the name and origin, never the value.
+ * `Forget secret` (RW-10, Pragma's final copy): can't be undone, so it confirms, as `Forget approval`. `Cancel` has initial focus and `Forget` is in the error colour. The body
+ * says which origin stops updating, plus (for an http origin) that the unencrypted OK goes too. The dialog shows the name and origin, never the value.
  */
 @Composable
 fun ForgetSecretDialog(name: String, origin: String, onForget: () -> Unit, onCancel: () -> Unit) {
     val cancelFocus = remember { FocusRequester() }
     val shown = SecretEntry.displayOrigin(origin)
-    val spoken = stringResource(R.string.secret_forget_a11y, name, shown)
+    val body = stringResource(R.string.secret_forget_body, shown) +
+        if (origin.startsWith("http://")) " " + stringResource(R.string.secret_forget_body_http) else ""
     AlertDialog(
         onDismissRequest = onCancel,
-        title = { Text(stringResource(R.string.secret_forget_title, name, shown)) },
-        text = { Text(stringResource(R.string.secret_forget_body)) },
-        dismissButton = { TextButton(onCancel, Modifier.focusRequester(cancelFocus)) { Text(stringResource(R.string.secret_forget_cancel)) } },
-        confirmButton = {
-            TextButton(onForget, Modifier.semantics { contentDescription = spoken }) {
-                Text(stringResource(R.string.secret_forget_confirm), color = MaterialTheme.colorScheme.error)
-            }
-        },
+        title = { Text(stringResource(R.string.secret_forget_title, name)) },
+        text = { Text(body) },
+        dismissButton = { TextButton(onCancel, Modifier.focusRequester(cancelFocus)) { Text(stringResource(R.string.forget_cancel)) } },
+        confirmButton = { TextButton(onForget) { Text(stringResource(R.string.forget_confirm), color = MaterialTheme.colorScheme.error) } },
     )
     LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; runCatching { cancelFocus.requestFocus() } }
 }

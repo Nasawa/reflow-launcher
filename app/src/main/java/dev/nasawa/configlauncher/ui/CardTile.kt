@@ -86,7 +86,17 @@ class CardView(
     val fetch: CardChrome.FetchTimes = CardChrome.FetchTimes.None,
     /** When the data file's last good values were read: its `updatedAt` counts as no later than this. Null when there is no file read (a test), and then nothing is clamped. */
     val fileReadAt: java.time.Instant? = null,
+    /** RW-10: what the widget's secrets lack (`Needs a secret`, `Secret rejected`, `Waiting for your OK`), shown in the `as of` slot; last-good data stays and is stale. Null below level 7. */
+    val secretStatus: dev.nasawa.configlauncher.consent.SecretStates.CardStatus? = null,
 )
+
+/** The status's words (`card_secret_missing` …). */
+@Composable
+internal fun secretStatusText(s: dev.nasawa.configlauncher.consent.SecretStates.CardStatus): String = stringResource(when (s) {
+    dev.nasawa.configlauncher.consent.SecretStates.CardStatus.Missing -> R.string.card_secret_missing
+    dev.nasawa.configlauncher.consent.SecretStates.CardStatus.Rejected -> R.string.card_secret_rejected
+    dev.nasawa.configlauncher.consent.SecretStates.CardStatus.HttpWaiting -> R.string.card_http_waiting
+})
 
 /** The span under the declared `minSpan` (ux.md §16.5, §17.10): amber outline and ▲, TalkBack `, size may be wrong`. */
 internal fun CardSpec.Spec.belowMinSpan(): Boolean = minSpan?.let { (mw, mh) -> w < mw || h < mh } == true
@@ -135,9 +145,12 @@ fun CardTile(
     val look = remember(surface, dark, scheme) { CardLook.of(surface, dark, scheme) }
     val shape = RoundedCornerShape(t.radiusCard.dp)
     val name = CardChrome.name(spec, view.env)
-    val fresh = CardChrome.freshness(spec, view.env, view.problem, view.fetch, view.fileReadAt)
+    // RW-10: a secret status makes the card stale (last-good data kept) and TalkBack appends it in lowercase after a comma, never repeating the title.
+    val fresh = CardChrome.freshness(spec, view.env, view.problem, view.fetch, view.fileReadAt).let { if (view.secretStatus != null) it.copy(stale = true) else it }
     val staleOnly = stringResource(R.string.card_stale_a11y)
+    val statusText = view.secretStatus?.let { secretStatusText(it) }
     val staleSpoken = CardChrome.staleSpoken(fresh, view.env, staleOnly) { res.getString(R.string.card_stale_as_of_a11y, it) }
+        ?.let { s -> statusText?.let { "$s, ${it.lowercase(java.util.Locale.getDefault())}" } ?: s }
     val cue = spec.belowMinSpan()
     val said = stringResource(R.string.card_a11y, name) + (if (cue) stringResource(R.string.hosted_size_cue_a11y) else "")
     val layout = CardResolve.chooseLayout(spec.layouts, spec.w, spec.h)
@@ -275,6 +288,7 @@ private fun BoxScope.HeaderRow(name: String, fresh: CardChrome.Freshness, view: 
         val cap = cardStyle(CardSizing.Role.Caption, look.textSecondary)
         val right = when {
             view.reloading -> stringResource(R.string.reload_in_progress)
+            view.secretStatus != null -> secretStatusText(view.secretStatus)
             asOf != null && fresh.stale -> stringResource(R.string.card_stale, asOf)
             asOf != null -> stringResource(R.string.card_as_of, asOf)
             else -> null

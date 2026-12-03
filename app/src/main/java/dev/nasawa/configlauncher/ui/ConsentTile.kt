@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,6 +41,12 @@ import androidx.compose.ui.unit.sp
 import dev.nasawa.configlauncher.R
 import dev.nasawa.configlauncher.consent.ConsentUi
 import dev.nasawa.configlauncher.consent.ConsentUi.Line
+import dev.nasawa.configlauncher.consent.SecretActions
+import dev.nasawa.configlauncher.secrets.SecretEntry
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.ui.window.SecureFlagPolicy
+import kotlinx.coroutines.flow.drop
 
 /** Title or author for display: bidi and zero-width characters stripped (§13); null when nothing is left. */
 fun consentText(s: String?): String? = s?.let { Labels.clean(it) }?.takeIf { it != "?" || s.trim() == "?" }
@@ -269,12 +276,21 @@ object Obscured {
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-fun ConsentSheet(prompt: ConsentUi.Prompt, appLabel: (String) -> String, onAllow: () -> Unit, onDismiss: () -> Unit) {
+fun ConsentSheet(prompt: ConsentUi.Prompt, appLabel: (String) -> String, onAllow: () -> Unit, onDismiss: () -> Unit, secrets: SecretActions? = null) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val titleFocus = remember { FocusRequester() }
     val title = consentText(prompt.title) ?: prompt.id
     val heading = stringResource(if (prompt.broadened) R.string.consent_title_more else R.string.consent_title, title)
-    ModalBottomSheet(onDismiss, sheetState = sheet, modifier = Modifier.semantics { paneTitle = heading }) {
+    // RW-10 (§6.1 Entry copy): one masked block per `secret` line this Allow covers (only the new ones when it broadens). Below level 7 there are none.
+    val keys = if (secrets?.enabled != true) emptyList() else (if (prompt.broadened) prompt.newLines else prompt.lines)
+        .filter { it.kind == Line.Kind.Secret }.map { it.arg.orEmpty() to it.origin.orEmpty() }.distinct()
+    // `remember`, never saved state: a half-typed value is dropped on rotation (§10) and never reaches a bundle.
+    val fields = remember(keys) { keys.associateWith { TextFieldState() } }
+    var errors by remember(keys) { androidx.compose.runtime.mutableStateOf(emptyMap<Pair<String, String>, SecretEntry.Next>()) }
+    androidx.compose.runtime.DisposableEffect(fields) { onDispose { fields.values.forEach { it.clearText() } } }
+    ModalBottomSheet(onDismiss, sheetState = sheet, modifier = Modifier.semantics { paneTitle = heading },
+        properties = ModalBottomSheetProperties(securePolicy = if (keys.isEmpty()) SecureFlagPolicy.Inherit else SecureFlagPolicy.SecureOn)) {
+        if (keys.isNotEmpty()) NoAutofill()
         // #158 review: no approving through an overlay. The sheet's window drops touches while another window covers
         // it, and Allow also ignores a press flagged as partly obscured (Android 10/11 don't block pass-through touches).
         val view = androidx.compose.ui.platform.LocalView.current
@@ -296,14 +312,24 @@ fun ConsentSheet(prompt: ConsentUi.Prompt, appLabel: (String) -> String, onAllow
             if (prompt.broadened) {
                 LineList(stringResource(R.string.consent_new_header), prompt.newLines, appLabel, isNew = true)
                 if (prompt.already.isNotEmpty()) { Spacer(Modifier.height(12.dp)); LineList(stringResource(R.string.consent_already), prompt.already, appLabel, isNew = false) }
-            } else LineList(stringResource(R.string.consent_can), prompt.lines, appLabel, isNew = false)
+            } else LineList(stringResource(R.string.consent_can), ConsentUi.group(prompt.lines), appLabel, isNew = false)
+            keys.forEach { k -> SecretBlock(k, fields.getValue(k), errors[k]) { errors = errors - k } }
             Spacer(Modifier.height(16.dp))
             Text(stringResource(R.string.consent_footer), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.End) {
                 TextButton(onDismiss) { Text(stringResource(R.string.consent_keep_off)) }
                 Spacer(Modifier.width(8.dp))
                 var obscured by remember { androidx.compose.runtime.mutableStateOf(false) }
-                Button({ if (!obscured) onAllow() }, Modifier.pointerInteropFilter { ev ->
+                Button({
+                    if (!obscured) {
+                        if (secrets == null || keys.isEmpty()) onAllow()
+                        else {
+                            // All or nothing: a value that fails a rule stores none, and `Allow` waits until it is fixed or emptied. An empty field is no error.
+                            val bad = secrets.saveTyped(keys.associateWith { fields.getValue(it).text })
+                            if (bad.isEmpty()) { fields.values.forEach { it.clearText() }; onAllow() } else errors = bad
+                        }
+                    }
+                }, Modifier.pointerInteropFilter { ev ->
                     if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) obscured = Obscured.of(ev.flags)
                     false
                 }) { Text(stringResource(R.string.consent_allow)) }
@@ -312,6 +338,25 @@ fun ConsentSheet(prompt: ConsentUi.Prompt, appLabel: (String) -> String, onAllow
     }
     // After the first frame so the requester is attached; a timed delay fails in touch mode (#380, as LinkConfirmSheet).
     androidx.compose.runtime.LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; runCatching { titleFocus.requestFocus() } }
+}
+
+/** One secret's block on the Allow sheet: what it's for, where the value stays, and its masked field (§6.1). [error] is shown under the field and clears on the next edit. */
+@Composable
+private fun SecretBlock(key: Pair<String, String>, field: TextFieldState, error: SecretEntry.Next?, onEdited: () -> Unit) {
+    val (name, origin) = key
+    androidx.compose.runtime.LaunchedEffect(field) { androidx.compose.runtime.snapshotFlow { field.text }.drop(1).collect { onEdited() } }
+    Spacer(Modifier.height(16.dp))
+    Text(stringResource(R.string.secret_need, name, SecretEntry.displayOrigin(origin)), style = MaterialTheme.typography.bodyMedium)
+    Text(stringResource(R.string.secret_stays), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Spacer(Modifier.height(8.dp))
+    val message = when (error) {
+        SecretEntry.Next.ShowEmpty -> stringResource(R.string.secret_value_empty)
+        SecretEntry.Next.ShowTooLong -> stringResource(R.string.secret_value_too_long)
+        SecretEntry.Next.ShowControl -> stringResource(R.string.secret_value_control)
+        SecretEntry.Next.ShowFailed -> stringResource(R.string.secret_save_failed, name)
+        else -> null
+    }
+    SecretField(field, name, isError = message != null, supporting = message)
 }
 
 @Composable
@@ -326,7 +371,8 @@ private fun LineList(header: String, lines: List<Line>, appLabel: (String) -> St
             Column(Modifier.padding(top = 6.dp).semantics(mergeDescendants = true) {
                 collectionItemInfo = CollectionItemInfo(i, 1, 0, 1)
             }) {
-                Text("· $shown", modifier = Modifier.clearAndSetSemantics { contentDescription = spoken })
+                if (l.kind == Line.Kind.Net) LineBody(l, appLabel, isNew, notes = true)
+                else Text("· $shown", modifier = Modifier.clearAndSetSemantics { contentDescription = spoken })
                 if (l.kind == Line.Kind.OpenSource) {
                     // Q-C3 / §17.5: the http note sits directly under the source line, with ▲ so it isn't colour-only;
                     // TalkBack reads it without the glyph (#158, Pragma).
@@ -349,4 +395,44 @@ internal fun lineText(l: Line, appLabel: (String) -> String): String = when (l.k
     Line.Kind.OpenApp -> stringResource(R.string.cap_open_app, appLabel(l.arg ?: ""))
     Line.Kind.OpenSource -> stringResource(R.string.cap_open_source, l.arg ?: "")
     Line.Kind.OpenAsk -> stringResource(R.string.cap_open_ask)
+    Line.Kind.Net -> netText(l.origins, expanded = false)
+    Line.Kind.Secret -> stringResource(R.string.cap_secret, l.arg ?: "", ConsentUi.netHost(l.origin ?: ""))
+}
+
+/** `Connect to a, b and c` (the locale's list format); more than three → `a, b, c and 2 more`, and [expanded] shows them all. */
+@Composable
+internal fun netText(origins: List<String>, expanded: Boolean): String {
+    val hosts = origins.map(ConsentUi::netHost)
+    val list = if (hosts.size <= 3 || expanded) joinList(hosts)
+        else stringResource(R.string.cap_list_more, hosts.take(3).joinToString(", "), hosts.size - 3)
+    return stringResource(R.string.cap_net, list)
+}
+
+/**
+ * A line's text; a `Connect to …` line over three origins is a button that opens and closes its full list. With [notes] (the prompt only) an http origin gets `cap_http_note`
+ * under it, then `cap_private_note` when the host is a literal local-network address or `localhost`. [isNew] writes `New: …` and speaks `new, …`.
+ */
+@Composable
+internal fun LineBody(l: Line, appLabel: (String) -> String, isNew: Boolean = false, style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyLarge, notes: Boolean = false) {
+    if (l.kind != Line.Kind.Net) {
+        Text("· " + lineText(l, appLabel), style = style)
+        return
+    }
+    var expanded by remember { androidx.compose.runtime.mutableStateOf(false) }
+    val many = l.origins.size > 3
+    val text = netText(l.origins, expanded)
+    val shown = if (isNew) stringResource(R.string.consent_new_prefix, text) else text
+    val spoken = if (isNew) stringResource(R.string.consent_new_a11y, text) else text
+    Text("· $shown", style = style, modifier = Modifier.then(if (many) Modifier.clickable(role = Role.Button) { expanded = !expanded } else Modifier)
+        .clearAndSetSemantics { contentDescription = spoken; if (many) role = Role.Button; if (many) onClick { expanded = !expanded; true } })
+    if (notes) l.origins.filter { it.startsWith("http://") }.forEach { o ->
+        val note = stringResource(R.string.cap_http_note, ConsentUi.netHost(o))
+        Text("▲ $note", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 10.dp).clearAndSetSemantics { contentDescription = note })
+        if (ConsentUi.privateNote(o)) {
+            val priv = stringResource(R.string.cap_private_note, ConsentUi.netHost(o))
+            Text("▲ $priv", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 10.dp).clearAndSetSemantics { contentDescription = priv })
+        }
+    }
 }

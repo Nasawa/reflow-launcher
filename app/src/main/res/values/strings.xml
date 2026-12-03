@@ -433,11 +433,44 @@
     <string name="secret_value_empty">Enter a value. Spaces alone don\'t count.</string>
     <string name="secret_value_control">This value has a line break or another hidden character. Remove it and try again.</string>
     <string name="secret_value_too_long">This value is longer than 4 KB. Use 4 KB or less.</string>
-    <string name="secret_forget_title">Forget \"%1$s\" for %2$s?</string>
-    <string name="secret_forget_body">The value is deleted from this phone. Widgets that use it stop updating until you enter it again.</string>
-    <string name="secret_forget_confirm">Forget</string>
-    <string name="secret_forget_cancel">Cancel</string>
-    <string name="secret_forget_a11y">Forget secret %1$s for %2$s</string>
+    <!-- RW-10 (#409), Pragma's final copy (PR #409 comment 7265851178): Forget secret, on a secret row of the widget detail page. -->
+    <string name="secret_forget_title">Forget \"%1$s\"?</string>
+    <!-- %1$s = origin -->
+    <string name="secret_forget_body">The value is deleted from this phone. Every widget that sends it to %1$s stops updating until you enter it again.</string>
+    <string name="secret_forget_body_http">You\'ll also be asked again before it\'s sent unencrypted.</string>
+    <string name="secret_forget">Forget secret</string>
+    <!-- %1$s = secret name, %2$s = origin. TalkBack only. -->
+    <string name="secret_forget_a11y">Forget secret %1$s for %2$s. Can\'t be undone.</string>
+    <string name="secret_forget_snack">Secret forgotten.</string>
+    <string name="secret_replace">Replace</string>
+    <string name="secret_enter">Enter</string>
+    <string name="http_secret_review">Send unencrypted…</string>
+    <!-- %1$s = secret name, %2$s = origin. TalkBack only. (Pragma calls the middle one `secret_enter_a11y`; that id is the re-enter sheet's title above, so the row's is `secret_row_enter_a11y`.) -->
+    <string name="secret_replace_a11y">Replace %1$s for %2$s</string>
+    <string name="secret_row_enter_a11y">Enter %1$s for %2$s</string>
+    <string name="http_secret_review_a11y">Send unencrypted %1$s for %2$s</string>
+    <string name="secret_state_missing">Not entered yet</string>
+    <!-- %1$s = origin -->
+    <string name="secret_state_rejected">Rejected by %1$s</string>
+    <string name="secret_state_waiting">Waiting for your OK to send it unencrypted</string>
+    <string name="secret_state_unused">Not used now</string>
+    <!-- Allow sheet, one block per secret line (ux.md §17.13): %1$s = secret name, %2$s = origin. -->
+    <string name="secret_need">This widget needs the secret \"%1$s\" for %2$s.</string>
+    <string name="secret_stays">The value stays on this phone. It isn\'t written to your layout file.</string>
+    <!-- A live card, in its `as of` slot; TalkBack says the same in lower case after a comma. -->
+    <string name="card_secret_missing">Needs a secret</string>
+    <string name="card_secret_rejected">Secret rejected</string>
+    <string name="card_http_waiting">Waiting for your OK</string>
+    <!-- net.fetch lines (ux.md §17.13 `cap_*`): %1$s = origin list. -->
+    <string name="cap_net">Connect to %1$s</string>
+    <!-- %1$s = first three, %2$d = the rest -->
+    <string name="cap_list_more">%1$s and %2$d more</string>
+    <string name="cap_http_note">The connection to %1$s isn\'t private. Others on your network could see or change it. Only allow this if you trust this network. You\'re choosing a less secure connection.</string>
+    <string name="cap_private_note">%1$s is on your local network. Only allow this if you know what it is and trust it. You\'re responsible for this choice.</string>
+    <!-- %1$s = secret name, %2$s = origin -->
+    <string name="cap_secret">Send the secret \"%1$s\" to %2$s</string>
+    <string name="review_noun_internet">internet</string>
+    <string name="chip_internet">Internet</string>
     <!-- #367 RW-7b secrets.import.json sheet (reflow-widgets.md §6.6, ux.md §17.13; Pragma's exact copy). -->
     <string name="import_title">Import secrets?</string>
     <string name="import_body">A file in your config folder wants to add these secrets to this phone. The values stay on the phone, and the file will be deleted.</string>

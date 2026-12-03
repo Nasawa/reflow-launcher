@@ -103,6 +103,27 @@ class BindingsFetchRulesTest {
         assertEquals("https://s.example/a%0Ab%E2%80%AEc", Bindings.expandUrl("https://s.example/{data:v}", env(data = obj("v" to "a\nb\u202Ec"))).text)
     }
 
+    @Test fun aValueThatIsTheDashIsAValueNotAMissingTokenInsideALongerUrl() {
+        // RW-10 nit (d): only a token with no value is missing. A fetched or file string that is exactly `—` is a value, and a `default:` that is `—` fills the gap.
+        val e = env(data = obj("dash" to "—", "p" to "x"), fetch = obj("dash" to "—"))
+        for (t in listOf("https://s.example/{data:dash}", "https://s.example/{fetch:usage.dash}", "https://s.example/{data:p}/{data:dash}", "https://s.example/p?q={data:dash}&r={fetch:usage.dash}",
+            "https://s.example/{data:nope|default:—}", "https://s.example/{fetch:usage.nope|default:—}")) {
+            val u = Bindings.expandUrl(t, e)
+            assertFalse(t, u.missing); assertFalse(t, u.empty)
+        }
+        assertEquals("https://s.example/%E2%80%94", Bindings.expandUrl("https://s.example/{data:dash}", e).text)
+        assertEquals("https://s.example/x/%E2%80%94", Bindings.expandUrl("https://s.example/{data:p}/{data:dash}", e).text)
+        assertEquals("https://s.example/%E2%80%94", Bindings.expandUrl("https://s.example/{fetch:usage.nope|default:—}", e).text)
+        // The whole-URL token stays raw, and a value that is `—` there is still a value (it will fail the URL checks, not the missing one).
+        assertFalse(Bindings.expandUrl("{data:dash}", e).missing)
+        assertEquals("—", Bindings.expandUrl("{data:dash}", e).text)
+        // A token with no value is still missing, next to a dash value or alone, and the number round trip is untouched.
+        assertTrue(Bindings.expandUrl("https://s.example/{data:dash}/{data:nope}", e).missing)
+        assertTrue(Bindings.expandUrl("https://s.example/{fetch:usage.nope}", e).missing)
+        assertTrue(Bindings.expandUrl("{data:nope}", e).missing)
+        assertTrue("a rounding of a non-number has no value", Bindings.expandUrl("https://s.example/{data:dash|round}", e).missing)
+    }
+
     @Test fun aMissingOrEmptyTokenInAUrlIsReportedAndALiteralDashIsJustACharacter() {
         val e = env(data = obj("blank" to "", "p" to "x"))
         for (t in listOf("https://s.example/{data:nope}", "{data:nope}", "https://s.example/{data:nope}/{data:p}", "https://s.example/{fetch:usage.nope}")) {

@@ -51,9 +51,6 @@ object WidgetData {
         try { OffsetDateTime.parse(it).toInstant().toEpochMilli() } catch (_: Exception) { null }
     }
 
-    /** The longest `every` the default `staleAfter` reads: the parser's own cap ([Card.MAX_DURATION_MS], 30 days), which [Card.durationMs] already enforces. */
-    private const val MAX_EVERY_MS = Card.MAX_DURATION_MS
-
     /**
      * `data.staleAfter` (`PnDTnHnMnS`, the [Card.DURATION] subset) in ms. Unset: **2x the smallest `every`** of the card's used sources (the interval the scheduler really
      * runs, so a floor of 1 minute and 15 minutes when `every` is left out), else [DEFAULT_STALE_MS] for a card with no source (reflow-widgets.md §7).
@@ -62,8 +59,8 @@ object WidgetData {
         val s = ((card["data"] as? JsonObject)?.get("staleAfter") as? JsonPrimitive)?.content
         durationMs(s ?: "")?.let { return it }
         val every = Card.usableSources(card).map { so ->
-            // Between the scheduler's floor and 30 days, so 2x can't overflow whatever the parser handed back; a card whose every sources are skipped has no source here (30 min).
-            ((so["every"] as? JsonPrimitive)?.takeIf { it.isString }?.content)?.let(::durationMs)?.coerceIn(Card.MIN_EVERY_MS, MAX_EVERY_MS)
+            // At least the scheduler's floor; the parser already caps `every` at 30 days ([Card.MAX_DURATION_MS]), so 2x can't overflow; a card whose every sources are skipped has no source here (30 min).
+            ((so["every"] as? JsonPrimitive)?.takeIf { it.isString }?.content)?.let(::durationMs)?.coerceAtLeast(Card.MIN_EVERY_MS)
                 ?: maxOf(dev.nasawa.configlauncher.fetch.RefreshScheduler.DEFAULT_EVERY_MS, Card.MIN_EVERY_MS)
         }.minOrNull() ?: return DEFAULT_STALE_MS
         return 2 * every

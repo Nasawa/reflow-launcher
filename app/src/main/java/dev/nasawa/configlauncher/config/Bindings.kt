@@ -347,7 +347,7 @@ object Bindings {
     /** `url` non-null = a tap URL: tokens inside a longer template are encoded, and a missing token is noted. */
     private fun expand(parts: List<Part>, env: Env, url: UrlFlags?): Value {
         if (parts.isEmpty()) return Value("", empty = true)
-        if (parts.size == 1 && parts[0] is Tok) return expandTok(parts[0] as Tok, env, display = url == null).also { if (url != null && it.isMissing()) url.missing = true }
+        if (parts.size == 1 && parts[0] is Tok) return expandTok(parts[0] as Tok, env, display = url == null, url = url)
         // Collapse droppable separators only in templates that contain a token. A literal-only text
         // ("...", ".", ":") stays exactly as written.
         if (parts.none { it is Tok }) {
@@ -377,12 +377,13 @@ object Bindings {
                     }
                 }
                 is Tok -> {
-                    val v = expandTok(p, env, display = url == null)
-                    if (url != null && v.isMissing()) url.missing = true
+                    val tf = if (url != null) UrlFlags() else null
+                    val v = expandTok(p, env, display = url == null, url = tf)
+                    if (tf?.missing == true) url!!.missing = true
                     if (!v.empty) {
                         if (pending != null && any) sb.append(pending)
                         pending = null
-                        sb.append(if (url != null && !v.isMissing()) percentEncode(v.text) else v.text); any = true
+                        sb.append(if (url != null && tf?.missing != true) percentEncode(v.text) else v.text); any = true
                         tailAfterContent = true
                     } else {
                         // Keep pending for a later non-separator literal; do not flush a leading sep
@@ -398,8 +399,6 @@ object Bindings {
         val text = sb.toString()
         return if (!any && text.isEmpty()) Value("", empty = true) else Value(text)
     }
-
-    private fun Value.isMissing() = !empty && number == null && text == MISSING
 
     /**
      * Control and bidi characters in a fetched or file string are not drawn as they are (RW-9b ruling 3), for `{data:…}` and `{fetch:…}` alike when [display] (a tap URL is
@@ -419,7 +418,8 @@ object Bindings {
         return sb.toString()
     }
 
-    private fun expandTok(tok: Tok, env: Env, display: Boolean = true): Value {
+    /** [url] is set for a tap URL: it is told when the token has **no value**. A value that is the text `—` is a value, not a missing one (RW-10 nit). */
+    private fun expandTok(tok: Tok, env: Env, display: Boolean = true, url: UrlFlags? = null): Value {
         var missing = false
         var empty = false
         var number: Double? = null
@@ -515,7 +515,7 @@ object Bindings {
             }
         }
         if (empty) return Value("", empty = true)
-        if (missing) return Value(MISSING)
+        if (missing) { url?.missing = true; return Value(MISSING) }
         return Value(text, number = number)
     }
 

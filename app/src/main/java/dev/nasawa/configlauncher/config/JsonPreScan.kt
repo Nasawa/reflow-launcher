@@ -36,8 +36,12 @@ object JsonPreScan {
             .decode(ByteBuffer.wrap(bytes)).toString()
     } catch (_: CharacterCodingException) { null }
 
-    /** [tokens] false skips the #120 token rule; only for last-good copies an older build saved (ConfigCodec.decodeLastGood). */
-    fun check(text: String, tokens: Boolean = true): String? {
+    /**
+     * [tokens] false skips the #120 token rule; only for last-good copies an older build saved (ConfigCodec.decodeLastGood).
+     * [structure] false skips the depth, duplicate-key, NUL and surrogate rules and keeps only the token rule: for a fetched answer (RW-10 nit), where a bare
+     * `nope` or `NaN` at any depth must fail the fetch but the file rules (OQ-7 to OQ-12) were never specified.
+     */
+    fun check(text: String, tokens: Boolean = true, structure: Boolean = true): String? {
         // Stack of key sets; null entry = array.
         val stack = ArrayList<HashSet<String>?>()
         var i = 0
@@ -48,8 +52,8 @@ object JsonPreScan {
             val c = text[i]
             when (c) {
                 '\n' -> line++
-                '{' -> { stack.add(HashSet()); if (stack.size > Limits.MAX_DEPTH) return "nested deeper than ${Limits.MAX_DEPTH} levels (line $line)"; expectKey = true }
-                '[' -> { stack.add(null); if (stack.size > Limits.MAX_DEPTH) return "nested deeper than ${Limits.MAX_DEPTH} levels (line $line)"; expectKey = false }
+                '{' -> { stack.add(HashSet()); if (structure && stack.size > Limits.MAX_DEPTH) return "nested deeper than ${Limits.MAX_DEPTH} levels (line $line)"; expectKey = true }
+                '[' -> { stack.add(null); if (structure && stack.size > Limits.MAX_DEPTH) return "nested deeper than ${Limits.MAX_DEPTH} levels (line $line)"; expectKey = false }
                 '}', ']' -> { if (stack.isNotEmpty()) stack.removeAt(stack.size - 1); expectKey = false }
                 ',' -> expectKey = stack.lastOrNull() != null
                 ':' -> expectKey = false
@@ -71,13 +75,13 @@ object JsonPreScan {
                                 else -> text[i]
                             }
                         }
-                        if (ch == '\u0000') return "NUL character in a string (line $line)"
+                        if (structure && ch == '\u0000') return "NUL character in a string (line $line)"
                         sb.append(ch)
                         i++
                     }
                     val s = sb.toString()
                     var k = 0
-                    while (k < s.length) {
+                    while (structure && k < s.length) {
                         val ch = s[k]
                         if (Character.isHighSurrogate(ch)) { if (k + 1 >= s.length || !Character.isLowSurrogate(s[k + 1])) return "unpaired surrogate in a string (line $line)"; k++ }
                         else if (Character.isLowSurrogate(ch)) return "unpaired surrogate in a string (line $line)"
@@ -85,7 +89,7 @@ object JsonPreScan {
                     }
                     if (expectKey) {
                         val keys = stack.lastOrNull()
-                        if (keys != null && !keys.add(s)) return "duplicate key \"$s\" (line $line)"
+                        if (keys != null && !keys.add(s) && structure) return "duplicate key \"$s\" (line $line)"
                         expectKey = false
                     }
                 }

@@ -24,6 +24,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     /** #367: the `secrets.import.json` prompt. */
     val secretImport = graph.secretImport
     val httpSecretPrompts = graph.httpSecretPrompts
+    /** RW-10: the secret rows, entry, Forget and the http OK follow-on. */
+    val secretActions = graph.secretActions
     /** #300: hosted widgets (providers, tiles, status). */
     val widgets = graph.widgets
     /** #369 RW-9: the refresh scheduler and the gates home feeds it. Both are inert below FL_FETCH (7). */
@@ -52,7 +54,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshSources() {
         if (Elements.FEATURE_LEVEL < Elements.FL_FETCH) return
         val allowed = store.engine.consentReport().filter { it.state == Consent.State.Allowed }.map { it.id }.toSet()
-        refresh.setSources(SourcePlan.sources(store.state.value.config) { it in allowed })
+        val consent = store.engine.consent
+        refresh.setSources(SourcePlan.sources(store.state.value.config, allowed = { it in allowed }, approved = { id -> consent?.approvedOrigins(id).orEmpty() }))
     }
 
     init {
@@ -61,8 +64,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             store.engine.fetched = { refresh.snapshots.value }
             viewModelScope.launch(Dispatchers.IO) { store.state.map { it.config }.distinctUntilChanged().collect { refreshSources() } }
             viewModelScope.launch(Dispatchers.IO) { refresh.warnings.collect { store.engine.setFetchWarnings(it) } }
-            // A secret entered or an OK given: waiting sources look again.
-            viewModelScope.launch(Dispatchers.IO) { httpSecretPrompts.current.collect { if (it == null) refresh.unblock() } }
+            // A secret entered or forgotten, or an OK given: waiting sources look again (the unblock fires once at start, which is harmless: nothing is waiting yet).
+            viewModelScope.launch(Dispatchers.IO) { secretActions.version.collect { refresh.unblock() } }
+            // An approval given, turned off or forgotten changes which cards fetch and which origins they may reach: the scheduler's sources are rebuilt from the ceiling at once.
+            store.engine.consent?.let { c -> viewModelScope.launch(Dispatchers.IO) { c.version.drop(1).collect { refreshSources() } } }
         }
         viewModelScope.launch(Dispatchers.IO) {
             installed.value = apps.load()

@@ -1,6 +1,7 @@
 package dev.nasawa.configlauncher.fetch
 
 import dev.nasawa.configlauncher.config.Elements
+import dev.nasawa.configlauncher.config.JsonPreScan
 import dev.nasawa.configlauncher.config.Origins
 import dev.nasawa.configlauncher.secrets.AuthPlacement
 import dev.nasawa.configlauncher.secrets.SecretStore
@@ -8,7 +9,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 
@@ -29,7 +29,6 @@ class SourceFetcher(
     private val clients: FetchClients,
     private val secrets: SecretStore,
     private val acks: HttpSecretAcks,
-    private val prompts: HttpSecretPrompts? = null,
     private val featureLevel: Int = Elements.FEATURE_LEVEL,
 ) {
     /**
@@ -91,7 +90,6 @@ class SourceFetcher(
         }
         val names = r.auth.map { it.secret }.distinct()
         if (http) names.firstOrNull { !acks.isAcknowledged(it, origin) }?.let { name ->
-            prompts?.request(HttpSecretPrompts.Prompt(r.widget, name, origin))
             return Outcome.Wait(Waiting.NeedsOk, FetchWarnings.waitingForOk(elementPath, r.widget, name))
         }
         var calls = 0
@@ -139,13 +137,15 @@ class SourceFetcher(
         Reason.BadRedirect -> FetchWarnings.badRedirect(path)
     }
 
-    /** Strict UTF-8, then any JSON value (the caller keeps only an object); null when it isn't UTF-8 or isn't JSON. */
+    /**
+     * Strict UTF-8, then any JSON value (the caller keeps only an object); null when it isn't UTF-8 or isn't JSON.
+     * A leading byte-order mark is dropped first (RFC 8259 §8.1 lets a parser ignore one). Then every bare token, at any depth and at the root, must be a JSON number,
+     * `true`, `false` or `null` ([JsonPreScan], tokens only): kotlinx reads `nope`, `NaN` or `Infinity` as a string, and Kotlin `trim()` would drop a no-break space,
+     * so neither is left to it. Only space, tab, LF and CR are whitespace (RFC 8259 §2).
+     */
     private fun parse(body: ByteArray): JsonElement? = try {
         val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
-            .decode(ByteBuffer.wrap(body)).toString()
-        // kotlinx reads a bare word (`nope`) as a string value, which is not JSON: a scalar root must be a quoted string, a JSON number, true, false or null.
-        Json.parseToJsonElement(text).takeIf { it !is JsonPrimitive || text.trim().let { s -> s.startsWith('"') || SCALAR.matches(s) } }
+            .decode(ByteBuffer.wrap(body)).toString().removePrefix("\uFEFF")
+        if (JsonPreScan.check(text, tokens = true, structure = false) != null) null else Json.parseToJsonElement(text)
     } catch (_: Exception) { null }
-
-    private val SCALAR = Regex("true|false|null|-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?")
 }

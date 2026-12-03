@@ -346,11 +346,18 @@ class SecretSheetsTest {
         rule.setContent { MaterialTheme { ForgetSecretDialog("ha", "https://ha.example.com:443", { forgot++ }, { cancelled++ }) } }
         repeat(4) { rule.mainClock.advanceTimeByFrame() }
         rule.waitForIdle()
-        rule.onNodeWithText("Forget \"ha\" for https://ha.example.com?").assertIsDisplayed()
-        rule.onNodeWithText("The value is deleted from this phone. Widgets that use it stop updating until you enter it again.").assertIsDisplayed()
+        rule.onNodeWithText("Forget \"ha\"?").assertIsDisplayed()
+        rule.onNodeWithText("The value is deleted from this phone. Every widget that sends it to https://ha.example.com stops updating until you enter it again.").assertIsDisplayed()
         rule.onNodeWithText("Cancel").assertIsFocused()
-        rule.onNodeWithContentDescription("Forget secret ha for https://ha.example.com").assertExists()
         rule.onNodeWithText("Forget").performClick()
         assertEquals(1, forgot); assertEquals(0, cancelled)
+    }
+
+    @Test fun forgetOverHttpAddsThatTheUnencryptedOkGoesToo() {
+        rule.mainClock.autoAdvance = false
+        rule.setContent { MaterialTheme { ForgetSecretDialog("ha", "http://ha.lan:80", {}, {}) } }
+        repeat(4) { rule.mainClock.advanceTimeByFrame() }
+        rule.waitForIdle()
+        rule.onNodeWithText("The value is deleted from this phone. Every widget that sends it to http://ha.lan stops updating until you enter it again. You'll also be asked again before it's sent unencrypted.").assertIsDisplayed()
     }
 }

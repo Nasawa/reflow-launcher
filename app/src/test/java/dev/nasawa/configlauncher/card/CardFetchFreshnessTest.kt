@@ -1,6 +1,7 @@
 package dev.nasawa.configlauncher.card
 
 import dev.nasawa.configlauncher.config.Bindings
+import dev.nasawa.configlauncher.config.Card
 import dev.nasawa.configlauncher.config.Elements
 import dev.nasawa.configlauncher.widgetdata.WidgetData
 import kotlinx.serialization.json.Json
@@ -202,6 +203,18 @@ class CardFetchFreshnessTest {
             val ms = card("", """[{"name":"a","url":"https://ha.example/a","every":"$every"}]""").staleAfterMs
             assertTrue("$every gave $ms", ms in 2 * min..60 * day)
         }
+    }
+
+    @Test fun theDefaultStaleAfterRestsOnTheParsersThirtyDayCapNotACopyOfIt() {
+        // RW-10 nit (e): the scheduler's `every` is already capped by Card.durationMs, so the default reads it as is (only the one-minute floor is applied here).
+        assertEquals(30L * 86_400_000, Card.MAX_DURATION_MS)
+        assertEquals(Card.MAX_DURATION_MS, Card.durationMs("P30D")); assertEquals(Card.MAX_DURATION_MS, Card.durationMs("PT720H"))
+        for (over in listOf("P31D", "PT721H", "P30DT1S", "P99999999999999999999D")) assertNull(over, Card.durationMs(over))
+        // An `every` past the cap isn't read at all: it falls back to the 15 minutes the scheduler runs, so 30 minutes (and never an overflow).
+        for (over in listOf("P31D", "PT721H", "P30DT1S", "P99999999999999999999D")) {
+            assertEquals(over, 30 * min, card("", """[{"name":"a","url":"https://ha.example/a","every":"$over"}]""").staleAfterMs)
+        }
+        assertEquals(2 * min, card("", """[{"name":"a","url":"https://ha.example/a","every":"PT1S"}]""").staleAfterMs)
     }
 
     // ---- the data file's updatedAt is clamped to its read time, like asOf is to the fetch time ----

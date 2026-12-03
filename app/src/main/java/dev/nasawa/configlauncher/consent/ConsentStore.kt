@@ -1,6 +1,7 @@
 package dev.nasawa.configlauncher.consent
 
 import kotlinx.coroutines.flow.update
+import dev.nasawa.configlauncher.config.Elements
 import dev.nasawa.configlauncher.model.LauncherConfig
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -23,7 +24,9 @@ import java.io.FileOutputStream
  * Per widget id it keeps the approval **ceiling** (a union of every line ever allowed; file edits never shrink it),
  * the sticky **off** switch and the Q-D5 **Always allow** sites (separate from the ceiling, never in the fingerprint).
  */
-class ConsentStore(private val dir: File?, private val clock: () -> Long = System::currentTimeMillis) {
+class ConsentStore(private val dir: File?, private val clock: () -> Long = System::currentTimeMillis,
+                   /** RW-10: below [Elements.FL_FETCH] a card has no `net.fetch` or `secret` lines and none of this is reachable. Tests build it at 7. */
+                   private val featureLevel: Int = Elements.FEATURE_LEVEL) {
     private val file = dir?.let { File(it, "consent.json") }
     private var entries: MutableMap<String, Consent.Entry> = load()
     private val _version = kotlinx.coroutines.flow.MutableStateFlow(0)
@@ -33,7 +36,7 @@ class ConsentStore(private val dir: File?, private val clock: () -> Long = Syste
     @Synchronized fun entries(): Map<String, Consent.Entry> = entries.toMap()
     @Synchronized fun entry(id: String): Consent.Entry? = entries[id]
 
-    @Synchronized fun report(c: LauncherConfig): List<Consent.Status> = Consent.report(c, entries)
+    @Synchronized fun report(c: LauncherConfig): List<Consent.Status> = Consent.report(c, entries, featureLevel)
 
     /**
      * After every successful load: drop approvals for ids that left the file (GC), and fold a live card's silent
@@ -41,7 +44,7 @@ class ConsentStore(private val dir: File?, private val clock: () -> Long = Syste
      * broadening reads `Needs your OK again`. Writes only when something changed.
      */
     @Synchronized fun settle(c: LauncherConfig) {
-        val cards = Consent.cards(c)
+        val cards = Consent.cards(c, featureLevel)
         // Every id still in the file, shown or skipped: a card skipped for now (e.g. a newer `requires`) keeps its approval.
         val ids = c.elements.orEmpty().mapNotNull { (it["id"] as? JsonPrimitive)?.content }.toSet()
         // #303 §16.7.1: a held record whose card left the file is set aside (not GC'd, never applied to a re-add).
@@ -50,7 +53,7 @@ class ConsentStore(private val dir: File?, private val clock: () -> Long = Syste
         val next = entries.filterKeys { it in ids }.toMutableMap()
         cards.forEach { (_, e) ->
             val id = (e["id"] as JsonPrimitive).content
-            val lines = Consent.lines(e)
+            val lines = Consent.lines(e, featureLevel)
             var cur = next[id] ?: Consent.Entry()
             val now by lazy { clock() }
             if (cur.seen == null) cur = cur.copy(seen = now)
@@ -113,8 +116,8 @@ class ConsentStore(private val dir: File?, private val clock: () -> Long = Syste
      * user didn't see, e.g. after a poll broadened the file while the sheet was open (#158 review).
      */
     @Synchronized fun allow(id: String, shown: List<String>, current: LauncherConfig): Boolean {
-        val card = Consent.cards(current).firstOrNull { (_, e) -> (e["id"] as? JsonPrimitive)?.content == id }?.second ?: return false
-        if (Consent.lines(card) != shown) return false
+        val card = Consent.cards(current, featureLevel).firstOrNull { (_, e) -> (e["id"] as? JsonPrimitive)?.content == id }?.second ?: return false
+        if (Consent.lines(card, featureLevel) != shown) return false
         val cur = entries[id] ?: Consent.Entry()
         update(id, cur.copy(ceiling = cur.ceiling + shown, off = false).logged(Consent.Event.Kind.Allowed))
         return true
@@ -158,6 +161,13 @@ class ConsentStore(private val dir: File?, private val clock: () -> Long = Syste
         val history = if (cur.history.lastOrNull()?.kind == undone) cur.history.dropLast(1) else cur.history
         update(id, cur.copy(ceiling = before.ceiling, off = before.off, alwaysAllow = before.alwaysAllow, history = history))
     }
+
+    /**
+     * RW-10: **exactly** the origins the user approved for [id]: the `net.fetch` lines of its approval ceiling, nothing declared in the file that isn't in it.
+     * This is what a fetch may reach, so the card's own `net.fetch` list is never read for it. Empty before an approval, and again after `Forget approval`.
+     */
+    @Synchronized fun approvedOrigins(id: String): Set<String> =
+        if (featureLevel < Elements.FL_FETCH) emptySet() else Consent.netOrigins(entries[id]?.ceiling.orEmpty())
 
     @Synchronized fun isAlwaysAllowed(id: String, origin: String): Boolean = origin in entries[id]?.alwaysAllow.orEmpty()
 

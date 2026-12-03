@@ -78,6 +78,10 @@ class CardHost internal constructor(
     /** #369 RW-9b: element id -> sources that have never had a good answer and whose attempt failed (stale at once, no as-of). */
     var neverGood by mutableStateOf<Map<String, Set<String>>>(emptyMap())
     var now by mutableStateOf(Instant.EPOCH)
+    /** RW-10: the secret rows and statuses. Null (a test, or below level 7) shows no status. */
+    var secrets: dev.nasawa.configlauncher.consent.SecretActions? = null
+    /** Bumps when a value or an OK changes, so a card that reads its status redraws. */
+    var secretTick by mutableStateOf(0)
     var ambient by mutableStateOf(CardAmbient(true, null, false, false, false, null))
 
     /** `ui.openDrawer`: set by the home screen, which owns the drawer. The argument is the tap's `keyboard` (true unless the file says false). */
@@ -104,10 +108,25 @@ class CardHost internal constructor(
         if (featureLevel < Elements.FL_FETCH) CardChrome.FetchTimes.None
         else CardChrome.FetchTimes(Bindings.fetchedAtEnv(fetchedAt[id], featureLevel), neverGood[id].orEmpty())
 
+    private val statusCache = HashMap<String, dev.nasawa.configlauncher.consent.SecretStates.CardStatus?>()
+    private var statusAt = -1
+    private var statusConfig: LauncherConfig? = null
+
+    /** RW-10: the status of the card's secrets (its declared `secret` lines against the store and the http OKs), or null. */
+    fun secretStatus(id: String): dev.nasawa.configlauncher.consent.SecretStates.CardStatus? {
+        val tick = secretTick
+        val s = secrets?.takeIf { it.enabled && featureLevel >= Elements.FL_FETCH } ?: return null
+        val e = element(id) ?: return null
+        // The store opens a record to answer, so one answer per card is kept until a value, an OK, an approval or the card changes.
+        if (statusAt != tick || statusConfig !== config) { statusCache.clear(); statusAt = tick; statusConfig = config }
+        if (id !in statusCache) statusCache[id] = s.cardStatus(dev.nasawa.configlauncher.consent.Consent.lines(e, featureLevel))
+        return statusCache[id]
+    }
+
     /** The card as it should draw now, or null when it isn't a card this launcher can parse. */
     fun view(id: String): CardView? {
         val s = spec(id) ?: return null
-        return CardView(s, env(id), snapshots[id]?.problem == true, id in reloading, announced?.takeIf { it.first == id }?.second, fetchTimes(id), snapshots[id]?.let { s -> (s.goodAt ?: s.readAt).let(Instant::ofEpochMilli) })
+        return CardView(s, env(id), snapshots[id]?.problem == true, id in reloading, announced?.takeIf { it.first == id }?.second, fetchTimes(id), snapshots[id]?.let { s -> (s.goodAt ?: s.readAt).let(Instant::ofEpochMilli) }, secretStatus(id))
     }
 
     /** The name the long-press sheet and TalkBack use: the card's title, or its element id. */
@@ -219,6 +238,8 @@ fun rememberCardHost(
     neverGood: kotlinx.coroutines.flow.StateFlow<Map<String, Set<String>>>? = null,
     /** Below FL_FETCH the fetched answers are never bound (the shipped level). A test builds at 7. */
     featureLevel: Int = Elements.FEATURE_LEVEL,
+    /** RW-10: the secret store's view, for the status line. */
+    secrets: dev.nasawa.configlauncher.consent.SecretActions? = null,
 ): CardHost {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
@@ -236,6 +257,11 @@ fun rememberCardHost(
     val host = remember(engine, consent, shown, featureLevel) { CardHost(ctx, scope, engine, consent, pictures = shown, reducedMotion = { ReducedMotion.on(ctx) }, featureLevel = featureLevel) }
     host.config = config
     host.snapshots = data
+    host.secrets = secrets
+    // A value entered or forgotten, an OK given, or an approval changed: the status looks again.
+    val secretNow = secrets?.version?.collectAsStateWithLifecycle(0)?.value
+    val consentNow = consent?.version?.collectAsStateWithLifecycle()?.value
+    host.secretTick = (secretNow ?: 0) + (consentNow ?: 0)
     val fetchedNow = fetched?.collectAsStateWithLifecycle()?.value
     if (fetchedNow != null) host.fetched = fetchedNow
     val fetchedAtNow = fetchedAt?.collectAsStateWithLifecycle()?.value

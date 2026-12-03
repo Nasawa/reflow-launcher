@@ -66,7 +66,7 @@ class HttpSecretAcksTest {
     @Test fun oneAtATimeAndDedupedAndSendAcknowledges() {
         val acks = HttpSecretAcks(null); val p = HttpSecretPrompts(acks)
         val one = Prompt("agent", "ha", a); val two = Prompt("agent", "k", a)
-        p.request(one); p.request(one); p.request(two)
+        p.ask(one); p.ask(one); p.ask(two)
         assertEquals(one, p.current.value)
         p.send(); assertTrue(acks.isAcknowledged("ha", a)); assertFalse(acks.isAcknowledged("k", a))
         assertEquals(two, p.current.value)
@@ -76,14 +76,15 @@ class HttpSecretAcksTest {
 
     @Test fun noPromptWhenAlreadyAcknowledged() {
         val acks = HttpSecretAcks(null); val p = HttpSecretPrompts(acks)
-        acks.acknowledge("ha", a); p.request(Prompt("agent", "ha", a)); assertNull(p.current.value)
+        acks.acknowledge("ha", a); p.ask(Prompt("agent", "ha", a)); assertNull(p.current.value)
     }
 
-    @Test fun cancelRecordsNothingAndTheSheetIsNotAskedAgainUntilRetry() {
-        val acks = HttpSecretAcks(null); val p = HttpSecretPrompts(acks); val one = Prompt("agent", "ha", a)
-        p.request(one); p.cancel()
-        assertNull(p.current.value); assertFalse(acks.isAcknowledged("ha", a))
-        p.request(one); assertNull(p.current.value)
-        p.retry(); p.request(one); assertEquals(one, p.current.value)
+    @Test fun cancelRecordsNothingMovesOnToTheNextAndAskingAgainShowsItAgain() {
+        val acks = HttpSecretAcks(null); val p = HttpSecretPrompts(acks); val one = Prompt("agent", "ha", a); val two = Prompt("agent", "k", a)
+        p.ask(one); p.ask(two); p.cancel()
+        assertEquals("cancel leaves that row waiting and moves on", two, p.current.value); assertFalse(acks.isAcknowledged("ha", a))
+        p.cancel(); assertNull(p.current.value); assertFalse(acks.isAcknowledged("k", a))
+        // The row's `Send unencrypted…` asks again; nothing a load does can.
+        p.ask(one); assertEquals(one, p.current.value)
     }
 }
