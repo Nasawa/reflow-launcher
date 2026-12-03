@@ -103,7 +103,7 @@ fun SecretField(state: TextFieldState, name: String, modifier: Modifier = Modifi
                 // TalkBack reads "Error: …" and the sentence is the same one the supporting text shows (never the value).
                 if (isError && supporting != null) error(supporting)
             },
-            label = { Text(stringResource(R.string.secret_field_label, name)) },
+            label = { Text(stringResource(R.string.secret_field, name)) },
             isError = isError,
             supportingText = supporting?.let { s -> { Text(s) } },
         )
