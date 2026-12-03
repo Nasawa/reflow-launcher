@@ -13,8 +13,9 @@ on your phone and the file updates. Edit the file on your computer (or let an ag
 - **Internet, only with your approval (feature level 7).** The app declares `INTERNET`. It connects only for a card
   you have approved, and only to the origins you approved on that card (each shown by name, https by default; plain
   http only to an address on your own network). Requests are GET only, with no cookies. Redirects are followed only to
-  origins you approved, at most three, and a secret is never sent to a different origin. A secret (a token) you type or import stays on the phone, encrypted with a key that never leaves
-  it, and is sent only to the origin it was saved for. Nothing is sent anywhere else, there is no analytics, and a
+  origins you approved, at most three, and a secret is never sent to a different origin. A secret (a token) you type
+  or import stays on the phone, encrypted with a key that never leaves it, and is sent only to the origin it was
+  saved for. Nothing is sent anywhere else, there is no analytics, and a
   file that asks for a new origin or secret waits for your OK again. Your agent can still fetch for you and write
   the result into the folder instead.
 - Status: architecture and UX specs are done. See [ARCHITECTURE.md](ARCHITECTURE.md) and [docs/ux.md](docs/ux.md).

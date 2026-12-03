@@ -29,8 +29,7 @@ object AgentDocs {
         "e23ca47c505c9414169c06a099a25051bb946283d5ef2b9e2dd97ae0052ba956",   // #365 RW-6: dashboard cards, widgets-data, temp-then-rename
         "c6cc66359cdd7c41150ea53a713d3c55d97ade81ee53a3dc454a2129c8e29ceb",   // #365 follow-up: cards only show in debug builds for now
         "a68963ad4c7c4a632cd1a28380ea4e6a9a81bf7a03a3d2a33a69bd3a3fb4eb94",   // #378 RW-13: cards show in release builds; create the root elements array if missing
-        "415ddbf021aff4c1ad6cc89583c19a93fb61f10b5c519630b002beaad11c1df3",   // #370 level 7: net.fetch, data.sources, auth and the import file are explained (the template no longer says it can't fetch)
-        "094b3d6506bd9f9ff77c76f096fa600e52fab684e4061affe6b61a3ed67ebf45",   // #370 review: rate limits, JSON-object answer, trusted https only, staleAfter default, redirects, link tokens, import rules
+        "cc16d94b4f4f955e48721e6cbee3dd72dee164f4f088af06eab70eb91cc1f434",   // #370 level 7: net.fetch, data.sources, auth, limits, trusted https and the import file are explained (the template no longer says it can't fetch)
     )
 
     enum class Outcome { WROTE, UPDATED, UP_TO_DATE, USER_CHANGED, USER_DELETED, OFF, FAILED }
