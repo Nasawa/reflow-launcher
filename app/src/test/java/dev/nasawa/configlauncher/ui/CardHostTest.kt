@@ -275,7 +275,7 @@ class CardHostTest {
         assertEquals("79", Bindings.expand("{fetch:usage.ctx|round}", seven.env("w-1")).text)
         assertEquals("a card with no answer yet is a missing path", Bindings.MISSING, Bindings.expand("{fetch:usage.ctx}", seven.env("w-2")).text)
         // below level 7 nothing is bound, whatever the scheduler holds
-        val shipped = at(r, dev.nasawa.configlauncher.config.Elements.FEATURE_LEVEL)
+        val shipped = at(r, dev.nasawa.configlauncher.config.Elements.FL_CARDS_READOUT)
         assertTrue(shipped.env("w-1").fetch.isEmpty())
         assertEquals(Bindings.MISSING, Bindings.expand("{fetch:usage.ctx}", shipped.env("w-1")).text)
     }
@@ -296,9 +296,9 @@ class CardHostTest {
     }
 
     @Test fun aPictureSrcSeesTheAnswersOnlyWhenHomeHasProvidedThem() {
-        val shipped = rig("https://status.example.com", "https://status.example.com/x")
+        val shipped = rig("https://status.example.com", "https://status.example.com/x", level = dev.nasawa.configlauncher.config.Elements.FL_CARDS_READOUT)
         shipped.engine.fetched = { answers }
-        assertTrue("the shipped level (${dev.nasawa.configlauncher.config.Elements.FEATURE_LEVEL}) binds nothing even when the scheduler has answers", shipped.engine.pictureEnv("w-1").fetch.isEmpty())
+        assertTrue("level 6 binds nothing even when the scheduler has answers", shipped.engine.pictureEnv("w-1").fetch.isEmpty())
         val r = rig("https://status.example.com", "https://status.example.com/x", level = dev.nasawa.configlauncher.config.Elements.FL_FETCH)
         assertTrue("the default is inert", r.engine.pictureEnv("w-1").fetch.isEmpty())
         r.engine.fetched = { answers }
@@ -320,7 +320,7 @@ class CardHostTest {
 
     @Test fun theFetchTimesAndNeverAnsweredSourcesAreInertBelowLevelSeven() {
         val r = rig("https://status.example.com", "https://status.example.com/x")
-        for ((level, bound) in listOf(dev.nasawa.configlauncher.config.Elements.FEATURE_LEVEL to false, dev.nasawa.configlauncher.config.Elements.FL_FETCH to true)) {
+        for ((level, bound) in listOf(dev.nasawa.configlauncher.config.Elements.FL_CARDS_READOUT to false, dev.nasawa.configlauncher.config.Elements.FL_FETCH to true)) {
             val h = at(r, level)
             h.fetchedAt = mapOf("w-1" to mapOf("usage" to 1_000L)); h.neverGood = mapOf("w-1" to setOf("usage"))
             val t = h.fetchTimes("w-1")

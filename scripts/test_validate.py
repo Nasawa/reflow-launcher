@@ -78,13 +78,16 @@ class MatchesPhone(unittest.TestCase):
                 sha = hashlib.sha256(V.canonical(tree).encode("utf-8")).hexdigest()
                 if sha != want["canonicalSha256"]:
                     problems.append(f"{name}: canonical output differs from the phone's")
-                if V.warnings(tree) != want.get("warnings", []):
-                    problems.append(f"{name}: script warnings {V.warnings(tree)} != phone {want.get('warnings', [])}")
-        self.assertEqual([], problems)
+                # The phone lists a source it skipped (a skip-class fault) among its warnings; the script reports those as CI errors, after its own warnings.
+                script = V.warnings(tree) + V.ci_errors(tree)
+                if script != want.get("warnings", []):
+                    problems.append(f"{name}: script warnings {script} != phone {want.get('warnings', [])}")
+        self.maxDiff = None; self.assertEqual([], problems)
 
     def test_schema_pass_agrees_with_manifest(self):
         for e in json.loads((FIX / "manifest.json").read_text()):
-            _, errs = V.validate((FIX / e["file"]).read_bytes())
+            # ci=False: a skip-class fault (a source the phone skips with a warning) is a CI-only error, so a "valid" fixture may carry one.
+            _, errs = V.validate((FIX / e["file"]).read_bytes(), ci=False)
             self.assertEqual(e["file"].startswith("valid/"), not errs, (e["file"], errs[:2]))
 
 
@@ -206,10 +209,10 @@ class CardKinds(unittest.TestCase):
 
 
 class CardFetch(unittest.TestCase):
-    """#366 RW-7: net.fetch / data.sources rules. Fixtures live under configs/fetch/ and are parsed at FL_FETCH.
-    FEATURE_LEVEL stays 6, so the default path reports a requires:7 card as too new. Skip-class faults are a
-    phone warning and a CI error with the same sentence."""
-    FETCH = FIX / "fetch"
+    """#366 RW-7: net.fetch / data.sources rules. The fixtures live with the others in configs/valid and configs/invalid (since the
+    level-7 bump, #370) and are parsed at the shipped level, 7. Below it (6) a requires:7 card is reported as too new. Skip-class faults
+    are a CI error and a phone skip with the same sentence."""
+    FETCH = FIX
 
     def at_fetch(self):
         old = V.FEATURE_LEVEL
@@ -219,17 +222,21 @@ class CardFetch(unittest.TestCase):
     def raw(self, kind, name):
         return (self.FETCH / kind / name).read_bytes()
 
-    def test_default_level_reports_a_fetch_card_needs_a_newer_version(self):
+    def test_a_level_6_app_reports_a_fetch_card_needs_a_newer_version(self):
         raw = self.raw("valid", "card-fetch-ha.json")
+        old = V.FEATURE_LEVEL
+        V.FEATURE_LEVEL = 6
+        self.addCleanup(setattr, V, "FEATURE_LEVEL", old)
         tree, errs = V.validate(raw, use_schema=False)
         self.assertEqual([], errs)
         msg = "elements[0] needs feature level 7, but this Reflow Launcher supports up to 6, so it was skipped. It stays in the file. Update the app to show it."
         self.assertEqual([msg], V.warnings(tree))
         self.assertEqual([], V.ci_errors(tree))
 
-    def test_cli_reports_a_fetch_card_needs_a_newer_version(self):
+    def test_the_cli_at_level_6_reports_a_fetch_card_needs_a_newer_version(self):
         f = self.FETCH / "valid" / "card-fetch-ha.json"
-        p = subprocess.run([sys.executable, str(HERE / "validate.py"), "--no-schema", str(f)], capture_output=True, text=True)
+        code = ("import sys; sys.path.insert(0, %r); import validate as V; V.FEATURE_LEVEL = 6; sys.argv = ['validate.py', '--no-schema', %r]; V.main()" % (str(HERE), str(f)))
+        p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
         self.assertEqual(0, p.returncode, p.stdout + p.stderr)
         self.assertIn("needs feature level 7, but this Reflow Launcher supports up to 6", p.stdout)
         self.assertIn("warning:", p.stdout)
@@ -409,8 +416,8 @@ class CardFetch(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = pathlib.Path(d) / "launcher.json"
             p.write_text(json.dumps({"schemaVersion": 1, "grid": {"columns": 4, "rows": 12}, "pages": [{"id": "home", "items": []}], "elements": [card]}))
-            # The CLI's level is the shipped one (6), where a requires:7 card is skipped; run it at level 7 through the module.
-            code = ("import sys, pathlib; sys.path.insert(0, %r); import validate as V; V.FEATURE_LEVEL = V.FL_FETCH; sys.argv = ['validate.py', '--no-schema', %r]; V.main()" % (str(HERE), str(p)))
+            # The CLI's level is the shipped one (7), where a requires:7 card is read in full.
+            code = ("import sys, pathlib; sys.path.insert(0, %r); import validate as V; sys.argv = ['validate.py', '--no-schema', %r]; V.main()" % (str(HERE), str(p)))
             r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
             self.assertEqual(0, r.returncode, r.stdout + r.stderr)
             self.assertIn("warning: elements[0].data.sources[0].every: is under 1 minute, so it's set to 1 minute. Use 1 minute or longer.", r.stdout)
@@ -528,12 +535,12 @@ class AppWidgetLevel(unittest.TestCase):
     """#298 NW-1: appWidget is feature level 5 (level 3 retired); a level-4 app (v1.0.0) skips it and keeps its cells."""
     def test_level_matches_phone(self):
         kt = (ROOT / "app/src/main/java/dev/nasawa/configlauncher/config/Elements.kt").read_text()
-        self.assertEqual(6, V.FEATURE_LEVEL)
+        self.assertEqual(7, V.FEATURE_LEVEL)
         self.assertEqual(6, V.FL_CARDS_READOUT)
         self.assertEqual(7, V.FL_FETCH)
         self.assertIn("const val FL_CARDS_READOUT = 6", kt)
         self.assertIn("const val FL_FETCH = 7", kt)
-        self.assertIn("const val FEATURE_LEVEL = FL_CARDS_READOUT", kt)
+        self.assertIn("const val FEATURE_LEVEL = FL_FETCH", kt)
         self.assertEqual(5, V.ELEMENT_TYPES["appWidget"].LEVEL)
         self.assertEqual({"titleBar", "card", "appWidget"}, set(V.ELEMENT_TYPES))
 
@@ -1137,7 +1144,10 @@ class AgentKitDocs(unittest.TestCase):
                     seen += 1
                     _, errs = V.validate(self.wrap(s))
                     self.assertEqual([], errs, f"{rel} {s['id']}")
-                    self.assertEqual(6, s["requires"], f"{rel} {s['id']}")
+                    # #370: a card the phone fetches for (net.fetch / data.sources) needs level 7; a data-file card stays at 6.
+                    fetches = "net.fetch" in json.dumps(s) or "sources" in s.get("data", {})
+                    self.assertEqual(7 if fetches else 6, s["requires"], f"{rel} {s['id']}")
+                    self.assertEqual(V.FL_FETCH if fetches else V.FL_CARDS_READOUT, s["requires"])
                     waiting = s if self.data_paths(s) else None
                 elif "updatedAt" in s:
                     datetime_ok = re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d", s["updatedAt"])
@@ -1147,7 +1157,7 @@ class AgentKitDocs(unittest.TestCase):
                         self.assertTrue(self.has_path(s, path), f"{rel} {waiting['id']}: {{data:{path}}} is not in its data file")
                     waiting = None
             self.assertIsNone(waiting, f"{rel}: a card with data tokens and no data file after it")
-        self.assertEqual(5, seen)  # AGENTS.md: 1; SKILL.md: 2 examples + 2 recipes
+        self.assertEqual(7, seen)  # AGENTS.md: 2 (data file, fetch); SKILL.md: 2 examples + 2 recipes + the Home Assistant card
 
     def test_the_two_worked_examples_are_the_valid_fixtures(self):
         cards = {s["id"]: s for s in self.snippets(self.FILES[1]) if s.get("type") == "card"}
@@ -1187,8 +1197,16 @@ class AgentKitDocs(unittest.TestCase):
             self.assertIn("files you add (the phone doesn't create them)", text)
             self.assertNotIn("Cards only show in debug builds", text)  # #378: cards show in every build
             self.assertNotIn("Cards arrive in a later version", text)
-        self.assertIn('auth: [{ "secret": "ha", "as": "bearer" }]', skill)
+        self.assertIn('"auth": [ { "secret": "ha", "as": "bearer" } ]', skill)
         self.assertIn("Settings, People, add a non-admin user", skill)
+        # #370: the kit explains fetching, and no longer says it can't (the old copy said "this version can't fetch" and "the validator rejects").
+        for text in (agents, skill):
+            for word in ("net.fetch", "data.sources", "auth", "secrets.import.json", "Allow", ".gitignore"):
+                self.assertIn(word, text)
+            self.assertNotIn("can't fetch", text)
+            self.assertNotIn("validator rejects", text)
+            self.assertNotIn("needs a later version", text)
+            self.assertNotIn("Home Assistant card needs a later", text)
         self.assertIn("anything inside `.configlauncher/` except `widgets-data/`", agents)
         self.assertIn("create the array if the file doesn't have one", agents)
         self.assertIn("Do commit `.configlauncher/widgets-data/`", (ROOT / "README.md").read_text())

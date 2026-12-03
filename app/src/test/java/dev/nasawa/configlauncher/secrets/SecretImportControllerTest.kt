@@ -53,7 +53,7 @@ class SecretImportControllerTest {
 
     private val folder = Folder()
     private var changes = 0
-    /** Built at feature level 7: the importer is off below it (see [theImporterIsInertAtTheDefaultLevel]). */
+    /** Built at feature level 7: the importer is off below it (see [theImporterIsInertBelowLevelSeven]). */
     private val c by lazy { SecretImportController({ folder }, store, { changes++ }, featureLevel = 7) }
     private fun file(vararg e: Pair<String, String>) {
         folder.file = """{"secrets":[${e.joinToString(",") { """{"name":"${it.first}","origin":"$ha","value":"${it.second}"}""" }}]}""".toByteArray()
@@ -232,10 +232,10 @@ class SecretImportControllerTest {
 
     // ---- #397: the level gate ----
 
-    @Test fun theImporterIsInertAtTheDefaultLevel() {
+    @Test fun theImporterIsInertBelowLevelSeven() {
         file("ha" to marker); folder.deleteFails = false
-        val off = SecretImportController({ folder }, store, { changes++ })          // the default level is FEATURE_LEVEL (6): below FL_FETCH
-        assertTrue(dev.nasawa.configlauncher.config.Elements.FEATURE_LEVEL < dev.nasawa.configlauncher.config.Elements.FL_FETCH)
+        val off = SecretImportController({ folder }, store, { changes++ }, featureLevel = dev.nasawa.configlauncher.config.Elements.FL_CARDS_READOUT)   // below FL_FETCH
+        assertEquals(dev.nasawa.configlauncher.config.Elements.FL_FETCH, dev.nasawa.configlauncher.config.Elements.FEATURE_LEVEL)   // the shipped level since #370
         off.check(); off.importAndDelete(); off.deleteOnly(); off.deleteUnreadable(); off.notNow()
         assertEquals(0, folder.reads)                                              // never opened the file
         assertEquals(0, folder.deletes)                                            // never deleted it

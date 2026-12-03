@@ -41,7 +41,7 @@ class ConfigLauncherApp : Application() {
     val fetcher by lazy { dev.nasawa.configlauncher.fetch.SourceFetcher(fetchClients, secrets, httpSecretAcks) }
     /**
      * #369 RW-9: when each source fetches (foreground only, no alarm, job, worker or service). A fetch runs on a pool thread, the one wake-up
-     * is a coroutine delay in this process, and the clock is `elapsedRealtime`. Inert at the default feature level, so at level 6 it sets
+     * is a coroutine delay in this process, and the clock is `elapsedRealtime`. Inert below FL_FETCH, so at level 6 or lower it sets
      * no timer and starts no thread; home feeds it [dev.nasawa.configlauncher.fetch.RefreshGates] and the file's sources.
      */
     val refresh by lazy {

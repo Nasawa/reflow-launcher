@@ -10,8 +10,13 @@ on your phone and the file updates. Edit the file on your computer (or let an ag
 - Kotlin + Jetpack Compose, Android 10+ (minSdk 29).
 - No risky permissions: no storage, `QUERY_ALL_PACKAGES` or Accessibility. You grant access to one folder through
   Android's system folder picker, and you can revoke it.
-- The app doesn't fetch from the internet yet. Widgets can show remote data that your agent fetches and writes into
-  the folder. A later release may let widgets fetch directly, only with your approval.
+- **Internet, only with your approval (feature level 7).** The app declares `INTERNET`. It connects only for a card
+  you have approved, and only to the origins you approved on that card (each shown by name, https by default; plain
+  http only to an address on your own network). Requests are GET only, with no cookies and no redirects off the
+  approved path. A secret (a token) you type or import stays on the phone, encrypted with a key that never leaves
+  it, and is sent only to the origin it was saved for. Nothing is sent anywhere else, there is no analytics, and a
+  file that asks for a new origin or secret waits for your OK again. Your agent can still fetch for you and write
+  the result into the folder instead.
 - Status: architecture and UX specs are done. See [ARCHITECTURE.md](ARCHITECTURE.md) and [docs/ux.md](docs/ux.md).
 - Draft [1.0 release notes](docs/release-notes/v1.0.0.md): what's in 1.0, known gaps, and how to install or check a download. Moving from Config Launcher: [rename notes](docs/release-notes/release-notes-reflow-rename.md).
 
@@ -144,7 +149,7 @@ Shape in brief:
   git diffs small (encouraged, not required). A reload never triggers a write.
 - **Unknown keys.** Keys starting with `x-` are allowed at the root, on pages and on items, and are kept verbatim (use
   `x-note` for notes). Any other unknown key makes the file invalid, so typos fail loudly instead of being silently dropped.
-- **Elements and the title bar.** Root `elements[]` holds non-app elements. This launcher (feature level 6) knows
+- **Elements and the title bar.** Root `elements[]` holds non-app elements. This launcher (feature level 7) knows
   `titleBar`: one per file, `anchor: "top"`, slots `start` / `center` / `end` with templates such as `{page}`,
   `{time:HH:mm}` or `{date:EEE d MMM}`, and an optional `style`. `pages[].overrides["<id>"]` can change `enabled`,
   `content` or `style` on one page. Unknown element types and elements whose `requires` is above 6 are skipped with a

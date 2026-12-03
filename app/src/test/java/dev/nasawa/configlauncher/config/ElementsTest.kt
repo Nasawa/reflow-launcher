@@ -25,11 +25,11 @@ class ElementsTest {
     private val app = AppItem("b", "p.b")
 
     @Test fun featureLevelSixKnowsTheTitleBarCardsAppWidgetsAndReadoutKeys() {
-        // #360, #366: advertised FEATURE_LEVEL stays at FL_CARDS_READOUT (6); FL_FETCH (7) is assigned, but a release does not advertise 7 yet.
-        assertEquals(6, Elements.FEATURE_LEVEL)
+        // #360, #366, #370: FL_FETCH (7) is the advertised FEATURE_LEVEL since the bump; nothing is above it.
+        assertEquals(7, Elements.FEATURE_LEVEL)
         assertEquals(6, Elements.FL_CARDS_READOUT)
         assertEquals(7, Elements.FL_FETCH)
-        assertEquals(Elements.FL_CARDS_READOUT, Elements.FEATURE_LEVEL)
+        assertEquals(Elements.FL_FETCH, Elements.FEATURE_LEVEL)
         assertEquals(setOf("titleBar", "card", "appWidget"), Elements.types.keys)
         assertEquals(listOf(2, 4, 5), Elements.types.values.map { it.level })
     }
@@ -46,8 +46,8 @@ class ElementsTest {
     }
 
     @Test fun requiresAboveFeatureLevelIsSkippedBeforeStrictChecks() {
-        val c = ok(doc("""[{"id":"t-x","type":"titleBar","requires":7,"anchor":"top","whatever":true}]"""))
-        assertEquals(listOf("elements[0] needs feature level 7, but this Reflow Launcher supports up to 6, so it was skipped. It stays in the file. Update the app to show it."), Elements.warnings(c))
+        val c = ok(doc("""[{"id":"t-x","type":"titleBar","requires":8,"anchor":"top","whatever":true}]"""))
+        assertEquals(listOf("elements[0] needs feature level 8, but this Reflow Launcher supports up to 7, so it was skipped. It stays in the file. Update the app to show it."), Elements.warnings(c))
     }
 
     @Test fun overrideForMissingElementIsAWarning() {

@@ -315,9 +315,9 @@ class FetchClientTest {
         val s = server { TestServer.json() }; val dns = lanDns(); val conn = RoutedConnector()
         val u = "http://ha.lan:${s.port}/"
         for (level in listOf(0, 5, 6)) assertEquals(Reply.Inert, client(dns, conn, level).fetch(u, approve(u), plain))
-        // The default level is the shipped FEATURE_LEVEL (6): inert.
-        assertEquals(Reply.Inert, FetchClient(dns = dns, connector = conn).fetch(u, approve(u), plain))
         assertTrue(dns.calls.isEmpty()); assertTrue(conn.asked.isEmpty()); assertTrue(s.requests.isEmpty())
+        // The default level is the shipped FEATURE_LEVEL (7, since #370): the fetch runs.
+        assertTrue(FetchClient(dns = dns, connector = conn).fetch(u, approve(u), plain) is Reply.Ok)
     }
 
     @Test fun aRequestToAnUnapprovedOriginNeverLeavesThePhone() {

@@ -1,11 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- No QUERY_ALL_PACKAGES and no storage, accessibility, device-admin or root permissions.
+<!-- No QUERY_ALL_PACKAGES and no storage, accessibility, device-admin or root permissions (INTERNET and ACCESS_NETWORK_STATE only for net.fetch, #368, #369).
      LauncherApps results are subject to package visibility (Android 11+), so the <queries>
      entry below makes every MAIN/LAUNCHER activity visible, which is all a launcher needs. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- dev1 fix: the per-cell drag/resize tick (ui/Haptics.kt). One UI drops View tick feedback, so it plays the
          predefined tick as a touch vibration (the system's touch-feedback setting still applies). Normal permission. -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- #368 RW-8: the net.fetch runtime (fetch/FetchClient.kt) is the only networking code in the app. It does nothing below
+         FL_FETCH (7), which is where FEATURE_LEVEL is from this change on. Which sites a card may reach is the user's per-widget
+         approval and the app-level transport check; this permission is only the OS master switch (dynamic-widgets.md §5). -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- #369 RW-9: the refresh scheduler (fetch/RefreshGates) reads the default network's state while home is started, so a fetch is not tried
+         offline. Normal permission, nothing else is read. It is listened to only at FL_FETCH (7) and a refusal reads as offline. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -24,7 +31,8 @@
         android:theme="@style/Theme.ConfigLauncher"
         android:allowBackup="false"
         android:supportsRtl="true"
-        android:dataExtractionRules="@xml/data_extraction_rules">
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:networkSecurityConfig="@xml/network_security_config">
         <!-- #188: no android:configChanges on purpose. A rotate, fold, resize or multi-window change recreates the
              activity, which re-lays out from the new window and cancels a drag with no write (§1.5); the pager
              keeps its page by id through saved state (ui/PageById.kt), the same path a config reload uses. -->

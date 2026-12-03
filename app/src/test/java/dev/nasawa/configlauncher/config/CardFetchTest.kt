@@ -13,7 +13,7 @@ import java.io.File
 class CardFetchTest {
     private fun doc(card: String) =
         """{"schemaVersion":1,"grid":{"columns":4,"rows":12},"pages":[{"id":"home","items":[]}],"elements":[$card]}"""
-    // Structure tests pass FL_FETCH: FEATURE_LEVEL stays at 6, so the default path skips a requires:7 card.
+    // Structure tests pass FL_FETCH explicitly (it is also the shipped FEATURE_LEVEL since #370).
     private fun ok(s: String, level: Int = Elements.FL_FETCH) =
         (ConfigCodec.decode(s, featureLevel = level) as? ParseResult.Ok)?.config
             ?: error("invalid: ${(ConfigCodec.decode(s, featureLevel = level) as ParseResult.Invalid).errors}")
@@ -72,14 +72,15 @@ class CardFetchTest {
 
     @Test fun aFetchCardIsRefusedAtTheAdvertisedLevelWithTheExistingCopy() {
         val raw = doc(card(src()))
-        // Default FEATURE_LEVEL is 6: the card is not loaded and never fetched.
-        val atDefault = ConfigCodec.decode(raw)
-        assertTrue(atDefault is ParseResult.Ok)
-        val c = (atDefault as ParseResult.Ok).config
-        assertEquals(Elements.Skip.TooNew(7), Elements.skip(c.elements!![0]))
+        // An app that advertises 6 (the level before #370) skips the card and never fetches it. The shipped level is 7 now, so the old level is passed.
+        val atSix = ConfigCodec.decode(raw, featureLevel = Elements.FL_CARDS_READOUT)
+        assertTrue(atSix is ParseResult.Ok)
+        val c = (atSix as ParseResult.Ok).config
+        assertEquals(Elements.FL_FETCH, Elements.FEATURE_LEVEL)
+        assertEquals(Elements.Skip.TooNew(7), Elements.skip(c.elements!![0], featureLevel = Elements.FL_CARDS_READOUT))
         assertEquals(listOf("elements[0] needs feature level 7, but this Reflow Launcher supports up to 6, so it was skipped. It stays in the file. Update the app to show it."),
-            Elements.warnings(c))
-        assertTrue(Elements.shown(c).isEmpty())
+            Elements.warnings(c, featureLevel = Elements.FL_CARDS_READOUT))
+        assertTrue(Elements.shown(c, featureLevel = Elements.FL_CARDS_READOUT).isEmpty())
         assertEquals(12, Elements.reserved(c, "home").size)  // 4x3 cells kept
         // The same file parses fully at FL_FETCH: no skip, no errors, the source is usable.
         val atSeven = ok(raw)
@@ -377,13 +378,16 @@ class CardFetchTest {
             File(System.getProperty("repoRoot", "."), "test-fixtures/configs"),
             File("test-fixtures/configs"),
             File("../test-fixtures/configs"),
-        ).firstOrNull { File(it, "fetch/manifest.json").isFile }
-            ?: error("test-fixtures/configs/fetch/manifest.json not found")
-        val manifest = Json.parseToJsonElement(File(root, "fetch/manifest.json").readText()).jsonArray
+        ).firstOrNull { File(it, "manifest.json").isFile }
+            ?: error("test-fixtures/configs/manifest.json not found")
+        // Since the level-7 bump (#370) the net.fetch fixtures sit in valid/ and invalid/ with the rest; they are the `card-fetch-*` ones.
+        val manifest = Json.parseToJsonElement(File(root, "manifest.json").readText()).jsonArray
+            .map { it.jsonObject }.filter { it["file"]!!.jsonPrimitive.content.substringAfter('/').startsWith("card-fetch-") }
+        assertTrue("the fetch fixtures are in the main manifest: ${manifest.size}", manifest.size >= 30)
         val problems = mutableListOf<String>()
-        for (e in manifest.map { it.jsonObject }) {
+        for (e in manifest) {
             val file = e["file"]!!.jsonPrimitive.content
-            val wantValid = file.startsWith("fetch/valid/")
+            val wantValid = file.startsWith("valid/")
             val result = try {
                 ConfigCodec.decode(File(root, file).readBytes(), featureLevel = Elements.FL_FETCH)
             } catch (t: Throwable) {

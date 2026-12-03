@@ -2,19 +2,19 @@
 """Regenerates test-fixtures/configs (run from the repo root). Deterministic."""
 import json, copy, os, re
 import shutil
-for d in ('test-fixtures/configs/valid','test-fixtures/configs/invalid','test-fixtures/configs/fetch/valid','test-fixtures/configs/fetch/invalid'):
+for d in ('test-fixtures/configs/valid','test-fixtures/configs/invalid'):
     shutil.rmtree(d, ignore_errors=True); os.makedirs(d)
 B = json.load(open('schema/examples/minimal.json')); B.pop('$schema')
 V='test-fixtures/configs/valid'; I='test-fixtures/configs/invalid'
-FV='test-fixtures/configs/fetch/valid'; FI='test-fixtures/configs/fetch/invalid'
-man=[]; fetch_man=[]
+FV=V; FI=I   # the level-7 fixtures live with the others since the bump (#370)
+man=[]
 def dump(o): return (json.dumps(o, indent=2, ensure_ascii=False)+"\n").encode()
 def add(d, name, data, outcome, layer, ref, note, into=None):
     p=f"{d}/{name}"; open(p,'wb').write(data if isinstance(data,bytes) else dump(data))
     (into if into is not None else man).append(dict(file=p.split('configs/')[1], expect=outcome, layer=layer, ref=ref, note=note))
 def addf(d, name, data, outcome, layer, ref, note):
-    # Level-7 fixtures live under fetch/ until FEATURE_LEVEL bumps; the main valid/invalid loops stay at 6.
-    add(d, name, data, outcome, layer, ref, note, into=fetch_man)
+    # Level-7 (net.fetch) fixtures: in valid/ and invalid/ with the rest since FEATURE_LEVEL is 7 (#370).
+    add(d, name, data, outcome, layer, ref, note)
 def m(f):
     c=copy.deepcopy(B); f(c); return c
 pg=lambda c: c['pages'][0]['items']
@@ -181,7 +181,7 @@ add(V,'titlebar-shorthands.json',m(els(_tb(content={'slots':{'start':'pageTitle'
 add(V,'titlebar-low-contrast.json',m(els(_tb(style={'color':'dark','backdrop':'scrim'}))),'valid with a contrast warning (dark text on the scrim)','both','ux.md §15.1','#79')
 add(V,'override-low-contrast.json',m(lambda c:(els(_tb(style={'color':'light','backdrop':'scrim'}))(c),
     c['pages'][0].__setitem__('overrides',{'t-main':{'style':{'color':'dark'}}}))),'valid with a contrast warning: a page override darkens the text on the scrim','both','#118','#79')
-add(V,'titlebar-requires-7.json',m(els(_tb(requires=7, future={'a':1}))),'valid with a warning: requires above the feature level skips the bar (kept verbatim, unknown keys allowed)','both','title-bar.md §6','#79')
+add(V,'titlebar-requires-8.json',m(els(_tb(requires=8, future={'a':1}))),'valid with a warning: requires above the feature level skips the bar (kept verbatim, unknown keys allowed)','both','title-bar.md §6','#79')
 add(I,'token-unknown.json',m(els(_slot('{wether}'))),'invalid, B2: unknown token','kotlin','ux.md §15.1','#79')
 add(I,'token-letter.json',m(els(_slot('{time:HH:mm:ss}'))),'invalid, B2: seconds are not allowed','kotlin','ux.md §15.1','#79')
 add(I,'token-run.json',m(els(_slot('{date:MMMMMM}'))),'invalid, B2: too many pattern letters in a row','kotlin','title-bar.md §5','#79')
@@ -380,4 +380,3 @@ for e in man:
     r=RULES.get(e['file'].split('/')[1])
     if r: e['kotlinOnly']=r; e['layer']='kotlin-only'
 json.dump(man,open('test-fixtures/configs/manifest.json','w'),indent=2,ensure_ascii=False); open('test-fixtures/configs/manifest.json','a').write('\n')
-json.dump(fetch_man,open('test-fixtures/configs/fetch/manifest.json','w'),indent=2,ensure_ascii=False); open('test-fixtures/configs/fetch/manifest.json','a').write('\n')

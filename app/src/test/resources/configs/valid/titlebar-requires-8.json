@@ -84,7 +84,7 @@
           "center": "{page}"
         }
       },
-      "requires": 7,
+      "requires": 8,
       "future": {
         "a": 1
       }
