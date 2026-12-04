@@ -73,6 +73,9 @@ class CardTalkBackTest {
     }
 
     @Test fun aMissingMetricValueIsSpokenAsNoValueNotALiteralDash() {
+        assertEquals("Used, no value", spokenNoValue("Used —", "no value"))
+        assertEquals("CPU, no value", spokenNoValue("CPU, —", "no value"))
+        assertEquals("no value", spokenNoValue("—", "no value"))
         val el = CardFixtures.spec(
             """{"id":"w-x","type":"card","requires":6,"page":"home","x":0,"y":0,"w":4,"h":2,"title":"Sites","header":false,
                "layouts":{"4x2":[{"type":"metric","label":"CPU","value":"{data:missing}"}]}}""")
@@ -83,7 +86,7 @@ class CardTalkBackTest {
         rule.onNodeWithText("—", useUnmergedTree = true).assertExists()
     }
 
-    @Test fun theStaleLineFollowsTheContentInsideTheCardGroupAndTheTriangleIsActionable() {
+    @Test fun theStaleCornerFollowsTheContentInsideTheCardGroupAndIsNotActionable() {
         var longs = 0
         show(view(usage, CardFixtures.USAGE_DATA, late), onLong = { longs++ })
         val root = node("Agent usage, widget")
@@ -94,13 +97,11 @@ class CardTalkBackTest {
         val staleIndex = stale.config.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
         assertTrue("content ($contentIndex) is before stale ($staleIndex)", contentIndex < staleIndex)
         assertTrue("stale is inside the card", stale.boundsInRoot.left >= root.boundsInRoot.left - 1f && stale.boundsInRoot.right <= root.boundsInRoot.right + 1f)
-        val click = stale.config.getOrNull(SemanticsActions.OnClick)
-        assertNotNull("▲ is an actionable node", click)
-        assertTrue(click!!.action!!.invoke())
-        assertEquals("activating ▲ opens the card's long-press sheet", 1, longs)
+        assertNull("the corner ▲ is not an actionable node", stale.config.getOrNull(SemanticsActions.OnClick))
+        assertEquals("long-press stays on the card, not on ▲", 0, longs)
     }
 
-    @Test fun aHeaderStaleLineIsAlsoAnActionableNodeAfterTheContent() {
+    @Test fun aHeaderStaleLineFollowsTheContentAndIsNotActionable() {
         var longs = 0
         show(view(example, exampleData, late), onLong = { longs++ })
         val stale = node("stale, as of 08:38")
@@ -109,8 +110,7 @@ class CardTalkBackTest {
         val staleIndex = stale.config.getOrNull(SemanticsProperties.TraversalIndex)
         assertEquals(1f, contentIndex)
         assertEquals(2f, staleIndex)
-        assertNotNull(stale.config.getOrNull(SemanticsActions.OnClick))
-        stale.config.getOrNull(SemanticsActions.OnClick)!!.action!!.invoke()
-        assertEquals(1, longs)
+        assertNull("the stale header row is not an actionable node", stale.config.getOrNull(SemanticsActions.OnClick))
+        assertEquals("long-press stays on the card, not on the stale row", 0, longs)
     }
 }

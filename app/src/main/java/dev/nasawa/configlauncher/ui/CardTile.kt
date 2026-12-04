@@ -56,7 +56,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.isTraversalGroup
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.semantics.semantics
@@ -197,8 +196,8 @@ fun CardTile(
                 }
             }
             // 3. Chrome, above every layer.
-            if (header && spec.h > 1) HeaderRow(name, fresh, view, staleSpoken, cue, t, backdrop, onLongPress = { long() })
-            else if (fresh.stale) StaleCorner(staleSpoken, cue, backdrop, onActivate = { long() })
+            if (header && spec.h > 1) HeaderRow(name, fresh, view, staleSpoken, cue, t, backdrop)
+            else if (fresh.stale) StaleCorner(staleSpoken, cue, backdrop)
             // 4. Size cue.
             if (cue) SizeCue()
             view.announce?.let { msg -> Box(Modifier.size(1.dp).semantics { liveRegion = LiveRegionMode.Polite; contentDescription = msg }) }
@@ -288,7 +287,7 @@ private fun BoxScope.ContentLayer(spec: CardSpec.Spec, resolved: List<CardResolv
 // ---- chrome
 
 @Composable
-private fun BoxScope.HeaderRow(name: String, fresh: CardChrome.Freshness, view: CardView, staleSpoken: String?, cue: Boolean, t: CardSizing.Tokens, backdrop: Color, onLongPress: () -> Unit) {
+private fun BoxScope.HeaderRow(name: String, fresh: CardChrome.Freshness, view: CardView, staleSpoken: String?, cue: Boolean, t: CardSizing.Tokens, backdrop: Color) {
     val look = LocalCardLook.current
     val m = LocalCardMetrics.current
     val asOf = fresh.asOf?.let { CardChrome.clock(it, view.env) }
@@ -306,11 +305,9 @@ private fun BoxScope.HeaderRow(name: String, fresh: CardChrome.Freshness, view: 
             else -> null
         }
         Row(Modifier.padding(start = t.gap.dp).then(if (staleSpoken != null && !view.reloading) Modifier.clearAndSetSemantics {
+            // #420: a plain, non-actionable stop after the content. The long-press sheet stays on the card itself.
             contentDescription = staleSpoken
             traversalIndex = 2f
-            // #420: the ▲ is an actionable TalkBack node. Activating it opens the card's long-press sheet, where the
-            // as-of caption is. No pointer handler, so a sighted tap on ▲ still does nothing.
-            onClick { onLongPress(); true }
         } else Modifier),
             verticalAlignment = Alignment.CenterVertically) {
             if (right != null) Text(right, style = cap, maxLines = 1)
@@ -334,14 +331,14 @@ internal fun StaleMark(modifier: Modifier = Modifier, against: Color? = null) {
 
 /** A headerless (or 1-row) card's stale marker: top-end, mirrored in RTL, on the card surface. */
 @Composable
-private fun BoxScope.StaleCorner(spoken: String?, cue: Boolean, backdrop: Color, onActivate: () -> Unit) {
+private fun BoxScope.StaleCorner(spoken: String?, cue: Boolean, backdrop: Color) {
     val m = LocalCardMetrics.current
     StaleMark(Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp + (if (cue) 16.dp else 0.dp))
         .clearAndSetSemantics {
             if (spoken != null) {
+                // #420: a plain, non-actionable stop after the content. The long-press sheet stays on the card itself.
                 contentDescription = spoken
                 traversalIndex = 2f
-                onClick { onActivate(); true }
             }
         }, against = backdrop)
 }
@@ -369,6 +366,14 @@ private fun BoxScope.SizeCue() {
         modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).clearAndSetSemantics { })
 }
 
-/** #419: a drawn missing-value dash is spoken as [noValue] (`card_no_value_a11y`), not as a literal "—". */
-internal fun spokenNoValue(text: String, noValue: String): String =
-    if (Bindings.MISSING in text) text.replace(Bindings.MISSING, noValue) else text
+/**
+ * #419: a drawn missing-value dash is spoken as [noValue] (`card_no_value_a11y`), not as a literal "—".
+ * The usual "parts joined with commas" rule applies: `Used —` is spoken `Used, no value`, not `Used no value`.
+ */
+internal fun spokenNoValue(text: String, noValue: String): String {
+    if (Bindings.MISSING !in text) return text
+    val dash = Regex.escape(Bindings.MISSING)
+    return text.replace(Regex("""(?:,\s*|\s+)?$dash""")) { match ->
+        if (match.range.first == 0) noValue else ", $noValue"
+    }
+}
