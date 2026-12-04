@@ -3,6 +3,7 @@ package dev.nasawa.configlauncher.card
 import dev.nasawa.configlauncher.card.CardLinks.Decision
 import dev.nasawa.configlauncher.card.CardLinks.Warn
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -206,5 +207,20 @@ class CardLinksTest {
         assertNull(CardLinks.spokenHost("not a url", env))
         assertNull(CardLinks.spokenHost("javascript:alert(1)", env))
         assertNull(CardLinks.spokenHost("{data:missing}", CardFixtures.env("{}")))
+    }
+
+    @Test fun spokenHostOmitsUserinfoPathAndQueryAndUsesPunycode() {
+        val env = CardFixtures.env()
+        // Grace's probes: these already behave correctly; pin them so a regression fails the test.
+        val withSecret = CardLinks.spokenHost("https://user:s3cret@metrics.example.com/path?q=1#frag", env)
+        assertEquals("metrics.example.com", withSecret)
+        assertFalse("userinfo must not be spoken: $withSecret", withSecret!!.contains("user") || withSecret.contains("s3cret") || "@" in withSecret)
+        assertFalse("path must not be spoken: $withSecret", "/" in withSecret)
+        assertFalse("query must not be spoken: $withSecret", "?" in withSecret)
+        assertEquals("xn--mnchen-3ya.example.com", CardLinks.spokenHost("https://münchen.example.com/status", env))
+        assertEquals("192.168.1.5", CardLinks.spokenHost("http://192.168.1.5/health?x=1", env))
+        assertEquals("nas.local", CardLinks.spokenHost("http://nas.local/status", env))
+        assertNull(CardLinks.spokenHost("https://[2001:db8::1]/metrics", env))
+        assertNull(CardLinks.spokenHost("https://[::1]/", env))
     }
 }

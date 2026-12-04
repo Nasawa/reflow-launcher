@@ -579,6 +579,73 @@ class SecretRowsTest {
         assertFalse("Back is not accessibility-focused", a11yInfo(backNode()).isAccessibilityFocused)
     }
 
+
+    private fun unusedApprovedRow(name: String): androidx.compose.ui.semantics.SemanticsNode {
+        val nodes = rule.onAllNodes(
+            androidx.compose.ui.test.hasText("\"$name\"", substring = true) or
+                androidx.compose.ui.test.hasContentDescription("\"$name\"", substring = true),
+            useUnmergedTree = true,
+        ).fetchSemanticsNodes()
+        return nodes.firstOrNull { it.config.isMergingSemanticsOfDescendants }
+            ?: nodes.firstOrNull { n ->
+                var cur: androidx.compose.ui.semantics.SemanticsNode? = n.parent
+                while (cur != null) {
+                    if (cur.config.isMergingSemanticsOfDescendants) return cur
+                    cur = cur.parent
+                }
+                false
+            }
+            ?: nodes.first()
+    }
+
+    private fun showUnusedApprovedSecrets(vararg names: String) {
+        val listed = names.joinToString(",") { "\"$it\"" }
+        val s = consent(); val v1 = cfg(doc(secrets = """["ha",$listed]""")); s.settle(v1); s.allow("w-1", s.report(v1).single().lines, v1)
+        names.forEach { store.put(it, https, marker) }
+        page(cfg(), s)
+    }
+
+    private fun forgetUnusedSecret(name: String) {
+        rule.onNode(hasContentDescription("Forget secret $name for", substring = true)).performClick(); rule.waitForIdle()
+        see("Forget \"$name\"?")
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithText("Forget").performClick()
+        rule.mainClock.advanceTimeByFrame()
+        focusBackForAccessibility()
+        settleFocus()
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle(); bump()
+        see("Secret forgotten.")
+    }
+
+    @Test fun afterForgettingAnUnusedApprovedSecretFocusGoesToTheNextRemainingRow() {
+        // Three unused stored secrets: forgetting the middle one must land on the next row, not the
+        // heading and not the first remaining row (always-heading and always-first mutants).
+        val am = ctx.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager
+        Shadows.shadowOf(am).setEnabled(true)
+        Shadows.shadowOf(am).setTouchExplorationEnabled(true)
+
+        showUnusedApprovedSecrets("alpha", "beta", "gamma")
+        forgetUnusedSecret("beta")
+        assertTrue("next remaining row (gamma) is accessibility-focused", a11yInfo(unusedApprovedRow("gamma")).isAccessibilityFocused)
+        assertFalse("must not fall back to the first remaining row", a11yInfo(unusedApprovedRow("alpha")).isAccessibilityFocused)
+        assertFalse("must not fall back to the Approved heading", a11yInfo(rule.onNodeWithText("Approved on this phone:", useUnmergedTree = true).fetchSemanticsNode()).isAccessibilityFocused)
+        assertFalse("Back is not accessibility-focused", a11yInfo(backNode()).isAccessibilityFocused)
+    }
+
+    @Test fun afterForgettingTheLastUnusedApprovedSecretFocusGoesToThePreviousRow() {
+        val am = ctx.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager
+        Shadows.shadowOf(am).setEnabled(true)
+        Shadows.shadowOf(am).setTouchExplorationEnabled(true)
+
+        showUnusedApprovedSecrets("alpha", "beta", "gamma")
+        forgetUnusedSecret("gamma")
+        assertTrue("previous row (beta) is accessibility-focused when the forgotten row was last", a11yInfo(unusedApprovedRow("beta")).isAccessibilityFocused)
+        assertFalse("must not fall back to the first remaining row", a11yInfo(unusedApprovedRow("alpha")).isAccessibilityFocused)
+        assertFalse("must not fall back to the Approved heading", a11yInfo(rule.onNodeWithText("Approved on this phone:", useUnmergedTree = true).fetchSemanticsNode()).isAccessibilityFocused)
+        assertFalse("Back is not accessibility-focused", a11yInfo(backNode()).isAccessibilityFocused)
+    }
+
     @Test fun semanticsIdHolderClearsWhenTheNodeLeavesTheTree() {
         var show by mutableStateOf(true)
         val holder = SemanticsIdHolder()
