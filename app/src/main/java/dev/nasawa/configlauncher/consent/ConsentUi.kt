@@ -180,7 +180,11 @@ object ConsentUi {
     data class Where(val page: Int, val w: Int, val h: Int)
 
     data class Row(val id: String, val title: String, val where: Where?, val state: Consent.State, val author: String?,
-                   val changed: Long?, val news: List<Noun>, val chips: List<Chip>)
+                   val changed: Long?, val news: List<Noun>, val chips: List<Chip>,
+                   /** Hosts this card talks to, as [host] shows them (list-page TalkBack, #423). */
+                   val hosts: List<String> = emptyList(),
+                   /** Each stored or declared secret's state on this phone, keyed later by origin for the status line. */
+                   val secretStates: List<Pair<String, SecretStates.State>> = emptyList())
 
     data class Review(val needs: List<Row>, val allowed: List<Row>, val off: List<Row>) {
         val empty get() = needs.isEmpty() && allowed.isEmpty() && off.isEmpty()
@@ -194,14 +198,19 @@ object ConsentUi {
     }
 
     /** The `Widget permissions` list: one row per card in the file, in file order, by section (no `Allow all`, Q-D2). */
-    fun review(c: LauncherConfig, report: List<Consent.Status>, entries: Map<String, Consent.Entry>, featureLevel: Int = Elements.FEATURE_LEVEL): Review {
+    fun review(c: LauncherConfig, report: List<Consent.Status>, entries: Map<String, Consent.Entry>, featureLevel: Int = Elements.FEATURE_LEVEL,
+               secretState: (name: String, origin: String) -> SecretStates.State = { _, _ -> SecretStates.State.Saved }): Review {
         val rows = report.mapNotNull { st ->
             val card = card(c, st.id, featureLevel) ?: return@mapNotNull null
             val e = entries[st.id]
             val lines = shown(card, st)
+            val hosts = (group(lines).filter { it.kind == Line.Kind.Net }.flatMap { it.origins } +
+                lines.filter { it.kind == Line.Kind.Secret }.mapNotNull { it.origin }).distinct().map(::netHost)
+            val secretStates = (st.lines + e?.ceiling.orEmpty()).mapNotNull(Consent::secretOf).distinct()
+                .map { (n, o) -> o to secretState(n, o) }
             Row(st.id, st.title, where(c, card), st.state, card.str("author")?.takeIf { it.isNotBlank() }, e?.changed ?: e?.seen,
                 st.missing.mapNotNull { line(st.id, it)?.kind?.let(::noun) }.distinct().sorted(),
-                lines.map { chip(it.kind) }.distinct().sorted())
+                lines.map { chip(it.kind) }.distinct().sorted(), hosts, secretStates)
         }
         return Review(rows.filter { it.state == Consent.State.NeedsApproval || it.state == Consent.State.NeedsApprovalAgain },
             rows.filter { it.state == Consent.State.Allowed }, rows.filter { it.state == Consent.State.Off })

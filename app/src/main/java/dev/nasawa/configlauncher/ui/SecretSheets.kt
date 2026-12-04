@@ -91,12 +91,12 @@ private val noLearning = object : PlatformTextInputInterceptor {
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SecretField(state: TextFieldState, name: String, modifier: Modifier = Modifier, isError: Boolean = false, supporting: String? = null) {
-    val spoken = stringResource(R.string.secret_field_a11y, name)
+    // #422: no contentDescription — TalkBack would speak it and then the visible `secret_field` label, and skip "Edit box".
+    // The visible label (`secret_field`) is the single name; OutlinedSecureTextField already marks it as a hidden password field.
     InterceptPlatformTextInput(noLearning) {
         OutlinedSecureTextField(
             state = state,
             modifier = modifier.fillMaxWidth().semantics {
-                contentDescription = spoken
                 // The accessibility tree gets dots, never the typed text (the field's own semantics hold the real one).
                 val dots = AnnotatedString(MASK_CHAR.toString().repeat(state.text.length))
                 editableText = dots; text = dots; inputText = dots

@@ -1,5 +1,6 @@
 package dev.nasawa.configlauncher.ui
 
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
@@ -53,7 +54,10 @@ class AddPageTest {
     @Retention(AnnotationRetention.RUNTIME) @Target(AnnotationTarget.FUNCTION) annotation class Pages(val n: Int)
 
     private fun shown(text: String): Boolean { compose.waitForIdle(); return compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty() }
-    private fun click(text: String) = compose.onAllNodes(hasText(text)).onFirst().performClick()
+    private fun click(text: String) {
+        if (text == "⋮") compose.onAllNodes(hasContentDescription(app.getString(R.string.drawer_menu))).onFirst().performClick()
+        else compose.onAllNodes(hasText(text)).onFirst().performClick()
+    }
     private fun enterEdit() {
         compose.waitForIdle()
         // Landscape tiles may drop their label text, so match TalkBack's description too.

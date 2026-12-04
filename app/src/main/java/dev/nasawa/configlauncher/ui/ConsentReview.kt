@@ -2,6 +2,7 @@ package dev.nasawa.configlauncher.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -10,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -103,7 +105,12 @@ private fun FullScreen(title: String, onDismiss: () -> Unit, snack: @Composable 
             Box(Modifier.fillMaxSize().systemBarsPadding()) {
             Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onDismiss) { Text("←") }
+                    val back = stringResource(R.string.back_a11y)
+                    TextButton(onDismiss, Modifier.clearAndSetSemantics {
+                        contentDescription = back
+                        role = Role.Button
+                        onClick { onDismiss(); true }
+                    }) { Text("←") }
                     Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading(); paneTitle = title })
                 }
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), content = content)
@@ -147,6 +154,8 @@ private fun ReviewRow(r: ConsentUi.Row, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onClick).padding(vertical = 8.dp).semantics(mergeDescendants = true) {}) {
         Text(consentText(r.title) ?: r.id, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         whereText(r.where)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = secondary()) }
+        if (r.hosts.isNotEmpty()) Text(joinList(r.hosts), style = MaterialTheme.typography.bodySmall, color = secondary())
+        r.secretStates.forEach { (origin, state) -> SecretStateText(state, origin) }
         when (r.state) {
             Consent.State.NeedsApproval, Consent.State.NeedsApprovalAgain -> {
                 if (r.news.isNotEmpty()) Text(stringResource(R.string.review_row_new, joinList(r.news.map { nounText(it) })), style = MaterialTheme.typography.bodySmall)
@@ -248,6 +257,14 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
     // RW-10: one re-enter sheet and one Forget confirm at a time, for the one row that was tapped (no picker, no queue).
     var entering by remember { mutableStateOf<SecretEntry.Request?>(null) }
     var forgetting by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var restoreFocus by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val rowFocus = remember { mutableMapOf<Pair<String, String>, FocusRequester>() }
+    fun focusOf(key: Pair<String, String>) = rowFocus.getOrPut(key) { FocusRequester() }
+    fun askForget(key: Pair<String, String>) {
+        // Focus the row first so closing the confirm (Cancel or Forget) lands back here, not on Back.
+        runCatching { focusOf(key).requestFocus() }
+        forgetting = key
+    }
     val rows = secrets?.takeIf { it.enabled }
     FullScreen(title, onDismiss, snack = {
         snack?.let { ConsentSnackbar(it, onUndo) } ?: notice?.let { NoticeSnack(it) }
@@ -259,9 +276,13 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
         d.lines.forEach { (l, allowed) ->
             val key = if (l.kind == Line.Kind.Secret) l.arg.orEmpty() to l.origin.orEmpty() else null
             val state = key?.let { d.secrets[it] }
-            Column(Modifier.padding(vertical = 4.dp)) {
+            Column(Modifier.padding(vertical = 4.dp).then(if (key != null) Modifier.focusRequester(focusOf(key)).focusable() else Modifier)) {
                 Column(Modifier.semantics(mergeDescendants = true) {}) {
-                    Text("· " + lineText(l, appLabel))
+                    val spoken = lineText(l, appLabel)
+                    Row {
+                        Text("· ", Modifier.clearAndSetSemantics { })
+                        Text(spoken)
+                    }
                     if (allowed) Text(stringResource(R.string.detail_status_allowed), style = MaterialTheme.typography.bodySmall, color = secondary(), modifier = Modifier.padding(start = 10.dp))
                     // #414: only a link-tap line uses `cap_http_note_link`. Connect and Secret use `cap_http_note` with the origin, as the Allow sheet does.
                     httpNotes(l)
@@ -270,7 +291,7 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
                 if (rows != null && state != null) SecretButtons(state, key!!.first, key.second,
                     onEnter = { entering = rows.request(key.first, key.second, title) },
                     onSend = { rows.askHttp(title, key.first, key.second) },
-                    onForget = { forgetting = key })
+                    onForget = { askForget(key) })
             }
         }
 
@@ -284,14 +305,18 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
             Section(stringResource(R.string.detail_approved))
             d.approved.forEach { (l, notUsed) ->
                 val key = if (l.kind == Line.Kind.Secret) l.arg.orEmpty() to l.origin.orEmpty() else null
-                Column(Modifier.padding(vertical = 2.dp)) {
+                Column(Modifier.padding(vertical = 2.dp).then(if (key != null) Modifier.focusRequester(focusOf(key)).focusable() else Modifier)) {
                     Column(Modifier.semantics(mergeDescendants = true) {}) {
-                        Text("· " + lineText(l, appLabel), style = MaterialTheme.typography.bodySmall)
+                        val spoken = lineText(l, appLabel)
+                        Row {
+                            Text("· ", style = MaterialTheme.typography.bodySmall, modifier = Modifier.clearAndSetSemantics { })
+                            Text(spoken, style = MaterialTheme.typography.bodySmall)
+                        }
                         if (notUsed) Text(stringResource(if (key != null) R.string.secret_state_unused else R.string.detail_not_used), style = MaterialTheme.typography.bodySmall, color = secondary(), modifier = Modifier.padding(start = 10.dp))
                     }
                     // A secret the file no longer declares keeps its row while its value is stored, so it can still be forgotten.
                     if (rows != null && notUsed && key != null && (d.secrets[key] ?: SecretStates.State.Missing) != SecretStates.State.Missing)
-                        ForgetSecretButton(key.first, key.second) { forgetting = key }
+                        ForgetSecretButton(key.first, key.second) { askForget(key) }
                 }
             }
         }
@@ -306,7 +331,11 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
                     TextButton({
                         val undo = onRemoveSite(o)
                         onSnack(ConsentSnack(res.getString(R.string.site_removed_snack, host), undo, UndoSnack.DURATION_MS, d.id))
-                    }, Modifier.semantics { contentDescription = a11y }) { Text(stringResource(R.string.detail_site_remove)) }
+                    }, Modifier.clearAndSetSemantics { contentDescription = a11y; role = Role.Button; onClick {
+                        val undo = onRemoveSite(o)
+                        onSnack(ConsentSnack(res.getString(R.string.site_removed_snack, host), undo, UndoSnack.DURATION_MS, d.id))
+                        true
+                    } }) { Text(stringResource(R.string.detail_site_remove)) }
                 }
             }
         }
@@ -319,7 +348,7 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
         }) { Text(stringResource(R.string.detail_turn_off)) }
         if (d.canForget) {
             val a11y = stringResource(R.string.detail_forget_a11y, title)
-            TextButton({ confirmForget = true }, Modifier.semantics { contentDescription = a11y }) {
+            TextButton({ confirmForget = true }, Modifier.clearAndSetSemantics { contentDescription = a11y; role = Role.Button; onClick { confirmForget = true; true } }) {
                 Text(stringResource(R.string.detail_forget), color = MaterialTheme.colorScheme.error)
             }
         }
@@ -335,7 +364,21 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
             rows?.forget(name, origin)
             // No Undo (the value is gone) and no History row (the value is shared across widgets).
             onSnack(ConsentSnack(res.getString(R.string.secret_forget_snack), null, SHORT_SNACK_MS, d.id))
-        }, onCancel = { forgetting = null })
+            restoreFocus = name to origin
+        }, onCancel = {
+            forgetting = null
+            restoreFocus = name to origin
+        })
+    }
+    val view = LocalView.current
+    LaunchedEffect(restoreFocus) {
+        val key = restoreFocus ?: return@LaunchedEffect
+        restoreFocus = null
+        // The confirm dialog's dismissal moves focus to FullScreen's first button (Back). Wait until that
+        // window has settled, then put focus back on the row.
+        androidx.compose.runtime.withFrameNanos { }
+        androidx.compose.runtime.withFrameNanos { }
+        view.post { runCatching { focusOf(key).requestFocus() } }
     }
     if (confirmForget) ForgetDialog(title, onForget = {
         confirmForget = false
@@ -364,18 +407,18 @@ private fun SecretButtons(state: SecretStates.State, name: String, origin: Strin
         when (state) {
             SecretStates.State.Saved -> {
                 val a11y = stringResource(R.string.secret_replace_a11y, name, shown)
-                TextButton(onEnter, Modifier.semantics { contentDescription = a11y }) { Text(stringResource(R.string.secret_replace)) }
+                TextButton(onEnter, Modifier.clearAndSetSemantics { contentDescription = a11y; role = Role.Button; onClick { onEnter(); true } }) { Text(stringResource(R.string.secret_replace)) }
                 ForgetSecretButton(name, origin, onForget)
             }
             // No stored value (Missing): `Enter` only. A Rejected or Waiting row has a stored value, so `Forget secret` follows its main action (Pragma's ruling).
             SecretStates.State.Missing, SecretStates.State.Rejected -> {
                 val a11y = stringResource(R.string.secret_row_enter_a11y, name, shown)
-                TextButton(onEnter, Modifier.semantics { contentDescription = a11y }) { Text(stringResource(R.string.secret_enter)) }
+                TextButton(onEnter, Modifier.clearAndSetSemantics { contentDescription = a11y; role = Role.Button; onClick { onEnter(); true } }) { Text(stringResource(R.string.secret_enter)) }
                 if (state == SecretStates.State.Rejected) ForgetSecretButton(name, origin, onForget)
             }
             SecretStates.State.Waiting -> {
                 val a11y = stringResource(R.string.http_secret_review_a11y, name, shown)
-                TextButton(onSend, Modifier.semantics { contentDescription = a11y }) { Text(stringResource(R.string.http_secret_review)) }
+                TextButton(onSend, Modifier.clearAndSetSemantics { contentDescription = a11y; role = Role.Button; onClick { onSend(); true } }) { Text(stringResource(R.string.http_secret_review)) }
                 ForgetSecretButton(name, origin, onForget)
             }
         }
@@ -385,7 +428,7 @@ private fun SecretButtons(state: SecretStates.State, name: String, origin: Strin
 @Composable
 private fun ForgetSecretButton(name: String, origin: String, onForget: () -> Unit) {
     val a11y = stringResource(R.string.secret_forget_a11y, name, SecretEntry.displayOrigin(origin))
-    TextButton(onForget, Modifier.semantics { contentDescription = a11y }) { Text(stringResource(R.string.secret_forget), color = MaterialTheme.colorScheme.error) }
+    TextButton(onForget, Modifier.clearAndSetSemantics { contentDescription = a11y; role = Role.Button; onClick { onForget(); true } }) { Text(stringResource(R.string.secret_forget), color = MaterialTheme.colorScheme.error) }
 }
 
 /** The changed-card notice (consent_changed_snack) shown over a consent screen; HomeScreen times it out. */

@@ -296,6 +296,8 @@
     </plurals>
     <string name="menu_dot_a11y">New widget permissions to review</string>
     <string name="review_title">Widget permissions</string>
+    <!-- TalkBack name for the full-screen back control (Permissions and widget detail). The visible label is ←. -->
+    <string name="back_a11y">Back</string>
     <string name="review_section_needs">Needs your OK (%1$d)</string>
     <string name="review_section_allowed">Allowed (%1$d)</string>
     <string name="review_section_off">Turned off (%1$d)</string>

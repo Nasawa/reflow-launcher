@@ -11,6 +11,8 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.semantics.toggleableState
@@ -548,7 +550,7 @@ fun HomeScreen(vm: HomeViewModel) {
             Column(if (topHalf != null) Modifier.fillMaxWidth().height(topHalf) else Modifier.fillMaxWidth().weight(1f)) {
                 // #75: the edit bar takes the top row's place at the same height, so the grid doesn't jump under the finger.
                 // §1.5 rail: Apps/Done and ⋮ move onto the rail head; the source note and "Editing layout" are omitted.
-                if (!railHead) Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.CenterStart) {
+                if (!railHead) Box(Modifier.fillMaxWidth().height(48.dp).semantics { isTraversalGroup = true; traversalIndex = 0f }, contentAlignment = Alignment.CenterStart) {
                 if (editing) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     // #182: on the wallpaper like Done, so white with the label shadow (and the scrim with Label backdrop on).
                     Box(Modifier.weight(1f)) { WallpaperText(stringResource(R.string.editing_layout), backdrop) }
@@ -566,8 +568,9 @@ fun HomeScreen(vm: HomeViewModel) {
                     Box {
                         // §17.4: a ⋮ icon by itself only gets a dot, never a number.
                         val dotSaid = stringResource(R.string.menu_dot_a11y)
-                        WallpaperTextButton({ menuOpen = true }, backdrop) {
-                            BadgedBox(badge = { if (reviewCount > 0) Badge(Modifier.semantics { contentDescription = dotSaid }) }) { Text("⋮") }
+                        val more = stringResource(R.string.drawer_menu)
+                        WallpaperTextButton({ menuOpen = true }, backdrop, Modifier.semantics { contentDescription = more }) {
+                            BadgedBox(badge = { if (reviewCount > 0) Badge(Modifier.semantics { contentDescription = dotSaid }) }) { Text("⋮", Modifier.clearAndSetSemantics { }) }
                         }
                         DropdownMenu(menuOpen, { menuOpen = false }) {
                             // #79: on/off and slot preset; hidden when the file's title bar is one this version can't show.
@@ -642,7 +645,7 @@ fun HomeScreen(vm: HomeViewModel) {
                 // §6.1 notice row (#173 L1): the collapsed chips (the §17.4 count chip; the B-banner ▲ chip once built) at the
                 // end, the page label centred in the same row. A title bar keeps its own row, so the chips get one above it.
                 val chips: @Composable RowScope.() -> Unit = { ReviewCountChip(reviewCount, { reviewOpen = true }) }
-                ContentWidthBox(chromeContent) {
+                ContentWidthBox(chromeContent, Modifier.semantics { isTraversalGroup = true; traversalIndex = 0f }) {
                     if (titleBar != null) {
                         if (countChip) NoticeRow(null, chips = chips)
                         TitleBarRow(titleBar, pages, pager.settledPage, enabled = drag.dragged == null, labelBackdrop = backdrop, pageColumnHeightDp = pageColH, onFit = { titleFit = it }) { pageList = true }
@@ -657,7 +660,9 @@ fun HomeScreen(vm: HomeViewModel) {
                 HorizontalPager(
                     pager, Modifier.weight(1f).fillMaxWidth().keepPageWhenCollapsed()
                         // §1.4 "Open app list" and §1.3 "List pages" (≥ 2 pages) custom actions on the home grid.
+                        // #424: the title bar (and the 48 dp chrome row) are traversalIndex 0, so TalkBack reaches them before the cards.
                         .semantics {
+                            traversalIndex = 1f
                             customActions = listOfNotNull(
                                 CustomAccessibilityAction(openAppList) { drawerOpen = true; true },
                                 if (pages.size >= 2) CustomAccessibilityAction(listPages) { pageList = true; true } else null,
@@ -756,6 +761,7 @@ fun HomeScreen(vm: HomeViewModel) {
                     )
                     val hint = stringResource(R.string.a11y_open_drawer_hint)
                     val dotSaid = stringResource(R.string.menu_dot_a11y)
+                    val more = stringResource(R.string.drawer_menu)
                     DockRail(
                         ui.layout.dock, vm.apps, drag, onOpen, onLong, a11y,
                         headLabelWidthDp = headLabelWidthDp,
@@ -772,8 +778,8 @@ fun HomeScreen(vm: HomeViewModel) {
                                 }
                             }
                             Box {
-                                WallpaperTextButton({ menuOpen = true }, backdrop) {
-                                    BadgedBox(badge = { if (reviewCount > 0) Badge(Modifier.semantics { contentDescription = dotSaid }) }) { Text("⋮") }
+                                WallpaperTextButton({ menuOpen = true }, backdrop, Modifier.semantics { contentDescription = more }) {
+                                    BadgedBox(badge = { if (reviewCount > 0) Badge(Modifier.semantics { contentDescription = dotSaid }) }) { Text("⋮", Modifier.clearAndSetSemantics { }) }
                                 }
                                 // Menu items live on the top-row DropdownMenu when !useRail; with a rail the same
                                 // menuOpen state is driven from here, so mirror the items.
@@ -1026,13 +1032,14 @@ fun HomeScreen(vm: HomeViewModel) {
                 }
             }, onDismiss = { widgetSheet = null })
         }
-        if (reviewOpen && consent != null) ReviewScreen(ConsentUi.review(ui.load.config, consentReport, consent.entries()),
+        // RW-10: a row's state is read again after an entry, a forget or an OK (secretVersion), never from the snapshot.
+        val secretVersion by vm.secretActions.version.collectAsStateWithLifecycle(0)
+        if (reviewOpen && consent != null) ReviewScreen(ConsentUi.review(ui.load.config, consentReport, consent.entries(),
+            secretState = { n, o -> secretVersion.let { vm.secretActions.state(n, o) } }),
             onNeeds = { id -> openPrompt(id) }, onOpen = { id -> detailFor = id }, onDismiss = { reviewOpen = false },
             notice = changedSnack.takeIf { detailFor == null }, snack = consentSnacks.forReview(detailFor), onUndo = consentSnacks::undo)
         detailFor?.let { id ->
             val st = consentReport.firstOrNull { it.id == id }
-            // RW-10: a row's state is read again after an entry, a forget or an OK (secretVersion), never from the snapshot.
-            val secretVersion by vm.secretActions.version.collectAsStateWithLifecycle(0)
             val d = if (consent == null || st == null) null else ConsentUi.detail(ui.load.config, st, consent.entry(id),
                 secretState = { n, o -> secretVersion.let { vm.secretActions.state(n, o) } })
             if (consent == null || d == null) { LaunchedEffect(id) { detailFor = null }; return@let }

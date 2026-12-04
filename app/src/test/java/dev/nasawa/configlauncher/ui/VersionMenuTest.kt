@@ -1,5 +1,6 @@
 package dev.nasawa.configlauncher.ui
 
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
@@ -58,7 +59,7 @@ class VersionMenuTest {
 
     private fun openMenu() {
         compose.waitForIdle()
-        compose.onAllNodes(hasText("⋮")).onFirst().performClick()
+        compose.onAllNodes(hasContentDescription(app.getString(R.string.drawer_menu))).onFirst().performClick()
         compose.waitForIdle()
     }
 

@@ -1,5 +1,6 @@
 package dev.nasawa.configlauncher.ui
 
+import android.os.Looper
 import android.content.Context
 import android.view.View
 import android.view.WindowManager
@@ -16,6 +17,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.assertCountEquals
@@ -41,6 +45,7 @@ import dev.nasawa.configlauncher.store.LocalFileSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.*
+import org.robolectric.Shadows
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -92,6 +97,16 @@ class SecretRowsTest {
     }
 
     private fun see(s: String) = rule.onNodeWithText(s).assertExists()
+    /** Visible button label, hidden from the merged TalkBack tree by clearAndSetSemantics (#423). */
+    private fun seeLabel(s: String) = rule.onNodeWithText(s, useUnmergedTree = true).assertExists()
+    private fun clickLabel(s: String) { rule.onNodeWithText(s, useUnmergedTree = true).performClick(); rule.waitForIdle() }
+    private fun settleFocus() {
+        repeat(6) { rule.mainClock.advanceTimeByFrame() }
+        rule.waitForIdle()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        rule.waitForIdle()
+    }
+    private fun noneLabel(s: String) = rule.onAllNodesWithText(s, useUnmergedTree = true).assertCountEquals(0)
     /** A line inside a merged group (its state and `Allowed` are read with it). */
     private fun seeIn(s: String) = assertTrue(s, rule.onAllNodes(androidx.compose.ui.test.hasText(s, substring = true)).fetchSemanticsNodes().isNotEmpty())
     private fun none(s: String) = rule.onAllNodesWithText(s).assertCountEquals(0)
@@ -107,46 +122,46 @@ class SecretRowsTest {
 
     @Test fun aMissingSecretSaysNotEnteredYetAndOffersOnlyEnter() {
         val c = cfg(); page(c, allowed(c))
-        seeIn("Send the secret \"ha\" to ha.example.com"); see("Not entered yet"); see("Enter")
-        none("Replace"); none("Forget secret"); none("Send unencrypted…")
+        seeIn("Send the secret \"ha\" to ha.example.com"); see("Not entered yet"); seeLabel("Enter")
+        noneLabel("Replace"); noneLabel("Forget secret"); noneLabel("Send unencrypted…")
         rule.onNodeWithContentDescription("Enter ha for https://ha.example.com").assertExists()
         assertEquals("Enter only: no stored value, nothing to forget", listOf("Enter"), buttonsInOrder())
     }
 
     @Test fun enteringFromTheRowSavesAndTheRowBecomesReplaceAndForgetWithNoStateLine() {
         val c = cfg(); page(c, allowed(c))
-        rule.onNodeWithText("Enter").performClick(); rule.waitForIdle()
+        clickLabel("Enter")
         see("Enter \"ha\"")                          // the re-enter sheet, for this one secret
         see("\"Example Co\" needs this secret on this phone before it can update.")
         rule.onNode(hasSetTextAction()).performTextInput(marker)
         rule.onNodeWithText("Save").performClick(); rule.waitForIdle()
         assertTrue(store.has("ha", https)); bump()
-        none("Not entered yet"); none("Enter \"ha\""); see("Replace"); see("Forget secret")
+        none("Not entered yet"); none("Enter \"ha\""); seeLabel("Replace"); seeLabel("Forget secret")
         rule.onNodeWithContentDescription("Replace ha for https://ha.example.com").assertExists()
         rule.onNodeWithContentDescription("Forget secret ha for https://ha.example.com. Can't be undone.").assertExists()
     }
 
     @Test fun aRejectedSecretNamesTheOriginAndOffersEnterWithTheRejectedBody() {
         val c = cfg(); store.put("ha", https, marker); store.markRejected("ha", https); page(c, allowed(c))
-        see("Rejected by https://ha.example.com"); see("Enter"); see("Forget secret"); none("Replace")
+        see("Rejected by https://ha.example.com"); seeLabel("Enter"); seeLabel("Forget secret"); noneLabel("Replace")
         assertEquals("the main action first, then Forget secret", listOf("Enter", "Forget secret"), buttonsInOrder())
-        rule.onNodeWithText("Enter").performClick(); rule.waitForIdle()
+        clickLabel("Enter")
         see("https://ha.example.com rejected \"ha\". Enter a new value to try again.")
         rule.onNode(hasSetTextAction()).performTextInput("fresh"); rule.onNodeWithText("Save").performClick(); rule.waitForIdle(); bump()
-        none("Rejected by https://ha.example.com"); see("Replace")
+        none("Rejected by https://ha.example.com"); seeLabel("Replace")
         assertFalse(store.isRejected("ha", https))
     }
 
     @Test fun aSecretWaitingForTheHttpOkOffersSendUnencryptedWhichAsksForTheSheetAndNothingElse() {
         val c = cfg(doc(origins = """["http://192.168.1.5"]""")); store.put("ha", http, marker); page(c, allowed(c))
-        see("Waiting for your OK to send it unencrypted"); see("Send unencrypted…"); see("Forget secret"); none("Replace")
+        see("Waiting for your OK to send it unencrypted"); seeLabel("Send unencrypted…"); seeLabel("Forget secret"); noneLabel("Replace")
         assertEquals("the main action first, then Forget secret", listOf("Send unencrypted…", "Forget secret"), buttonsInOrder())
         assertNull(prompts.current.value)
-        rule.onNodeWithText("Send unencrypted…").performClick(); rule.waitForIdle()
+        clickLabel("Send unencrypted…")
         assertEquals(HttpSecretPrompts.Prompt("Example Co", "ha", http), prompts.current.value)
         assertFalse("asking is not acknowledging", acks.isAcknowledged("ha", http))
         prompts.send(); bump()
-        none("Waiting for your OK to send it unencrypted"); see("Replace"); see("Forget secret")
+        none("Waiting for your OK to send it unencrypted"); seeLabel("Replace"); seeLabel("Forget secret")
     }
 
     @Test fun aSavedRowHasReplaceThenForgetSecret() {
@@ -156,7 +171,7 @@ class SecretRowsTest {
 
     @Test fun forgetFromARejectedRowDeletesTheValueAndTheRowBecomesMissingWithEnterOnly() {
         val c = cfg(); store.put("ha", https, marker); store.markRejected("ha", https); page(c, allowed(c))
-        rule.onNodeWithText("Forget secret").performClick(); rule.waitForIdle()
+        clickLabel("Forget secret")
         rule.onNodeWithText("Forget").performClick(); rule.waitForIdle(); bump()
         assertFalse(store.has("ha", https)); see("Not entered yet"); assertEquals(listOf("Enter"), buttonsInOrder())
     }
@@ -167,7 +182,7 @@ class SecretRowsTest {
         store.put("ha", http, marker); page(c, s)
         assertEquals(SecretStates.State.Waiting, actions.state("ha", http))
         acks.acknowledge("other", http)                                  // another secret's OK on the same origin must survive
-        rule.onNodeWithText("Forget secret").performClick(); rule.waitForIdle()
+        clickLabel("Forget secret")
         see("Forget \"ha\"?"); rule.onNodeWithText("Forget").performClick(); rule.waitForIdle(); bump()
         assertFalse(store.has("ha", http)); assertFalse(acks.isAcknowledged("ha", http)); assertTrue(acks.isAcknowledged("other", http))
         assertNull(prompts.current.value)
@@ -177,7 +192,7 @@ class SecretRowsTest {
 
     @Test fun twoSecretsEachHaveTheirOwnRowAndOpenTheirOwnSheetWithNoPicker() {
         val c = cfg(doc(secrets = """["ha","k"]""")); page(c, allowed(c))
-        rule.onAllNodesWithText("Enter").assertCountEquals(2)
+        rule.onAllNodesWithText("Enter", useUnmergedTree = true).assertCountEquals(2)
         rule.onNodeWithContentDescription("Enter k for https://ha.example.com").performClick(); rule.waitForIdle()
         see("Enter \"k\""); none("Enter \"ha\"")
     }
@@ -188,12 +203,12 @@ class SecretRowsTest {
         val c = cfg(doc(origins = """["http://192.168.1.5"]""")); val s = allowed(c)
         store.put("ha", http, marker); acks.acknowledge("ha", http); page(c, s)
         val approvedBefore = s.approvedOrigins("w-1"); val entryBefore = s.entry("w-1")
-        rule.onNodeWithText("Forget secret").performClick(); rule.waitForIdle()
+        clickLabel("Forget secret")
         see("Forget \"ha\"?")
         see("The value is deleted from this phone. Every widget that sends it to http://192.168.1.5 stops updating until you enter it again. You'll also be asked again before it's sent unencrypted.")
         rule.onNodeWithText("Cancel").performClick(); rule.waitForIdle()
         assertTrue(store.has("ha", http)); assertTrue(acks.isAcknowledged("ha", http)); none("Forget \"ha\"?"); none("Secret forgotten.")
-        rule.onNodeWithText("Forget secret").performClick(); rule.waitForIdle()
+        clickLabel("Forget secret")
         rule.onNodeWithText("Forget").performClick(); rule.waitForIdle(); bump()
         assertFalse(store.has("ha", http)); assertFalse(acks.isAcknowledged("ha", http))
         see("Secret forgotten."); none("Undo")
@@ -209,7 +224,7 @@ class SecretRowsTest {
         val now = cfg(); page(now, s)
         seeIn("Not used now")
         rule.onNodeWithContentDescription("Forget secret old for https://ha.example.com. Can't be undone.").assertExists()
-        rule.onNodeWithText("Forget secret").performClick(); rule.waitForIdle()
+        clickLabel("Forget secret")
         rule.onNodeWithText("Forget").performClick(); rule.waitForIdle(); bump()
         assertFalse(store.has("old", https))
         rule.onAllNodesWithText("Forget secret").assertCountEquals(0)
@@ -219,7 +234,7 @@ class SecretRowsTest {
     @Test fun belowLevelSevenOrWithNoActionsASecretLineIsPlainTextWithNoButtons() {
         val c = cfg(); page(c, allowed(c), withActions = false)
         seeIn("Send the secret \"ha\" to ha.example.com")
-        none("Enter"); none("Not entered yet"); none("Replace"); none("Forget secret")
+        noneLabel("Enter"); none("Not entered yet"); noneLabel("Replace"); noneLabel("Forget secret")
     }
 
     // ---- the Allow sheet ----
@@ -237,7 +252,8 @@ class SecretRowsTest {
         rule.onAllNodes(hasContentDescription("Connect", substring = true)).assertCountEquals(1)
         rule.onAllNodesWithText("The value stays on this phone. It isn't written to your layout file.").assertCountEquals(2)
         see("This widget needs the secret \"ha\" for https://ha.example.com."); see("This widget needs the secret \"ha\" for https://api.example.com.")
-        rule.onAllNodes(hasContentDescription("Value for ha, password field, hidden")).assertCountEquals(2)
+        rule.onAllNodes(hasSetTextAction()).assertCountEquals(2)
+        rule.onAllNodesWithText("Value for \"ha\"", useUnmergedTree = true).assertCountEquals(2)
     }
 
     @Test fun allowStoresWhatWasTypedAndApprovesAndAnEmptyFieldStillApproves() {
@@ -405,5 +421,67 @@ class SecretRowsTest {
         page(c, allowed(c))
         assertEquals(0, count("isn't private"))
         assertEquals(0, count("local network"))
+    }
+
+
+    @Test fun aDetailLineKeepsTheBulletVisibleButDoesNotSpeakIt() {
+        page(cfg(), allowed(cfg()))
+        seeIn("Send the secret \"ha\" to ha.example.com")
+        // The leading "· " is visible but hidden from TalkBack, so it is not in the merged tree.
+        assertTrue("no spoken leading bullet", rule.onAllNodes(androidx.compose.ui.test.hasText("· Send", substring = true)).fetchSemanticsNodes().isEmpty())
+        rule.onNodeWithContentDescription("· Send the secret \"ha\" to ha.example.com").assertDoesNotExist()
+    }
+
+    @Test fun aReviewListRowIncludesTheHostAndSecretState() {
+        val c = cfg(); val s = allowed(c)
+        val row = ConsentUi.review(c, s.report(c), s.entries(), secretState = { n, o -> actions.state(n, o) }).allowed.single()
+        assertEquals(listOf("ha.example.com"), row.hosts)
+        assertEquals(listOf(SecretStates.State.Missing), row.secretStates.map { it.second })
+        assertTrue(row.secretStates.single().first.contains("ha.example.com"))
+        rule.setContent {
+            MaterialTheme {
+                ReviewScreen(ConsentUi.review(c, s.report(c), s.entries(), secretState = { n, o -> actions.state(n, o) }),
+                    onNeeds = {}, onOpen = {}, onDismiss = {})
+            }
+        }
+        seeIn("Example Co"); seeIn("ha.example.com"); seeIn("Not entered yet")
+        rule.onNodeWithContentDescription("Back").assertExists()
+    }
+
+    @Test fun afterForgetOrCancelFocusReturnsToTheRowNotTheBackControl() {
+        val c = cfg(); store.put("ha", https, marker); page(c, allowed(c))
+        // The secret row itself is a focus target (so the confirm can return here, not to Back).
+        val focusableRows = rule.onAllNodes(androidx.compose.ui.test.hasText("Send the secret", substring = true).or(
+            androidx.compose.ui.test.hasContentDescription("Send the secret", substring = true)
+        ), useUnmergedTree = true).fetchSemanticsNodes()
+        // Walk up: some ancestor of the line is focusable.
+        fun isFocusable(n: androidx.compose.ui.semantics.SemanticsNode) = n.config.contains(androidx.compose.ui.semantics.SemanticsProperties.Focused)
+        assertTrue("the secret row can take focus", focusableRows.any { n ->
+            var cur: androidx.compose.ui.semantics.SemanticsNode? = n
+            while (cur != null) { if (isFocusable(cur)) return@any true; cur = cur.parent }
+            false
+        })
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Forget secret", substring = true)).performClick(); rule.waitForIdle()
+        see("Forget \"ha\"?")
+        rule.onNodeWithText("Cancel").performClick(); rule.waitForIdle()
+        settleFocus()
+        none("Forget \"ha\"?")
+        seeLabel("Forget secret")
+        rule.onNodeWithContentDescription("Back").assertExists()
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Forget secret", substring = true)).performClick(); rule.waitForIdle()
+        rule.onNodeWithText("Forget").performClick(); rule.waitForIdle(); bump()
+        settleFocus()
+        see("Secret forgotten.")
+        see("Not entered yet")
+        rule.onNodeWithContentDescription("Back").assertExists()
+        none("Forget \"ha\"?")
+    }
+
+    @Test fun allowAnnouncesAllowed() {
+        var allowed = 0
+        sheet(cfg(), onAllow = { allowed++ })
+        rule.onNodeWithText("Allow").performClick(); rule.waitForIdle()
+        assertEquals(1, allowed)
+        rule.onNodeWithContentDescription("Allowed").assertExists()
     }
 }

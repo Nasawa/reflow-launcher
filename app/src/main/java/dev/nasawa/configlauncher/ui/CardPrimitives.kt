@@ -87,12 +87,20 @@ internal fun nodeSpoken(n: CardResolve.R): String = when (n) {
     else -> n.spoken.orEmpty()
 }
 
+/** True when [n] contains a tappable child (a button in a plain row, a tappable icon, a tappable nested group). */
+internal fun hasTappableDescendant(n: CardResolve.R): Boolean = when (n) {
+    is CardResolve.Group -> n.children.any { it.tap != null || hasTappableDescendant(it) }
+    else -> false
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Modifier.node(r: CardResolve.R, spoken: String? = null): Modifier {
     val env = LocalCardNodeEnv.current
     val tap = r.tap
     if (tap == null) {
+        // A non-tappable row must not clearAndSetSemantics, or a Refresh (etc.) inside it is swallowed and is not a TalkBack stop.
+        if (hasTappableDescendant(r)) return this
         return if (spoken == null) this.clearAndSetSemantics { }
         else this.clearAndSetSemantics { contentDescription = spoken }
     }

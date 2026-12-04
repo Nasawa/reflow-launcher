@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -182,6 +183,19 @@ class TitleBarRenderTest {
         }
         // With the A51 bar at 320 dp, most dates (including the widest) need the ▾-only rung.
         assertTrue("expected several ▾-only dates at 320 dp, got $arrowOnly of ${samples.size}", arrowOnly >= 20)
+    }
+
+    @Test fun aClockSlotIsSpokenOnce() {
+        rule.setContent { WithClock { TitleBarRow(bar, pages, 0, enabled = true, labelBackdrop = false, onFit = {}) {} } }
+        rule.waitForIdle()
+        val shown = rule.onAllNodes(isRoot().not()).fetchSemanticsNodes().filter { it.layoutInfo.isPlaced && it.boundsInRoot.width > 0 }
+        fun said(n: SemanticsNode) = n.config.getOrElseNullable(SemanticsProperties.ContentDescription) { null }.orEmpty().joinToString()
+        val clocks = shown.filter { said(it).matches(Regex("\\d\\d:\\d\\d")) }
+        assertEquals("one clock stop", 1, clocks.size)
+        val clock = clocks.single()
+        val text = clock.config.getOrNull(SemanticsProperties.Text)?.joinToString().orEmpty()
+        assertEquals("the visible time is not also in the merged Text, so TalkBack does not say it twice", "", text)
+        assertFalse(SemanticsActions.OnClick in clock.config)
     }
 
     /**
