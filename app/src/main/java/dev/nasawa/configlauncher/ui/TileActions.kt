@@ -47,7 +47,7 @@ fun MoveToDialog(r: ResolvedItem, pageIds: List<String>, grid: Grid, onMove: (St
         title = { Text(stringResource(R.string.move_to_title, Labels.clean(r.title))) },
         text = {
             Column {
-                Stepper(stringResource(R.string.move_to_page, page + 1, pageIds.size), page, pageIds.size) { page = it }
+                Stepper(ResourceLocale.string(androidx.compose.ui.platform.LocalContext.current, R.string.move_to_page, page + 1, pageIds.size), page, pageIds.size) { page = it }
                 Stepper(stringResource(R.string.move_to_row, y + 1), y, grid.rows) { y = it }
                 Stepper(stringResource(R.string.move_to_column, x + 1), x, grid.columns) { x = it }
             }

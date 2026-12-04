@@ -43,7 +43,7 @@ internal fun joinHostAndState(line: String, state: String?): String = if (state 
 private fun secondary() = MaterialTheme.colorScheme.onSurfaceVariant
 
 @Composable
-private fun whereText(w: ConsentUi.Where?) = w?.let { stringResource(R.string.review_row_where, it.page, it.w, it.h) }
+private fun whereText(w: ConsentUi.Where?) = w?.let { ResourceLocale.string(androidx.compose.ui.platform.LocalContext.current, R.string.review_row_where, it.page, it.w, it.h) }
 
 /** `in launcher.json · 10:42`, plus ` · says "Alex"` only when `author` is present (Q-C4). */
 @Composable

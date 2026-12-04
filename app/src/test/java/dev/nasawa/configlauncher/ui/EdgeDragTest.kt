@@ -69,7 +69,7 @@ class EdgeDragTest {
 
     private val root get() = compose.onRoot().fetchSemanticsNode().boundsInRoot
     private fun bounds(text: String) = compose.onAllNodes(hasText(text)).fetchSemanticsNodes().first().boundsInRoot
-    private fun pageShown(n: Int, of: Int) = compose.onAllNodes(androidx.compose.ui.test.hasContentDescription(app.getString(R.string.page_of, n, of)))
+    private fun pageShown(n: Int, of: Int) = compose.onAllNodes(androidx.compose.ui.test.hasContentDescription(ResourceLocale.string(app, R.string.page_of, n, of)))
         .fetchSemanticsNodes().isNotEmpty()
     private fun frames(ms: Long) { compose.mainClock.advanceTimeBy(ms); compose.waitForIdle() }
 

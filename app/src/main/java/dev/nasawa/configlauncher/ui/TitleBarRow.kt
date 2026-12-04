@@ -375,7 +375,7 @@ fun TitleBarRow(
     val locale: Locale = LocalConfiguration.current.locales[0] ?: Locale.ROOT
     val now = minuteClock()
     val i = current.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
-    val name = pages.getOrNull(i)?.let(PageList::title) ?: stringResource(R.string.page_untitled, i + 1)
+    val name = pages.getOrNull(i)?.let(PageList::title) ?: ResourceLocale.string(LocalContext.current, R.string.page_untitled, i + 1)
     val is24 = DateFormat.is24HourFormat(ctx)
     val timeDefault = remember(locale, is24) { DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, if (is24) "Hm" else "hma"), locale) }
     val dateDefault = remember(locale) { DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale) }
