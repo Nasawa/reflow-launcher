@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.dp
@@ -61,7 +62,7 @@ internal fun DockRail(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // TalkBack: rail head first (§1.5), then the page column (1), then dock items (2).
-        Box(Modifier.semantics { traversalIndex = 0f }) { head() }
+        Box(Modifier.homeTraversalGroup(HOME_TOP_BAR_TRAVERSAL)) { head() }
         HorizontalDivider(
             Modifier.padding(vertical = 6.dp).fillMaxWidth(),
             thickness = 1.dp,
@@ -71,7 +72,7 @@ internal fun DockRail(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .semantics { traversalIndex = 2f }
+                .homeTraversalGroup(HOME_DOCK_TRAVERSAL)
                 .onGloballyPositioned { drag.dockRect = it.boundsInRoot() },
             itemCount = items.size,
         ) { slotDp, iconDp, scrollable ->

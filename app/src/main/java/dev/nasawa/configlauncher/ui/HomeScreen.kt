@@ -550,7 +550,7 @@ fun HomeScreen(vm: HomeViewModel) {
             Column(if (topHalf != null) Modifier.fillMaxWidth().height(topHalf) else Modifier.fillMaxWidth().weight(1f)) {
                 // #75: the edit bar takes the top row's place at the same height, so the grid doesn't jump under the finger.
                 // §1.5 rail: Apps/Done and ⋮ move onto the rail head; the source note and "Editing layout" are omitted.
-                if (!railHead) Box(Modifier.fillMaxWidth().height(48.dp).semantics { isTraversalGroup = true; traversalIndex = 0f }, contentAlignment = Alignment.CenterStart) {
+                if (!railHead) Box(Modifier.fillMaxWidth().height(48.dp).homeTraversalGroup(HOME_TOP_BAR_TRAVERSAL), contentAlignment = Alignment.CenterStart) {
                 if (editing) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     // #182: on the wallpaper like Done, so white with the label shadow (and the scrim with Label backdrop on).
                     Box(Modifier.weight(1f)) { WallpaperText(stringResource(R.string.editing_layout), backdrop) }
@@ -645,7 +645,7 @@ fun HomeScreen(vm: HomeViewModel) {
                 // §6.1 notice row (#173 L1): the collapsed chips (the §17.4 count chip; the B-banner ▲ chip once built) at the
                 // end, the page label centred in the same row. A title bar keeps its own row, so the chips get one above it.
                 val chips: @Composable RowScope.() -> Unit = { ReviewCountChip(reviewCount, { reviewOpen = true }) }
-                ContentWidthBox(chromeContent, Modifier.semantics { isTraversalGroup = true; traversalIndex = 0f }) {
+                ContentWidthBox(chromeContent, Modifier.homeTraversalGroup(HOME_TOP_BAR_TRAVERSAL)) {
                     if (titleBar != null) {
                         if (countChip) NoticeRow(null, chips = chips)
                         TitleBarRow(titleBar, pages, pager.settledPage, enabled = drag.dragged == null, labelBackdrop = backdrop, pageColumnHeightDp = pageColH, onFit = { titleFit = it }) { pageList = true }
@@ -661,8 +661,10 @@ fun HomeScreen(vm: HomeViewModel) {
                     pager, Modifier.weight(1f).fillMaxWidth().keepPageWhenCollapsed()
                         // §1.4 "Open app list" and §1.3 "List pages" (≥ 2 pages) custom actions on the home grid.
                         // #424: the title bar (and the 48 dp chrome row) are traversalIndex 0, so TalkBack reaches them before the cards.
+                        .homeTraversalGroup(HOME_PAGER_TRAVERSAL)
+                        // #429: a traversal group, so grid items are ordered inside the page, after the top bar (0)
+                        // and before the dock (2). Nested card content indices stay inside the card.
                         .semantics {
-                            traversalIndex = 1f
                             customActions = listOfNotNull(
                                 CustomAccessibilityAction(openAppList) { drawerOpen = true; true },
                                 if (pages.size >= 2) CustomAccessibilityAction(listPages) { pageList = true; true } else null,
@@ -700,17 +702,19 @@ fun HomeScreen(vm: HomeViewModel) {
                 // Tabletop: skip the hinge; dots and dock sit at the bottom of the bottom half.
                 Spacer(if (topHalf != null) Modifier.weight(1f) else Modifier)
                 CompositionLocalProvider(LocalLabelBackdrop provides backdrop) {
-                if (pages.size > 1) ContentWidthBox(chromeContent) { PageDots(pages.size, pager.settledPage) }
+                if (pages.size > 1) ContentWidthBox(chromeContent, Modifier.homeTraversalGroup(HOME_PAGE_DOTS_TRAVERSAL)) { PageDots(pages.size, pager.settledPage) }
                 // ux.md §1.3: page label → page list → jump. Nothing is written.
                 if (pageList) PageListSheet(PageList.rows(pages, pager.settledPage), onPick = { i ->
                     pageList = false
                     if (i != pager.settledPage) scope.launch { if (ReducedMotion.on(ctx)) pager.scrollToPage(i) else pager.animateScrollToPage(i) }
                 }, onDismiss = { pageList = false })
                 }
-                if (!railHead) BottomDock(
-                    ui.layout.dock, vm.apps, drag, onOpen, onLong, a11y,
-                    contentWidthDp = chromeContent,
-                )
+                if (!railHead) Box(Modifier.homeTraversalGroup(HOME_DOCK_TRAVERSAL)) {
+                    BottomDock(
+                        ui.layout.dock, vm.apps, drag, onOpen, onLong, a11y,
+                        contentWidthDp = chromeContent,
+                    )
+                }
                 // §1.5: snackbars sit at the bottom of the page column (content-width on Medium/Expanded).
                 ContentWidthBox(chromeContent) {
                     ui.load.merge?.let { m ->
@@ -756,7 +760,7 @@ fun HomeScreen(vm: HomeViewModel) {
             if (useRail) {
                 Row(rootMod) {
                     HomeBody(
-                        Modifier.weight(1f).fillMaxHeight().semantics { traversalIndex = 1f },
+                        Modifier.weight(1f).fillMaxHeight().homeTraversalGroup(HOME_PAGER_TRAVERSAL),
                         railHead = true,
                     )
                     val hint = stringResource(R.string.a11y_open_drawer_hint)
@@ -1373,6 +1377,11 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                                     if (HomeGeometry.clipsCell(cellH)) Modifier.clipToBounds() else Modifier,
                                 ).then(
                                     if (editing) Modifier.border(1.dp, Color(0x29FFFFFF), RoundedCornerShape(8.dp)) else Modifier,
+                                ).then(
+                                    if (byCell[x to y] != null) Modifier.semantics {
+                                        isTraversalGroup = true
+                                        traversalIndex = gridTraversalIndex(x, y, grid.columns)
+                                    } else Modifier,
                                 ),
                                 contentAlignment = Alignment.TopCenter,
                             ) {
@@ -1432,7 +1441,8 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                 val (offX, offY) = HomeGeometry.widgetHostOffsetDp(p.w, p.h, cellWDp.value, cellHDp.value)
                 ConsentTile(
                     t, onReview = { onTile(t) },
-                    modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp),
+                    modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp)
+                        .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) },
                     onLongPress = { onWidgetLong(WidgetSheetFor(t, null)) },
                     actions = t.id?.let { elementActions(it, ElementKind.CONSENT_TILE) }.orEmpty(),
                 )
@@ -1446,7 +1456,8 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                     // #362 RW-2: the card renderer; `LiveCardTarget` stays for a card the renderer can't parse.
                     CardTile(
                         view, minOf(cellWDp.value, cellHDp.value),
-                        modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp),
+                        modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp)
+                            .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) },
                         pictures = cards.pictures,
                         onLongPress = { onWidgetLong(WidgetSheetFor(null, l)) }, onPermissions = { onPermissions(l.id) },
                         onReload = { cards.reload(l.id) }, onTap = { t, path -> cards.tap(l.id, t, path) }, appIcon = cards::appIcon,
@@ -1454,7 +1465,8 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                     )
                 } else LiveCardTarget(
                     l, onLongPress = { onWidgetLong(WidgetSheetFor(null, l)) }, onPermissions = { onPermissions(l.id) },
-                    modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp),
+                    modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp)
+                        .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) },
                     actions = elementActions(l.id, ElementKind.LIVE_CARD),
                 )
             }
@@ -1466,7 +1478,8 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                 val (hostW, hostH) = HomeGeometry.widgetHostSizeDp(p.w, p.h, cellWDp.value, cellHDp.value)
                 val (offX, offY) = HomeGeometry.widgetHostOffsetDp(p.w, p.h, cellWDp.value, cellHDp.value)
                 HostedWidgetCell(t, runtime, hostW, hostH, onLong = { onHostedLong(t) }, onTap = onHostedTap(t),
-                    modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp),
+                    modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp)
+                        .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) },
                     actions = elementActions(t.id, ElementKind.APP_WIDGET))
             }
             // #303 §16.7.2: in edit mode a widget or card is dragged by its whole span (on top, so the widget's own
@@ -1619,4 +1632,24 @@ private fun FolderIcon(r: ResolvedItem, apps: InstalledApps, sizeDp: Int = HomeG
 /** Which widget the long-press sheet is for: a consent [tile] or a [live] card (exactly one is set). */
 data class WidgetSheetFor(val tile: ConsentUi.Tile?, val live: ConsentUi.Live?) {
     val name: String get() = consentText(tile?.title ?: live?.title) ?: tile?.id ?: live?.id ?: ""
+}
+
+/**
+ * Row-major TalkBack order of one grid item (#429), counted from the reading start of its row: column [x] in LTR, and in
+ * RTL (where column 0 is on the right) the same column counted from the right. A spanning card or widget counts from its
+ * logical start column. Compose's geometry sort already reads a row right-to-left in RTL, but the final stable sort by
+ * traversalIndex overrides it, so every grid item carries its row-major index.
+ */
+internal fun gridTraversalIndex(x: Int, y: Int, columns: Int): Float = (y * columns + x).toFloat()
+
+/** #429: chrome traversal groups. Top bar first, then the pager, page dots, then the dock last. */
+internal const val HOME_TOP_BAR_TRAVERSAL = 0f
+internal const val HOME_PAGER_TRAVERSAL = 1f
+internal const val HOME_PAGE_DOTS_TRAVERSAL = 1.5f
+internal const val HOME_DOCK_TRAVERSAL = 2f
+
+/** Marks a home chrome region as one TalkBack traversal group at [index]. */
+internal fun Modifier.homeTraversalGroup(index: Float): Modifier = this.semantics {
+    isTraversalGroup = true
+    traversalIndex = index
 }
