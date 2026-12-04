@@ -102,8 +102,9 @@ fun ReviewCountChip(count: Int, onClick: () -> Unit, modifier: Modifier = Modifi
 // ---- Review list `Widget permissions` (§17.4) ----
 
 @Composable
-private fun FullScreen(title: String, onDismiss: () -> Unit, snack: @Composable () -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
+private fun FullScreen(title: String, onDismiss: () -> Unit, snack: @Composable () -> Unit = {}, dialogViewSink: Array<android.view.View?>? = null, content: @Composable ColumnScope.() -> Unit) {
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
+        dialogViewSink?.let { sink -> sink[0] = LocalView.current }
         Surface(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().systemBarsPadding()) {
             Column(Modifier.fillMaxSize()) {
@@ -266,17 +267,22 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
     var entering by remember { mutableStateOf<SecretEntry.Request?>(null) }
     var forgetting by remember { mutableStateOf<Pair<String, String>?>(null) }
     var restoreFocus by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // Bumped on each Forget/Cancel so the restore effect is not cancelled by clearing its own key.
+    var restoreTick by remember { mutableStateOf(0) }
     val rowFocus = remember { mutableMapOf<Pair<String, String>, FocusRequester>() }
+    val rowSemantics = remember { mutableMapOf<Pair<String, String>, SemanticsIdHolder>() }
     fun focusOf(key: Pair<String, String>) = rowFocus.getOrPut(key) { FocusRequester() }
+    fun semanticsOf(key: Pair<String, String>) = rowSemantics.getOrPut(key) { SemanticsIdHolder() }
     fun askForget(key: Pair<String, String>) {
         // Focus the row first so closing the confirm (Cancel or Forget) lands back here, not on Back.
         runCatching { focusOf(key).requestFocus() }
         forgetting = key
     }
     val rows = secrets?.takeIf { it.enabled }
+    val dialogView = remember { arrayOfNulls<android.view.View>(1) }
     FullScreen(title, onDismiss, snack = {
         snack?.let { ConsentSnackbar(it, onUndo) } ?: notice?.let { NoticeSnack(it) }
-    }) {
+    }, dialogViewSink = dialogView) {
         whereText(d.where)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = secondary()) }
         d.changed?.let { Text(withAuthor(stringResource(R.string.detail_changed_file, consentTime(it)), d.author), style = MaterialTheme.typography.bodySmall, color = secondary()) }
 
@@ -285,7 +291,7 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
             val key = if (l.kind == Line.Kind.Secret) l.arg.orEmpty() to l.origin.orEmpty() else null
             val state = key?.let { d.secrets[it] }
             Column(Modifier.padding(vertical = 4.dp).then(if (key != null) Modifier.focusRequester(focusOf(key)).focusable() else Modifier)) {
-                Column(Modifier.semantics(mergeDescendants = true) {}) {
+                Column(Modifier.semantics(mergeDescendants = true) {}.then(if (key != null) Modifier.semanticsId(semanticsOf(key)) else Modifier)) {
                     val spoken = lineText(l, appLabel)
                     Row {
                         Text("· ", Modifier.clearAndSetSemantics { })
@@ -313,8 +319,12 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
             Section(stringResource(R.string.detail_approved))
             d.approved.forEach { (l, notUsed) ->
                 val key = if (l.kind == Line.Kind.Secret) l.arg.orEmpty() to l.origin.orEmpty() else null
-                Column(Modifier.padding(vertical = 2.dp).then(if (key != null) Modifier.focusRequester(focusOf(key)).focusable() else Modifier)) {
-                    Column(Modifier.semantics(mergeDescendants = true) {}) {
+                // #428: a secret the file still declares is restored to its row under "This widget can"; only a stored secret
+                // the file no longer declares (forgotten from this section) gets the restore target here, so one key never
+                // has two holders.
+                val approvedKey = key?.takeIf { notUsed && (d.secrets[it] ?: SecretStates.State.Missing) != SecretStates.State.Missing }
+                Column(Modifier.padding(vertical = 2.dp).then(if (approvedKey != null) Modifier.focusRequester(focusOf(approvedKey)).focusable() else Modifier)) {
+                    Column(Modifier.semantics(mergeDescendants = true) {}.then(if (approvedKey != null) Modifier.semanticsId(semanticsOf(approvedKey)) else Modifier)) {
                         val spoken = lineText(l, appLabel)
                         Row {
                             Text("· ", style = MaterialTheme.typography.bodySmall, modifier = Modifier.clearAndSetSemantics { })
@@ -373,20 +383,29 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
             // No Undo (the value is gone) and no History row (the value is shared across widgets).
             onSnack(ConsentSnack(res.getString(R.string.secret_forget_snack), null, SHORT_SNACK_MS, d.id))
             restoreFocus = name to origin
+            restoreTick++
         }, onCancel = {
             forgetting = null
             restoreFocus = name to origin
+            restoreTick++
         })
     }
-    val view = LocalView.current
-    LaunchedEffect(restoreFocus) {
+    // Captured inside FullScreen's Dialog so accessibility focus is requested on the dialog window, not the activity.
+    LaunchedEffect(restoreTick) {
+        if (restoreTick == 0) return@LaunchedEffect
         val key = restoreFocus ?: return@LaunchedEffect
-        restoreFocus = null
-        // The confirm dialog's dismissal moves focus to FullScreen's first button (Back). Wait until that
-        // window has settled, then put focus back on the row.
-        androidx.compose.runtime.withFrameNanos { }
-        androidx.compose.runtime.withFrameNanos { }
-        view.post { runCatching { focusOf(key).requestFocus() } }
+        // #428: the confirm dialog's dismissal moves TalkBack to FullScreen's Back. Input focus (FocusRequester)
+        // does not move TalkBack, and clearing this effect's key would cancel it before it ran. Request
+        // accessibility focus on the secret row for a few frames so a later window-dismiss reset cannot win.
+        repeat(6) {
+            androidx.compose.runtime.withFrameNanos { }
+            runCatching { focusOf(key).requestFocus() }
+            val holder = semanticsOf(key)
+            val targetView = holder.view ?: dialogView[0]
+            if (targetView != null) {
+                requestAccessibilityFocus(targetView, holder.id)
+            }
+        }
     }
     if (confirmForget) ForgetDialog(title, onForget = {
         confirmForget = false

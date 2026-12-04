@@ -47,7 +47,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.editableText
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.inputText
-import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
@@ -98,8 +97,10 @@ fun SecretField(state: TextFieldState, name: String, modifier: Modifier = Modifi
             state = state,
             modifier = modifier.fillMaxWidth().semantics {
                 // The accessibility tree gets dots, never the typed text (the field's own semantics hold the real one).
+                // #427: do not set SemanticsProperties.Text. Compose reports EditText only while EditableText is present
+                // and Text is absent; a Text property makes the node a TextView, so TalkBack skips "edit box".
                 val dots = AnnotatedString(MASK_CHAR.toString().repeat(state.text.length))
-                editableText = dots; text = dots; inputText = dots
+                editableText = dots; inputText = dots
                 // TalkBack reads "Error: …" and the sentence is the same one the supporting text shows (never the value).
                 if (isError && supporting != null) error(supporting)
             },
