@@ -24,6 +24,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -467,40 +469,136 @@ class SecretRowsTest {
         none("Not entered yet")
     }
 
+    private fun a11yInfo(n: androidx.compose.ui.semantics.SemanticsNode): android.view.accessibility.AccessibilityNodeInfo {
+        val v = n.root as View
+        return v.accessibilityNodeProvider!!.createAccessibilityNodeInfo(n.id)!!
+    }
+
+    private fun secretRowNode(): androidx.compose.ui.semantics.SemanticsNode {
+        val nodes = rule.onAllNodes(
+            androidx.compose.ui.test.hasText("Send the secret", substring = true) or
+                androidx.compose.ui.test.hasContentDescription("Send the secret", substring = true),
+            useUnmergedTree = true,
+        ).fetchSemanticsNodes()
+        return nodes.firstOrNull { it.config.isMergingSemanticsOfDescendants }
+            ?: nodes.firstOrNull { n ->
+                var cur: androidx.compose.ui.semantics.SemanticsNode? = n.parent
+                while (cur != null) {
+                    if (cur.config.isMergingSemanticsOfDescendants) return cur
+                    cur = cur.parent
+                }
+                false
+            }
+            ?: nodes.first()
+    }
+
+    private fun backNode(): androidx.compose.ui.semantics.SemanticsNode =
+        rule.onNodeWithContentDescription("Back", useUnmergedTree = true).fetchSemanticsNode()
+
+    /** Put TalkBack-style focus on Back, as the confirm dialog's dismissal does on a device. */
+    private fun focusBackForAccessibility() {
+        val back = backNode()
+        val v = back.root as View
+        assertTrue(v.accessibilityNodeProvider!!.performAction(back.id, android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null))
+    }
+
+    private fun assertAccessibilityFocusOnTheSecretRow(when_: String) {
+        val rowNode = secretRowNode()
+        val row = a11yInfo(rowNode)
+        val back = a11yInfo(backNode())
+        assertTrue("$when_: secret row is accessibility-focused", row.isAccessibilityFocused)
+        assertFalse("$when_: Back is not accessibility-focused", back.isAccessibilityFocused)
+    }
+
     @Test fun afterForgetOrCancelFocusReturnsToTheRowNotTheBackControl() {
+        val am = ctx.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager
+        Shadows.shadowOf(am).setEnabled(true)
+        Shadows.shadowOf(am).setTouchExplorationEnabled(true)
+
         val c = cfg(); store.put("ha", https, marker); page(c, allowed(c))
-        // The secret row itself is a focus target (so the confirm can return here, not to Back).
-        val focusableRows = rule.onAllNodes(androidx.compose.ui.test.hasText("Send the secret", substring = true).or(
-            androidx.compose.ui.test.hasContentDescription("Send the secret", substring = true)
-        ), useUnmergedTree = true).fetchSemanticsNodes()
-        // Walk up: some ancestor of the line is focusable.
-        fun isFocusable(n: androidx.compose.ui.semantics.SemanticsNode) = n.config.contains(androidx.compose.ui.semantics.SemanticsProperties.Focused)
-        assertTrue("the secret row can take focus", focusableRows.any { n ->
-            var cur: androidx.compose.ui.semantics.SemanticsNode? = n
-            while (cur != null) { if (isFocusable(cur)) return@any true; cur = cur.parent }
-            false
-        })
         rule.onNode(androidx.compose.ui.test.hasContentDescription("Forget secret", substring = true)).performClick(); rule.waitForIdle()
         see("Forget \"ha\"?")
-        rule.onNodeWithText("Cancel").performClick(); rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithText("Cancel").performClick()
+        rule.mainClock.advanceTimeByFrame()
+        // The confirm's dismissal puts TalkBack on Back on a device. Do that before the restore frames.
+        focusBackForAccessibility()
         settleFocus()
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
         none("Forget \"ha\"?")
-        seeLabel("Forget secret")
-        rule.onNodeWithContentDescription("Back").assertExists()
+        assertAccessibilityFocusOnTheSecretRow("after Cancel")
+
         rule.onNode(androidx.compose.ui.test.hasContentDescription("Forget secret", substring = true)).performClick(); rule.waitForIdle()
-        rule.onNodeWithText("Forget").performClick(); rule.waitForIdle(); bump()
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithText("Forget").performClick()
+        rule.mainClock.advanceTimeByFrame()
+        focusBackForAccessibility()
         settleFocus()
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle(); bump()
         see("Secret forgotten.")
-        see("Not entered yet")
-        rule.onNodeWithContentDescription("Back").assertExists()
-        none("Forget \"ha\"?")
+        assertAccessibilityFocusOnTheSecretRow("after Forget")
     }
 
     @Test fun allowAnnouncesAllowed() {
+        val am = ctx.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager
+        Shadows.shadowOf(am).setEnabled(true)
         var allowed = 0
         sheet(cfg(), onAllow = { allowed++ })
         rule.onNodeWithText("Allow").performClick(); rule.waitForIdle()
         assertEquals(1, allowed)
         rule.onNodeWithContentDescription("Allowed").assertExists()
+        // Grace #426 nit 3: also pin the announceForAccessibility call, which is what still speaks when the sheet closes.
+        val announced = Shadows.shadowOf(am).sentAccessibilityEvents.filter { it.eventType == android.view.accessibility.AccessibilityEvent.TYPE_ANNOUNCEMENT }
+            .map { it.text.joinToString(" ") }
+        assertEquals(listOf("Allowed"), announced)
+    }
+
+    @Test fun afterForgettingAnUnusedApprovedSecretFocusGoesToTheSectionHeadingNotBack() {
+        val am = ctx.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager
+        Shadows.shadowOf(am).setEnabled(true)
+        Shadows.shadowOf(am).setTouchExplorationEnabled(true)
+
+        val s = consent(); val v1 = cfg(doc(secrets = """["ha","old"]""")); s.settle(v1); s.allow("w-1", s.report(v1).single().lines, v1)
+        store.put("old", https, marker)
+        val now = cfg(); page(now, s)
+        rule.onNode(hasContentDescription("Forget secret", substring = true)).performClick(); rule.waitForIdle()
+        see("Forget \"old\"?")
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithText("Forget").performClick()
+        rule.mainClock.advanceTimeByFrame()
+        focusBackForAccessibility()
+        settleFocus()
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle(); bump()
+        see("Secret forgotten.")
+        seeIn("Not used now")
+        val heading = rule.onNodeWithText("Approved on this phone:", useUnmergedTree = true).fetchSemanticsNode()
+        assertTrue("Approved heading is accessibility-focused", a11yInfo(heading).isAccessibilityFocused)
+        assertFalse("Back is not accessibility-focused", a11yInfo(backNode()).isAccessibilityFocused)
+    }
+
+    @Test fun semanticsIdHolderClearsWhenTheNodeLeavesTheTree() {
+        var show by mutableStateOf(true)
+        val holder = SemanticsIdHolder()
+        rule.setContent {
+            MaterialTheme {
+                if (show) Box(Modifier.size(8.dp).semanticsId(holder).semantics { contentDescription = "held" })
+                else Box(Modifier.size(8.dp))
+            }
+        }
+        rule.waitForIdle()
+        assertTrue("id was captured", holder.id >= 0)
+        rule.runOnIdle { show = false }
+        rule.waitForIdle()
+        assertEquals("a detached node clears the id so restore cannot no-op on a stale id", -1, holder.id)
+    }
+
+    @Test fun requestAccessibilityFocusIsFalseWhenTheIdIsMissing() {
+        rule.setContent { MaterialTheme { Box(Modifier.size(8.dp).semantics { contentDescription = "x" }) } }
+        rule.waitForIdle()
+        val v = rule.onNodeWithContentDescription("x").fetchSemanticsNode().root as View
+        assertFalse(requestAccessibilityFocus(v, -1))
     }
 }

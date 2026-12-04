@@ -86,6 +86,16 @@ class SecretSheetsTest {
         rule.onNodeWithText("Value for \"ha\"", useUnmergedTree = true).assertIsDisplayed()
         val node = rule.onNode(hasSetTextAction()).fetchSemanticsNode()
         assertTrue("the field is a password Edit box", node.config.contains(SemanticsProperties.Password))
+        // #427: Compose picks the node's class from its unmerged config: EditableText makes it an EditText, and a Text
+        // property after it overrides that to TextView. The field sets only the masked EditableText / InputText, so the
+        // accessibility node stays an editable password EditText (TalkBack's "edit box").
+        val info = (node.root as android.view.View).accessibilityNodeProvider!!.createAccessibilityNodeInfo(node.id)!!
+        assertEquals("android.widget.EditText", info.className?.toString())
+        assertTrue("password", info.isPassword)
+        assertTrue("editable", info.isEditable)
+        val unmerged = node.javaClass.methods.first { it.name.startsWith("getUnmergedConfig") }.invoke(node) as androidx.compose.ui.semantics.SemanticsConfiguration
+        assertFalse("no Text property on the field's own config", unmerged.contains(SemanticsProperties.Text))
+        assertTrue("the masked value is the EditableText", unmerged.contains(SemanticsProperties.EditableText))
         val desc = node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString().orEmpty()
         assertFalse("no second copy of the label via contentDescription", "Value for ha, password field, hidden" in desc)
         assertFalse("contentDescription does not repeat the visible label", "Value for \"ha\"" in desc)
