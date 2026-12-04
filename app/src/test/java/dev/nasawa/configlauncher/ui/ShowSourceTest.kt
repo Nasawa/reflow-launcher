@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
@@ -75,15 +76,20 @@ class ShowSourceTest {
         return noteShown()
     }
 
+    private fun more() = hasContentDescription(app.getString(R.string.drawer_menu))
     private fun bounds(text: String): Rect {
         compose.waitForIdle()
         return compose.onAllNodes(hasText(text)).fetchSemanticsNodes().first().boundsInRoot
+    }
+    private fun dotsBounds(): Rect {
+        compose.waitForIdle()
+        return compose.onAllNodes(more()).fetchSemanticsNodes().first().boundsInRoot
     }
 
     /** Opens ⋮ unless it's already open (a checkbox item leaves the menu open, like Label backdrop). */
     private fun openMenu() {
         compose.waitForIdle()
-        if (compose.onAllNodes(hasText(item)).fetchSemanticsNodes().isEmpty()) compose.onAllNodes(hasText("⋮")).onFirst().performClick()
+        if (compose.onAllNodes(hasText(item)).fetchSemanticsNodes().isEmpty()) compose.onAllNodes(more()).onFirst().performClick()
         compose.waitForIdle()
     }
     private fun toggle() { openMenu(); compose.onNode(hasText(item)).performClick(); compose.waitForIdle() }
@@ -99,11 +105,11 @@ class ShowSourceTest {
     }
 
     @Test fun offHidesTheNoteKeepsTheRowAndOnBringsItBack() {
-        val apps = bounds(app.getString(R.string.apps)); val dots = bounds("⋮")
+        val apps = bounds(app.getString(R.string.apps)); val dots = dotsBounds()
         toggle()
         assertFalse("off: no note in the tree", noteShown())
         assertEquals("Apps doesn't move", apps, bounds(app.getString(R.string.apps)))
-        assertEquals("⋮ doesn't move", dots, bounds("⋮"))
+        assertEquals("⋮ doesn't move", dots, dotsBounds())
         openMenu()
         compose.onNode(checkbox(ToggleableState.Off)).assertExists()
         toggle()

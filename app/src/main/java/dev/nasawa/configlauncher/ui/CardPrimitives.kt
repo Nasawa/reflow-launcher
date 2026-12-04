@@ -74,12 +74,13 @@ internal class CardNodeEnv(
 internal val LocalCardNodeEnv = compositionLocalOf<CardNodeEnv> { error("no CardNodeEnv") }
 
 /**
- * Visible spoken text of a list after layout: every drawn row, then [more] (`card_more_a11y`) when the list is
- * truncated. Hidden rows are omitted. A list that fits (or is empty) keeps its resolve-time [CardResolve.ListR.spoken].
+ * Visible spoken text of a list after layout: the [CardResolve.ListR.spokenList] heading (full item count),
+ * every drawn row, then [more] (`card_more_a11y`) when the list is truncated. Hidden rows are omitted.
+ * A list that fits (or is empty) keeps its resolve-time [CardResolve.ListR.spoken].
  */
 internal fun visibleListSpoken(r: CardResolve.ListR, show: Int, more: String?): String {
     if (r.rows.isEmpty() || show >= r.rows.size) return r.spoken
-    return (r.rows.take(show).map { it.spoken } + listOfNotNull(more)).joinToString(". ")
+    return (listOf(r.spokenList) + r.rows.take(show).map { it.spoken } + listOfNotNull(more)).joinToString(". ")
 }
 
 /** Filled by [ListView] with [visibleListSpoken] so the content region can name only the rows that are on screen. */
@@ -101,12 +102,20 @@ internal fun nodeSpoken(n: CardResolve.R): String = when (n) {
     else -> n.spoken.orEmpty()
 }
 
+/** True when [n] contains a tappable child (a button in a plain row, a tappable icon, a tappable nested group). */
+internal fun hasTappableDescendant(n: CardResolve.R): Boolean = when (n) {
+    is CardResolve.Group -> n.children.any { it.tap != null || hasTappableDescendant(it) }
+    else -> false
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Modifier.node(r: CardResolve.R, spoken: String? = null): Modifier {
     val env = LocalCardNodeEnv.current
     val tap = r.tap
     if (tap == null) {
+        // A non-tappable row must not clearAndSetSemantics, or a Refresh (etc.) inside it is swallowed and is not a TalkBack stop.
+        if (hasTappableDescendant(r)) return this
         return if (spoken == null) this.clearAndSetSemantics { }
         else this.clearAndSetSemantics { contentDescription = spoken }
     }
@@ -261,7 +270,7 @@ private fun ListView(r: CardResolve.ListR) {
         LaunchedEffect(r.path, visible) { holder?.set(r.path, visible) }
         // #419: a non-tappable list is spoken by the content region (or replaced by the `summary`), so it adds no
         // spoken node of its own; otherwise merging the region would read the list twice. A tappable list is its own
-        // stop and uses the same visible (drawn rows + `card_more_a11y`) phrase.
+        // stop and uses the same visible (heading + drawn rows + `card_more_a11y`) phrase.
         Column(Modifier.node(r, spoken = if (r.tap != null) visible else null)) {
             r.label?.let { Text(it, style = capStyle, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             if (total == 0) {

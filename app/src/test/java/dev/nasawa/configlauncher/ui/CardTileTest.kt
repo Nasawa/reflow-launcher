@@ -214,6 +214,19 @@ class CardTileTest {
         assertTrue(taps[0].second, taps[0].second.startsWith("layouts.4x3["))
     }
 
+    @Test fun aButtonInANonTappableRowIsItsOwnTalkBackStop() {
+        val taps = mutableListOf<Pair<CardSpec.Tap, String>>()
+        show(view(example, exampleData), 304f, 228f, 76f, onTap = { t, p -> taps += t to p })
+        // The example card's Refresh sits in a plain (non-tappable) row with a progress and a tappable icon.
+        // The merged tree must keep Refresh as its own actionable stop, not swallow it into the row.
+        val refresh = rule.onNodeWithContentDescription("Refresh, button").fetchSemanticsNode()
+        assertNotNull(refresh.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick))
+        assertEquals(androidx.compose.ui.semantics.Role.Button, refresh.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Role))
+        rule.onNodeWithContentDescription("Refresh, button").performClick()
+        assertEquals(1, taps.size)
+        assertEquals(CardSpec.Tap.Reload, taps[0].first)
+    }
+
     // ---- pictures, surface, scrim, overflow
 
     private fun solid(c: Color, size: Int = 10): ImageBitmap {
@@ -439,12 +452,19 @@ class CardTileTest {
         ).jsonObject
         show(view(el, """{"queue":["alpha","beta","gamma"]}"""), 304f, 228f, 76f)
         // The merged content region is the TalkBack stop; hidden rows must not appear there.
+        // The heading keeps the full count even when only some rows are drawn.
         val said = rule.onAllNodes(hasContentDescription("", substring = true))
             .fetchSemanticsNodes()
             .mapNotNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString() }
             .single { "alpha" in it && "more item" in it }
+        assertTrue("heading with full count in $said", "Queue, list, 3 items" in said)
         assertTrue("drawn row in $said", "alpha" in said)
         assertTrue("more phrase in $said", "2 more items" in said)
+        assertTrue(
+            "heading, then drawn rows, then more, in $said",
+            said.indexOf("Queue, list, 3 items") < said.indexOf("alpha") &&
+                said.indexOf("alpha") < said.indexOf("2 more items"),
+        )
         assertFalse("hidden beta was spoken in $said", "beta" in said)
         assertFalse("hidden gamma was spoken in $said", "gamma" in said)
     }

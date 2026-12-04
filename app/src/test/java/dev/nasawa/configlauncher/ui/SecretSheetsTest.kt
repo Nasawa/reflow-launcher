@@ -81,11 +81,14 @@ class SecretSheetsTest {
         rule.onNodeWithText("For https://ha.example.com, used by \"Example Co\".").assertIsDisplayed()
     }
 
-    @Test fun talkBackReadsTheFieldAsAHiddenPasswordField() {
+    @Test fun talkBackReadsTheFieldAsAnEditBoxWithASingleLabel() {
         setSheet()
-        rule.onNodeWithContentDescription("Value for ha, password field, hidden").assertIsDisplayed()
+        rule.onNodeWithText("Value for \"ha\"", useUnmergedTree = true).assertIsDisplayed()
         val node = rule.onNode(hasSetTextAction()).fetchSemanticsNode()
-        assertTrue(node.config.contains(SemanticsProperties.Password))
+        assertTrue("the field is a password Edit box", node.config.contains(SemanticsProperties.Password))
+        val desc = node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString().orEmpty()
+        assertFalse("no second copy of the label via contentDescription", "Value for ha, password field, hidden" in desc)
+        assertFalse("contentDescription does not repeat the visible label", "Value for \"ha\"" in desc)
         // The sheet's pane title is the spoken heading.
         val pane = rule.onNode(SemanticsMatcher("pane title") { it.config.getOrNull(SemanticsProperties.PaneTitle) == "Enter ha, for https://ha.example.com" })
         pane.assertExists()

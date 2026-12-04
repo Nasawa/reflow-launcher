@@ -294,6 +294,8 @@ fun ConsentSheet(prompt: ConsentUi.Prompt, appLabel: (String) -> String, onAllow
         // #158 review: no approving through an overlay. The sheet's window drops touches while another window covers
         // it, and Allow also ignores a press flagged as partly obscured (Android 10/11 don't block pass-through touches).
         val view = androidx.compose.ui.platform.LocalView.current
+        val allowedSaid = stringResource(R.string.detail_status_allowed)
+        var confirmed by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
         androidx.compose.runtime.DisposableEffect(view) {
             val was = view.filterTouchesWhenObscured
             view.filterTouchesWhenObscured = true
@@ -323,11 +325,18 @@ fun ConsentSheet(prompt: ConsentUi.Prompt, appLabel: (String) -> String, onAllow
                 var obscured by remember { androidx.compose.runtime.mutableStateOf(false) }
                 Button({
                     if (!obscured) {
-                        if (secrets == null || keys.isEmpty()) onAllow()
+                        fun allowed() {
+                            // #422: confirm the grant. announceForAccessibility still speaks if the sheet unmounts on onAllow();
+                            // the live region covers tests and a frame where the sheet is still up.
+                            confirmed = true
+                            view.announceForAccessibility(allowedSaid)
+                            onAllow()
+                        }
+                        if (secrets == null || keys.isEmpty()) allowed()
                         else {
                             // All or nothing: a value that fails a rule stores none, and `Allow` waits until it is fixed or emptied. An empty field is no error.
                             val bad = secrets.saveTyped(keys.associateWith { fields.getValue(it).text })
-                            if (bad.isEmpty()) { fields.values.forEach { it.clearText() }; onAllow() } else errors = bad
+                            if (bad.isEmpty()) { fields.values.forEach { it.clearText() }; allowed() } else errors = bad
                         }
                     }
                 }, Modifier.pointerInteropFilter { ev ->
@@ -335,6 +344,7 @@ fun ConsentSheet(prompt: ConsentUi.Prompt, appLabel: (String) -> String, onAllow
                     false
                 }) { Text(stringResource(R.string.consent_allow)) }
             }
+            if (confirmed) Box(Modifier.size(1.dp).semantics { liveRegion = LiveRegionMode.Polite; contentDescription = allowedSaid })
         }
     }
     // After the first frame so the requester is attached; a timed delay fails in touch mode (#380, as LinkConfirmSheet).

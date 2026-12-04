@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -445,7 +446,9 @@ fun TitleBarRow(
             Modifier
                 .then(if (button) Modifier.height(48.dp) else Modifier)
                 .then(if (button) Modifier.clickable(enabled = enabled, onClickLabel = hint, role = Role.Button, onClick = onOpen) else Modifier)
-                .semantics(mergeDescendants = true) { contentDescription = said },
+                // #424: a contentDescription plus the visible Text was spoken twice (`21:31, 21:31`). Buttons keep merge so the ▾ stays in the same stop.
+                .then(if (button) Modifier.semantics(mergeDescendants = true) { contentDescription = said }
+                      else Modifier.clearAndSetSemantics { contentDescription = said }),
             contentAlignment = if (hidden) androidx.compose.ui.Alignment.Center else androidx.compose.ui.Alignment.CenterStart,
         ) {
             if (!button) Text(text, style = style, textAlign = TitleBarLayout.textAlignOf(align), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
