@@ -219,10 +219,10 @@ class CardTileTest {
         show(view(example, exampleData), 304f, 228f, 76f, onTap = { t, p -> taps += t to p })
         // The example card's Refresh sits in a plain (non-tappable) row with a progress and a tappable icon.
         // The merged tree must keep Refresh as its own actionable stop, not swallow it into the row.
-        val refresh = rule.onNodeWithContentDescription("Refresh, button").fetchSemanticsNode()
+        val refresh = rule.onNodeWithContentDescription("Reload data").fetchSemanticsNode()
         assertNotNull(refresh.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick))
         assertEquals(androidx.compose.ui.semantics.Role.Button, refresh.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Role))
-        rule.onNodeWithContentDescription("Refresh, button").performClick()
+        rule.onNodeWithContentDescription("Reload data").performClick()
         assertEquals(1, taps.size)
         assertEquals(CardSpec.Tap.Reload, taps[0].first)
     }

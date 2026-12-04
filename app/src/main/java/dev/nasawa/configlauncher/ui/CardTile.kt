@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
@@ -103,17 +104,22 @@ internal fun secretStatusText(s: dev.nasawa.configlauncher.consent.SecretStates.
 /** The span under the declared `minSpan` (ux.md §16.5, §17.10): amber outline and ▲, TalkBack `, size may be wrong`. */
 internal fun CardSpec.Spec.belowMinSpan(): Boolean = minSpan?.let { (mw, mh) -> w < mw || h < mh } == true
 
-private fun words(res: android.content.res.Resources) = object : CardResolve.Words {
-    override fun button(label: String) = res.getString(R.string.card_button_a11y, label)
+private fun words(ctx: android.content.Context) = object : CardResolve.Words {
+    override fun button(label: String) = ctx.getString(R.string.card_button_a11y, label)
+    override fun reload() = ctx.getString(R.string.reload_action_a11y)
+    override fun openLink(host: String?) =
+        if (host.isNullOrBlank()) ctx.getString(R.string.link_open_fallback_a11y)
+        else ctx.getString(R.string.link_open_a11y, host)
     override fun list(label: String?, count: Int): String {
-        val items = res.getQuantityString(R.plurals.card_list_items, count, count)
-        return if (label == null) res.getString(R.string.card_list_a11y_unlabelled, items) else res.getString(R.string.card_list_a11y, label, items)
+        val items = ResourceLocale.quantity(ctx, R.plurals.card_list_items, count)
+        return if (label == null) ctx.getString(R.string.card_list_a11y_unlabelled, items) else ctx.getString(R.string.card_list_a11y, label, items)
     }
     override fun percent(label: String?, percent: Int) =
-        if (label == null) res.getString(R.string.card_percent_a11y_unlabelled, percent) else res.getString(R.string.card_percent_a11y, label, percent)
-    override fun more(n: Int) = res.getQuantityString(R.plurals.card_more_a11y, n, n)
-    override fun hidden(label: String) = res.getString(R.string.card_hidden_a11y, label)
-    override fun nothing() = res.getString(R.string.card_list_empty)
+        if (label == null) ResourceLocale.string(ctx, R.string.card_percent_a11y_unlabelled, percent)
+        else ResourceLocale.string(ctx, R.string.card_percent_a11y, label, percent)
+    override fun more(n: Int) = ResourceLocale.quantity(ctx, R.plurals.card_more_a11y, n)
+    override fun hidden(label: String) = ctx.getString(R.string.card_hidden_a11y, label)
+    override fun nothing() = ctx.getString(R.string.card_list_empty)
 }
 
 /**
@@ -138,6 +144,7 @@ fun CardTile(
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val res = LocalResources.current
+    val context = LocalContext.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val k = CardSizing.k(cellDp.toDouble())
     val metrics = remember(k, spec.w, spec.h, density.fontScale) { CardMetrics(k, CardSizing.width(spec.w), CardSizing.tall(spec.h), density.fontScale, spec.w, spec.h) }
@@ -156,7 +163,7 @@ fun CardTile(
     val cue = spec.belowMinSpan()
     val said = stringResource(R.string.card_a11y, name) + (if (cue) stringResource(R.string.hosted_size_cue_a11y) else "")
     val layout = CardResolve.chooseLayout(spec.layouts, spec.w, spec.h)
-    val resolved = remember(spec, view.env, layout) { layout?.let { CardResolve.nodes(spec, it.nodes, view.env, words(res)) }.orEmpty() }
+    val resolved = remember(spec, view.env, layout) { layout?.let { CardResolve.nodes(spec, it.nodes, view.env, words(context)) }.orEmpty() }
     val summary = spec.summary?.let { Bindings.expand(it, view.env) }?.takeIf { !it.empty && it.text.isNotBlank() }?.text
     val dropped = remember { mutableStateMapOf<String, Boolean>() }
     val drawn = remember(spec.layers) { CardSpec.drawnLayers(spec.layers) }
@@ -170,7 +177,7 @@ fun CardTile(
     val nodeEnv = remember(onTap, onLongPress, appIcon) { CardNodeEnv(onTap, { long() }, appIcon) }
 
     val backdrop = remember(drawn, dark, look) { chromeBackdrop(drawn, dark, look) }
-    CompositionLocalProvider(LocalCardMetrics provides metrics, LocalCardLook provides look, LocalCardNodeEnv provides nodeEnv, LocalDropped provides dropped, LocalCardWords provides words(res)) {
+    CompositionLocalProvider(LocalCardMetrics provides metrics, LocalCardLook provides look, LocalCardNodeEnv provides nodeEnv, LocalDropped provides dropped, LocalCardWords provides words(context)) {
         Box(
             modifier.fillMaxSize().clip(shape)
                 .pointerInput(Unit) { detectTapGestures(onLongPress = { long() }) }

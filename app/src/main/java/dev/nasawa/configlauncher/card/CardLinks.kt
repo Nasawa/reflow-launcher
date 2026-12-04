@@ -112,6 +112,20 @@ object CardLinks {
     }
 
     /**
+     * #430: the link's host in canonical form for TalkBack (`Open %1$s`). Punycode, lower-case, no scheme,
+     * path, query or fragment. Null when the host can't be shown (missing token, blocked scheme, unparseable).
+     */
+    fun spokenHost(template: String, env: Bindings.Env): String? {
+        val v = Bindings.expandUrl(template, env)
+        val raw = BIDI.replace(v.text, "").trim()
+        if (v.empty || raw.isEmpty() || v.missing) return null
+        val scheme = SCHEME.find(raw)?.groupValues?.get(1)?.lowercase(Locale.ROOT) ?: return null
+        if (scheme != "https" && scheme != "http") return null
+        if (!raw.regionMatches(scheme.length, "://", 0, 3, ignoreCase = false)) return null
+        return parse(raw, scheme)?.host
+    }
+
+    /**
      * Middle-truncate [url] to about [max] characters: the scheme and host are never cut, the `…` goes in the path and
      * the end is kept (ux.md §17.9).
      */
