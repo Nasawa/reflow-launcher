@@ -1,0 +1,116 @@
+package dev.nasawa.configlauncher.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.nasawa.configlauncher.card.CardFixtures
+import dev.nasawa.configlauncher.card.CardSpec
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import java.time.Instant
+
+/**
+ * #419 / #420: TalkBack stops on a live card. Robolectric, fake clock (CardFixtures.NOW). A node is a TalkBack stop when it
+ * merges its descendants or is a leaf with something to say; the card root is one traversal group so its stops stay together.
+ */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35], qualifiers = "w320dp-h711dp-xhdpi")
+class CardTalkBackTest {
+    @get:Rule val rule = createComposeRule()
+
+    private val usage = CardFixtures.card("card-usage", "w-usage")
+    private val example = CardFixtures.card("card-example", "w-example")
+    private val late = Instant.parse("2026-10-19T16:30:00Z")
+    private val exampleData = """{"updatedAt":"2026-10-19T08:38:00-06:00","monitors":{"summary":"11/12","status":"warn"},
+        "blog":{"title":"Scheduled maintenance on Friday evening","url":"https://status.example.com/post/1"},
+        "siteA":{"value":"99.9%","status":"ok"},"siteB":{"value":"98.1%"},"unhealthy":["api.example.com","cdn.example.com"]}"""
+
+    private fun show(v: CardView, w: Float = 304f, h: Float = 228f, onLong: () -> Unit = {}) {
+        rule.setContent {
+            HomeThemed(false) {
+                Box(Modifier.size(w.dp, h.dp)) { CardTile(v, 76f, Modifier.size(w.dp, h.dp), onLongPress = onLong) }
+            }
+        }
+        rule.waitForIdle()
+    }
+
+    private fun view(el: kotlinx.serialization.json.JsonObject, data: String?, now: Instant = CardFixtures.NOW) =
+        CardView(CardSpec.parse(el)!!, CardFixtures.env(data, now), false)
+
+    private fun node(desc: String) =
+        rule.onNodeWithContentDescription(desc, useUnmergedTree = true).fetchSemanticsNode()
+
+    @Test fun theContentRegionOfAHeaderlessCardMergesSoTalkBackCanStopOnTheMetricsAndProgress() {
+        show(view(usage, CardFixtures.USAGE_DATA, late))
+        val content = node("Agent usage, idle. Context 79 percent")
+        assertTrue("content region merges its descendants, so it is a screen-reader stop", content.config.isMergingSemanticsOfDescendants)
+        val root = node("Agent usage, widget")
+        assertTrue("the card is a traversal group", root.config.getOrNull(SemanticsProperties.IsTraversalGroup) == true)
+    }
+
+    @Test fun eachMetricInARowIsInTheContentRegionSpokenInOrder() {
+        val el = CardFixtures.spec(
+            """{"id":"w-x","type":"card","requires":6,"page":"home","x":0,"y":0,"w":4,"h":2,"title":"Sites","header":false,
+               "layouts":{"4x2":[{"type":"row","children":[
+                 {"type":"metric","label":"CPU","value":"12"},
+                 {"type":"metric","label":"RAM","value":"34"}
+               ]}]}}""")
+        show(CardView(el, CardFixtures.env(null), false), 304f, 152f)
+        val content = node("CPU, 12. RAM, 34")
+        assertTrue(content.config.isMergingSemanticsOfDescendants)
+        val said = content.config.getOrNull(SemanticsProperties.ContentDescription)!!.single()
+        assertTrue("CPU before RAM: $said", said.indexOf("CPU, 12") < said.indexOf("RAM, 34"))
+    }
+
+    @Test fun aMissingMetricValueIsSpokenAsNoValueNotALiteralDash() {
+        val el = CardFixtures.spec(
+            """{"id":"w-x","type":"card","requires":6,"page":"home","x":0,"y":0,"w":4,"h":2,"title":"Sites","header":false,
+               "layouts":{"4x2":[{"type":"metric","label":"CPU","value":"{data:missing}"}]}}""")
+        show(CardView(el, CardFixtures.env("{}"), false), 304f, 152f)
+        rule.onNodeWithContentDescription("CPU, no value", useUnmergedTree = true).assertExists()
+        rule.onNodeWithContentDescription("—", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        // The drawn placeholder is still the dash.
+        rule.onNodeWithText("—", useUnmergedTree = true).assertExists()
+    }
+
+    @Test fun theStaleLineFollowsTheContentInsideTheCardGroupAndTheTriangleIsActionable() {
+        var longs = 0
+        show(view(usage, CardFixtures.USAGE_DATA, late), onLong = { longs++ })
+        val root = node("Agent usage, widget")
+        assertTrue(root.config.getOrNull(SemanticsProperties.IsTraversalGroup) == true)
+        val content = node("Agent usage, idle. Context 79 percent")
+        val stale = node("stale, as of 08:38")
+        val contentIndex = content.config.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
+        val staleIndex = stale.config.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
+        assertTrue("content ($contentIndex) is before stale ($staleIndex)", contentIndex < staleIndex)
+        assertTrue("stale is inside the card", stale.boundsInRoot.left >= root.boundsInRoot.left - 1f && stale.boundsInRoot.right <= root.boundsInRoot.right + 1f)
+        val click = stale.config.getOrNull(SemanticsActions.OnClick)
+        assertNotNull("▲ is an actionable node", click)
+        assertTrue(click!!.action!!.invoke())
+        assertEquals("activating ▲ opens the card's long-press sheet", 1, longs)
+    }
+
+    @Test fun aHeaderStaleLineIsAlsoAnActionableNodeAfterTheContent() {
+        var longs = 0
+        show(view(example, exampleData, late), onLong = { longs++ })
+        val stale = node("stale, as of 08:38")
+        val contentIndex = rule.onAllNodes(SemanticsMatcher("merging content") { it.config.isMergingSemanticsOfDescendants && it.config.getOrNull(SemanticsProperties.TraversalIndex) == 1f }, useUnmergedTree = true)
+            .fetchSemanticsNodes().single().config.getOrNull(SemanticsProperties.TraversalIndex)
+        val staleIndex = stale.config.getOrNull(SemanticsProperties.TraversalIndex)
+        assertEquals(1f, contentIndex)
+        assertEquals(2f, staleIndex)
+        assertNotNull(stale.config.getOrNull(SemanticsActions.OnClick))
+        stale.config.getOrNull(SemanticsActions.OnClick)!!.action!!.invoke()
+        assertEquals(1, longs)
+    }
+}

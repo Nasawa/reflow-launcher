@@ -88,7 +88,7 @@ class RememberCardHostFetchTest {
 
     @Test fun aPublishedAnswerReachesTheChildTileThroughTheHost() {
         launch()
-        see("Used —")
+        see("Used no value")
         answer(0, """{"ctx":79.4}""")
         see("Used 79"); gone("Used —")          // fails if `host.fetched = …` is dropped, or `fetched` is not Compose state
     }
@@ -124,7 +124,7 @@ class RememberCardHostFetchTest {
 
     @Test fun eachFlowReachesTheChildTileOnItsOwn() {
         launch(own = true)
-        see("Used —"); gone("stale")
+        see("Used no value"); gone("stale")
         // the values alone (no time with them): the child still redraws, so `fetched` is Compose state and is assigned
         fetched.value = mapOf("w-1" to mapOf("usage" to Json.parseToJsonElement("""{"ctx":79.4}""")))
         rule.waitForIdle(); see("Used 79")
