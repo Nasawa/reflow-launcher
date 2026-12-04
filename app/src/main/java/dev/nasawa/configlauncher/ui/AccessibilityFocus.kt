@@ -29,6 +29,11 @@ private data class SemanticsIdElement(val holder: SemanticsIdHolder) : ModifierN
 
 private class SemanticsIdNode(var holder: SemanticsIdHolder) : Modifier.Node() {
     override fun onAttach() { capture() }
+    override fun onDetach() {
+        // So a forgotten Approved-section row is not restored to a stale id (a silent no-op).
+        holder.id = -1
+        holder.view = null
+    }
     private fun capture() {
         val layout = runCatching {
             val m = Class.forName("androidx.compose.ui.node.DelegatableNodeKt")

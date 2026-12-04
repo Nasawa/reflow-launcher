@@ -127,8 +127,8 @@ private fun FullScreen(title: String, onDismiss: () -> Unit, snack: @Composable 
 }
 
 @Composable
-private fun Section(header: String) {
-    Text(header, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp).semantics { heading() })
+private fun Section(header: String, modifier: Modifier = Modifier) {
+    Text(header, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp).then(modifier).semantics { heading() })
 }
 
 /** No `Allow all` (Q-D2): each widget gets its own decision. Needs-OK rows open the prompt, the others the detail. */
@@ -315,8 +315,12 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
             d.history.forEach { e -> Text(stringResource(R.string.history_entry, consentTime(e.at), historyText(d.id, e, appLabel)), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 2.dp)) }
         }
 
+        val approvedHeading = "approved-heading" to ""
         if (d.approved.isNotEmpty()) {
-            Section(stringResource(R.string.detail_approved))
+            Section(
+                stringResource(R.string.detail_approved),
+                Modifier.focusRequester(focusOf(approvedHeading)).focusable().semanticsId(semanticsOf(approvedHeading)),
+            )
             d.approved.forEach { (l, notUsed) ->
                 val key = if (l.kind == Line.Kind.Secret) l.arg.orEmpty() to l.origin.orEmpty() else null
                 // #428: a secret the file still declares is restored to its row under "This widget can"; only a stored secret
@@ -397,12 +401,26 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
         // #428: the confirm dialog's dismissal moves TalkBack to FullScreen's Back. Input focus (FocusRequester)
         // does not move TalkBack, and clearing this effect's key would cancel it before it ran. Request
         // accessibility focus on the secret row for a few frames so a later window-dismiss reset cannot win.
+        // An unused Approved-section secret drops its row target when the value is gone; fall back to the next
+        // still-attached approved secret row, or the Approved section heading.
+        val approvedHeading = "approved-heading" to ""
+        fun liveHolder(k: Pair<String, String>): SemanticsIdHolder? = semanticsOf(k).takeIf { it.id >= 0 }
+        fun fallback(): Pair<String, String> {
+            if (liveHolder(key) != null) return key
+            val remaining = d.approved.mapNotNull { (l, notUsed) ->
+                val k = if (l.kind == Line.Kind.Secret) l.arg.orEmpty() to l.origin.orEmpty() else null
+                k?.takeIf { notUsed && (d.secrets[it] ?: SecretStates.State.Missing) != SecretStates.State.Missing && liveHolder(it) != null }
+            }
+            val i = remaining.indexOf(key)
+            return remaining.getOrNull(i + 1) ?: remaining.firstOrNull() ?: approvedHeading
+        }
         repeat(6) {
             androidx.compose.runtime.withFrameNanos { }
-            runCatching { focusOf(key).requestFocus() }
-            val holder = semanticsOf(key)
+            val targetKey = fallback()
+            runCatching { focusOf(targetKey).requestFocus() }
+            val holder = semanticsOf(targetKey)
             val targetView = holder.view ?: dialogView[0]
-            if (targetView != null) {
+            if (targetView != null && holder.id >= 0) {
                 requestAccessibilityFocus(targetView, holder.id)
             }
         }

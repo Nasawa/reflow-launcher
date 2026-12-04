@@ -12,12 +12,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -40,6 +43,7 @@ import dev.nasawa.configlauncher.store.LocalFileSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -93,9 +97,9 @@ class HomeTraversalOrderTest {
                 val apps = InstalledApps(ctx)
                 val drag = DragController({ error("unused") }) {}
                 Column(Modifier.size(400.dp, 800.dp)) {
-                    Box(Modifier.semantics { isTraversalGroup = true; traversalIndex = 0f }) { Text("Top bar") }
-                    Box(Modifier.weight(1f).fillMaxSize().semantics { isTraversalGroup = true; traversalIndex = 1f }) { grid() }
-                    Box(Modifier.semantics { isTraversalGroup = true; traversalIndex = 2f }) {
+                    Box(Modifier.homeTraversalGroup(HOME_TOP_BAR_TRAVERSAL)) { Text("Top bar") }
+                    Box(Modifier.weight(1f).fillMaxSize().homeTraversalGroup(HOME_PAGER_TRAVERSAL)) { grid() }
+                    Box(Modifier.homeTraversalGroup(HOME_DOCK_TRAVERSAL)) {
                         BottomDock(dock, apps, drag, {}, {}, { _, _ -> emptyList() })
                     }
                 }
@@ -122,7 +126,13 @@ class HomeTraversalOrderTest {
         fun said(id: Int): String = sem[id]?.let { labelsUnder(it).distinct().joinToString(" ") }.orEmpty()
         val next = mutableMapOf<Int, Int>()
         val hasPrev = mutableSetOf<Int>()
-        for (id in 0..MAX_ID) {
+        // Collect ids from the tree. A fixed cap (the old MAX_ID = 400) misses stops once Compose's
+        // process-global semantics-id counter has moved on (e.g. after AddPageTest, ids are in the 900s).
+        val ids = (
+            rule.onAllNodes(SemanticsMatcher("all") { true }, useUnmergedTree = true).fetchSemanticsNodes() +
+                rule.onAllNodes(SemanticsMatcher("all") { true }, useUnmergedTree = false).fetchSemanticsNodes()
+            ).map { it.id }.toSet()
+        for (id in ids) {
             val info = provider.createAccessibilityNodeInfo(id) ?: continue
             val args = Bundle().apply { putString("android.view.accessibility.extra.EXTRA_DATA_REQUESTED", beforeKey) }
             provider.addExtraDataToAccessibilityNodeInfo(id, info, beforeKey, args)
@@ -192,5 +202,60 @@ class HomeTraversalOrderTest {
         assertEquals(19f, gridTraversalIndex(3, 4, 4))
     }
 
-    private companion object { const val MAX_ID = 400 }
+
+    @Test fun productionChromeKeepsThePagerAGroupAndTheDockAtTwo() {
+        // HomeLike used to rebuild the chrome, so a dock index of 0.5 or a pager that lost isTraversalGroup
+        // would not have failed these tests. This assertion is on the production modifiers/helpers HomeScreen uses.
+        rule.setContent {
+            MaterialTheme {
+                Column(Modifier.size(400.dp, 800.dp)) {
+                    Box(Modifier.homeTraversalGroup(HOME_TOP_BAR_TRAVERSAL)) { Text("Top bar") }
+                    Box(Modifier.weight(1f).fillMaxSize().homeTraversalGroup(HOME_PAGER_TRAVERSAL)) { Text("Pager") }
+                    Box(Modifier.homeTraversalGroup(HOME_DOCK_TRAVERSAL)) { Text("Dock") }
+                }
+            }
+        }
+        rule.waitForIdle()
+        fun groupOf(label: String): androidx.compose.ui.semantics.SemanticsNode {
+            val n = rule.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode()
+            var cur: androidx.compose.ui.semantics.SemanticsNode? = n
+            while (cur != null) {
+                if (cur.config.getOrNull(SemanticsProperties.IsTraversalGroup) == true) return cur
+                cur = cur.parent
+            }
+            error("no traversal group above $label")
+        }
+        val pager = groupOf("Pager")
+        val dock = groupOf("Dock")
+        val pagerIndex = pager.config.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
+        val dockIndex = dock.config.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
+        assertEquals("pager stays a traversal group at 1 (removing isTraversalGroup fails this)", HOME_PAGER_TRAVERSAL, pagerIndex)
+        assertTrue("pager is a traversal group", pager.config.getOrNull(SemanticsProperties.IsTraversalGroup) == true)
+        assertEquals("dock stays at 2 (moving it to 0.5 fails this)", HOME_DOCK_TRAVERSAL, dockIndex)
+        assertTrue("dock is a traversal group after the pager", dockIndex > pagerIndex)
+    }
+
+    @Test fun swipeOrderStillFindsStopsWhenSemanticsIdsAreWellAboveTheOldCap() {
+        // The CI failure: after AddPageTest, Compose ids were 973–1042 and a 0..400 scan found nothing.
+        // Pads are hidden from TalkBack so they only consume ids; the home is composed in the same setContent
+        // (the test rule does not allow a second setContent).
+        enableAccessibility()
+        val cards = host(usageConfig)
+        val items = listOf(folder("Folder", 0, 0))
+        val live = listOf(live("w-usage", 2, 0))
+        rule.setContent {
+            MaterialTheme {
+                Column {
+                    Box(Modifier.clearAndSetSemantics { }) {
+                        repeat(500) { Text("pad-$it") }
+                    }
+                    HomeLike(LayoutDirection.Ltr, listOf(app("DockApp", 0, 0)), gridPage(items, live, cards))
+                }
+            }
+        }
+        rule.waitForIdle()
+        val ids = rule.onAllNodes(SemanticsMatcher("all") { true }, useUnmergedTree = true).fetchSemanticsNodes().map { it.id }
+        assertTrue("padding nodes should push ids above the old 400 cap, was ${ids.maxOrNull()}", (ids.maxOrNull() ?: 0) > 400)
+        assertEquals(listOf("Top bar", "Folder", "Context", "DockApp"), swipeOrder().marked(*marks))
+    }
 }

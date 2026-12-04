@@ -550,7 +550,7 @@ fun HomeScreen(vm: HomeViewModel) {
             Column(if (topHalf != null) Modifier.fillMaxWidth().height(topHalf) else Modifier.fillMaxWidth().weight(1f)) {
                 // #75: the edit bar takes the top row's place at the same height, so the grid doesn't jump under the finger.
                 // §1.5 rail: Apps/Done and ⋮ move onto the rail head; the source note and "Editing layout" are omitted.
-                if (!railHead) Box(Modifier.fillMaxWidth().height(48.dp).semantics { isTraversalGroup = true; traversalIndex = 0f }, contentAlignment = Alignment.CenterStart) {
+                if (!railHead) Box(Modifier.fillMaxWidth().height(48.dp).homeTraversalGroup(HOME_TOP_BAR_TRAVERSAL), contentAlignment = Alignment.CenterStart) {
                 if (editing) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     // #182: on the wallpaper like Done, so white with the label shadow (and the scrim with Label backdrop on).
                     Box(Modifier.weight(1f)) { WallpaperText(stringResource(R.string.editing_layout), backdrop) }
@@ -645,7 +645,7 @@ fun HomeScreen(vm: HomeViewModel) {
                 // §6.1 notice row (#173 L1): the collapsed chips (the §17.4 count chip; the B-banner ▲ chip once built) at the
                 // end, the page label centred in the same row. A title bar keeps its own row, so the chips get one above it.
                 val chips: @Composable RowScope.() -> Unit = { ReviewCountChip(reviewCount, { reviewOpen = true }) }
-                ContentWidthBox(chromeContent, Modifier.semantics { isTraversalGroup = true; traversalIndex = 0f }) {
+                ContentWidthBox(chromeContent, Modifier.homeTraversalGroup(HOME_TOP_BAR_TRAVERSAL)) {
                     if (titleBar != null) {
                         if (countChip) NoticeRow(null, chips = chips)
                         TitleBarRow(titleBar, pages, pager.settledPage, enabled = drag.dragged == null, labelBackdrop = backdrop, pageColumnHeightDp = pageColH, onFit = { titleFit = it }) { pageList = true }
@@ -661,11 +661,10 @@ fun HomeScreen(vm: HomeViewModel) {
                     pager, Modifier.weight(1f).fillMaxWidth().keepPageWhenCollapsed()
                         // §1.4 "Open app list" and §1.3 "List pages" (≥ 2 pages) custom actions on the home grid.
                         // #424: the title bar (and the 48 dp chrome row) are traversalIndex 0, so TalkBack reaches them before the cards.
+                        .homeTraversalGroup(HOME_PAGER_TRAVERSAL)
+                        // #429: a traversal group, so grid items are ordered inside the page, after the top bar (0)
+                        // and before the dock (2). Nested card content indices stay inside the card.
                         .semantics {
-                            // #429: a traversal group, so grid items are ordered inside the page, after the top bar (0)
-                            // and before the dock (2). Nested card content indices stay inside the card.
-                            isTraversalGroup = true
-                            traversalIndex = 1f
                             customActions = listOfNotNull(
                                 CustomAccessibilityAction(openAppList) { drawerOpen = true; true },
                                 if (pages.size >= 2) CustomAccessibilityAction(listPages) { pageList = true; true } else null,
@@ -703,14 +702,14 @@ fun HomeScreen(vm: HomeViewModel) {
                 // Tabletop: skip the hinge; dots and dock sit at the bottom of the bottom half.
                 Spacer(if (topHalf != null) Modifier.weight(1f) else Modifier)
                 CompositionLocalProvider(LocalLabelBackdrop provides backdrop) {
-                if (pages.size > 1) ContentWidthBox(chromeContent, Modifier.semantics { isTraversalGroup = true; traversalIndex = 1.5f }) { PageDots(pages.size, pager.settledPage) }
+                if (pages.size > 1) ContentWidthBox(chromeContent, Modifier.homeTraversalGroup(HOME_PAGE_DOTS_TRAVERSAL)) { PageDots(pages.size, pager.settledPage) }
                 // ux.md §1.3: page label → page list → jump. Nothing is written.
                 if (pageList) PageListSheet(PageList.rows(pages, pager.settledPage), onPick = { i ->
                     pageList = false
                     if (i != pager.settledPage) scope.launch { if (ReducedMotion.on(ctx)) pager.scrollToPage(i) else pager.animateScrollToPage(i) }
                 }, onDismiss = { pageList = false })
                 }
-                if (!railHead) Box(Modifier.semantics { isTraversalGroup = true; traversalIndex = 2f }) {
+                if (!railHead) Box(Modifier.homeTraversalGroup(HOME_DOCK_TRAVERSAL)) {
                     BottomDock(
                         ui.layout.dock, vm.apps, drag, onOpen, onLong, a11y,
                         contentWidthDp = chromeContent,
@@ -761,7 +760,7 @@ fun HomeScreen(vm: HomeViewModel) {
             if (useRail) {
                 Row(rootMod) {
                     HomeBody(
-                        Modifier.weight(1f).fillMaxHeight().semantics { isTraversalGroup = true; traversalIndex = 1f },
+                        Modifier.weight(1f).fillMaxHeight().homeTraversalGroup(HOME_PAGER_TRAVERSAL),
                         railHead = true,
                     )
                     val hint = stringResource(R.string.a11y_open_drawer_hint)
@@ -1642,3 +1641,15 @@ data class WidgetSheetFor(val tile: ConsentUi.Tile?, val live: ConsentUi.Live?) 
  * traversalIndex overrides it, so every grid item carries its row-major index.
  */
 internal fun gridTraversalIndex(x: Int, y: Int, columns: Int): Float = (y * columns + x).toFloat()
+
+/** #429: chrome traversal groups. Top bar first, then the pager, page dots, then the dock last. */
+internal const val HOME_TOP_BAR_TRAVERSAL = 0f
+internal const val HOME_PAGER_TRAVERSAL = 1f
+internal const val HOME_PAGE_DOTS_TRAVERSAL = 1.5f
+internal const val HOME_DOCK_TRAVERSAL = 2f
+
+/** Marks a home chrome region as one TalkBack traversal group at [index]. */
+internal fun Modifier.homeTraversalGroup(index: Float): Modifier = this.semantics {
+    isTraversalGroup = true
+    traversalIndex = index
+}
