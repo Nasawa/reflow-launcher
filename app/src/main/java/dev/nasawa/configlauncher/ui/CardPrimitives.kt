@@ -74,12 +74,13 @@ internal class CardNodeEnv(
 internal val LocalCardNodeEnv = compositionLocalOf<CardNodeEnv> { error("no CardNodeEnv") }
 
 /**
- * Visible spoken text of a list after layout: every drawn row, then [more] (`card_more_a11y`) when the list is
- * truncated. Hidden rows are omitted. A list that fits (or is empty) keeps its resolve-time [CardResolve.ListR.spoken].
+ * Visible spoken text of a list after layout: the [CardResolve.ListR.spokenList] heading (full item count),
+ * every drawn row, then [more] (`card_more_a11y`) when the list is truncated. Hidden rows are omitted.
+ * A list that fits (or is empty) keeps its resolve-time [CardResolve.ListR.spoken].
  */
 internal fun visibleListSpoken(r: CardResolve.ListR, show: Int, more: String?): String {
     if (r.rows.isEmpty() || show >= r.rows.size) return r.spoken
-    return (r.rows.take(show).map { it.spoken } + listOfNotNull(more)).joinToString(". ")
+    return (listOf(r.spokenList) + r.rows.take(show).map { it.spoken } + listOfNotNull(more)).joinToString(". ")
 }
 
 /** Filled by [ListView] with [visibleListSpoken] so the content region can name only the rows that are on screen. */
@@ -269,7 +270,7 @@ private fun ListView(r: CardResolve.ListR) {
         LaunchedEffect(r.path, visible) { holder?.set(r.path, visible) }
         // #419: a non-tappable list is spoken by the content region (or replaced by the `summary`), so it adds no
         // spoken node of its own; otherwise merging the region would read the list twice. A tappable list is its own
-        // stop and uses the same visible (drawn rows + `card_more_a11y`) phrase.
+        // stop and uses the same visible (heading + drawn rows + `card_more_a11y`) phrase.
         Column(Modifier.node(r, spoken = if (r.tap != null) visible else null)) {
             r.label?.let { Text(it, style = capStyle, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             if (total == 0) {

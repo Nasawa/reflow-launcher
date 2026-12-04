@@ -452,12 +452,19 @@ class CardTileTest {
         ).jsonObject
         show(view(el, """{"queue":["alpha","beta","gamma"]}"""), 304f, 228f, 76f)
         // The merged content region is the TalkBack stop; hidden rows must not appear there.
+        // The heading keeps the full count even when only some rows are drawn.
         val said = rule.onAllNodes(hasContentDescription("", substring = true))
             .fetchSemanticsNodes()
             .mapNotNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString() }
             .single { "alpha" in it && "more item" in it }
+        assertTrue("heading with full count in $said", "Queue, list, 3 items" in said)
         assertTrue("drawn row in $said", "alpha" in said)
         assertTrue("more phrase in $said", "2 more items" in said)
+        assertTrue(
+            "heading, then drawn rows, then more, in $said",
+            said.indexOf("Queue, list, 3 items") < said.indexOf("alpha") &&
+                said.indexOf("alpha") < said.indexOf("2 more items"),
+        )
         assertFalse("hidden beta was spoken in $said", "beta" in said)
         assertFalse("hidden gamma was spoken in $said", "gamma" in said)
     }
