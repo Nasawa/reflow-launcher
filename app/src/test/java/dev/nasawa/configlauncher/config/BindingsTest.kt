@@ -92,6 +92,8 @@ class BindingsTest {
         assertEquals("0s", text("{fetch:status.last_updated|since}", env(
             fetch = mapOf("status" to Json.parseToJsonElement("""{"last_updated":"2026-11-28T09:38:25-07:00"}""").jsonObject),
         )))
+        // #417 / Grace #416: a large future skew is also 0s (the zero clamp, not a minus).
+        assertEquals("0s", text("{data:started_at|since}", env(instant = Instant.parse("2025-11-28T14:35:00Z"))))
         assertEquals("-1h", Bindings.formatDuration(-3600))
     }
 

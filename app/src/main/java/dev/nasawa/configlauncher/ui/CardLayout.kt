@@ -91,7 +91,11 @@ internal fun CardFlow(vertical: Boolean, gapPx: Int, modifier: Modifier = Modifi
                 if (fixed > maxW) return false
                 if (total == 0) return true
                 val room = (maxW - fixed).toFloat()
-                return visible.all { i -> weighted(i)?.let { w -> room * w / total >= minWidthOf(i) } ?: true }
+                // #417: a weighted child may shrink below its intrinsic width (it ellipsizes) so a sibling still gets a share.
+                // Drop only when a share would be nothing; a single remaining child may use the whole room, however small.
+                val n = visible.count { weighted(it) != null }
+                val floor = if (n <= 1) 0f else 1f
+                return visible.all { i -> weighted(i)?.let { w -> room * w / total >= floor } ?: true }
             }
             while (maxW != Constraints.Infinity && !fits() && dropOne()) { /* keep dropping */ }
             val gaps = gapPx * (visible.size - 1).coerceAtLeast(0)

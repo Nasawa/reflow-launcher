@@ -384,4 +384,26 @@ class SecretRowsTest {
         assertEquals(1, count("Links to http://news.example.org aren't private"))
         assertEquals(0, count("The connection to http://news.example.org isn't private"))
     }
+
+    @Test fun aLiteralLanHttpOriginOnTheDetailPageGetsThePrivateNote() {
+        // #417 / Grace #416: the Allow sheet's rule, on the detail page, using ConsentUi.privateNote.
+        val c = cfg(doc(origins = """["http://192.168.1.5"]""", secrets = "[]"))
+        page(c, allowed(c))
+        assertEquals(1, count("The connection to http://192.168.1.5 isn't private"))
+        assertEquals(1, count("http://192.168.1.5 is on your local network"))
+    }
+
+    @Test fun aDotLocalNameOnTheDetailPageGetsOnlyTheHttpNote() {
+        val c = cfg(doc(origins = """["http://nas.local"]""", secrets = "[]"))
+        page(c, allowed(c))
+        assertEquals(1, count("The connection to http://nas.local isn't private"))
+        assertEquals(0, count("local network"))
+    }
+
+    @Test fun anHttpsOriginOnTheDetailPageGetsNoHttpOrPrivateNote() {
+        val c = cfg(doc(origins = """["https://192.168.1.5"]""", secrets = "[]"))
+        page(c, allowed(c))
+        assertEquals(0, count("isn't private"))
+        assertEquals(0, count("local network"))
+    }
 }
