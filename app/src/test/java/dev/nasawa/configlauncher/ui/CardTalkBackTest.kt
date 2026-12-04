@@ -74,7 +74,12 @@ class CardTalkBackTest {
 
     @Test fun aMissingMetricValueIsSpokenAsNoValueNotALiteralDash() {
         assertEquals("Used, no value", spokenNoValue("Used —", "no value"))
+        assertEquals("updated, no value, ago", spokenNoValue("updated — ago", "no value"))
         assertEquals("CPU, no value", spokenNoValue("CPU, —", "no value"))
+        assertEquals("ok, no value, thanks", spokenNoValue("ok —, thanks", "no value"))
+        assertEquals("ok, no value, thanks", spokenNoValue("ok, —, thanks", "no value"))
+        assertEquals("foo, no value.", spokenNoValue("foo —.", "no value"))
+        assertEquals("no value, ago", spokenNoValue("— ago", "no value"))
         assertEquals("no value", spokenNoValue("—", "no value"))
         val el = CardFixtures.spec(
             """{"id":"w-x","type":"card","requires":6,"page":"home","x":0,"y":0,"w":4,"h":2,"title":"Sites","header":false,

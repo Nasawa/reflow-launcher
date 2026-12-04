@@ -432,6 +432,23 @@ class CardTileTest {
         assertTrue("expected 2 more items in $two", two.any { "2 more items" in it })
     }
 
+    @Test fun aTruncatedNonTappableListSpeaksDrawnRowsAndMoreNotHiddenRows() {
+        val el = Json.parseToJsonElement(
+            """{"id":"w-l","type":"card","requires":6,"page":"home","x":0,"y":0,"w":4,"h":3,"header":false,
+               "layouts":{"4x3":[{"type":"list","label":"Queue","items":"{data:queue}","maxItems":1}]}}"""
+        ).jsonObject
+        show(view(el, """{"queue":["alpha","beta","gamma"]}"""), 304f, 228f, 76f)
+        // The merged content region is the TalkBack stop; hidden rows must not appear there.
+        val said = rule.onAllNodes(hasContentDescription("", substring = true))
+            .fetchSemanticsNodes()
+            .mapNotNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString() }
+            .single { "alpha" in it && "more item" in it }
+        assertTrue("drawn row in $said", "alpha" in said)
+        assertTrue("more phrase in $said", "2 more items" in said)
+        assertFalse("hidden beta was spoken in $said", "beta" in said)
+        assertFalse("hidden gamma was spoken in $said", "gamma" in said)
+    }
+
     @Test fun headerlessStaleMarkerStaysOutOfEndContent() {
         val late = Instant.parse("2026-10-19T16:30:00Z")
         show(view(usage, CardFixtures.USAGE_DATA, late), 304f, 228f, 76f, px1 = true)

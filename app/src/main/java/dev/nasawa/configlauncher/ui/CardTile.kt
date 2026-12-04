@@ -265,7 +265,9 @@ private fun BoxScope.ContentLayer(spec: CardSpec.Spec, resolved: List<CardResolv
     val droppedTaps = CardResolve.tappable(resolved).filter { n -> dropped.any { (p, d) -> d && (n.path == p || n.path.startsWith("$p.")) } }
     val hidden = droppedTaps.mapNotNull { n -> CardResolve.labelOf(n).takeIf { it.isNotBlank() }?.let { res.getString(R.string.card_hidden_a11y, it) } }
     val noValue = stringResource(R.string.card_no_value_a11y)
-    val region = summary?.let { listOf(it) }.orEmpty().ifEmpty { regionSpoken(resolved) } + hidden
+    // Layout-visible list speech (drawn rows + `card_more_a11y`); filled in by ListView after it knows what fits.
+    val listSpoken = remember { mutableStateMapOf<String, String>() }
+    val region = summary?.let { listOf(it) }.orEmpty().ifEmpty { regionSpoken(resolved, listSpoken) } + hidden
     val said = region.joinToString(". ") { spokenNoValue(it, noValue) }
     Box(Modifier.matchParentSize().padding(start = t.padCard.dp, end = endPad, bottom = t.padCard.dp, top = topPad)
         .semantics(mergeDescendants = true) {
@@ -274,13 +276,15 @@ private fun BoxScope.ContentLayer(spec: CardSpec.Spec, resolved: List<CardResolv
             traversalIndex = 1f
             contentDescription = said
         }) {
-        if (short && header) {
-            Row(Modifier.fillMaxSize()) {
-                Text(name, Modifier.weight(0.4f, fill = false).padding(end = t.gap.dp).clearAndSetSemantics { },
-                    style = cardStyle(CardSizing.Role.Caption, look.textSecondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Box(Modifier.weight(1f)) { CardNodes(resolved) }
-            }
-        } else CardNodes(resolved, modifier = Modifier.fillMaxSize())
+        CompositionLocalProvider(LocalListVisibleSpoken provides listSpoken) {
+            if (short && header) {
+                Row(Modifier.fillMaxSize()) {
+                    Text(name, Modifier.weight(0.4f, fill = false).padding(end = t.gap.dp).clearAndSetSemantics { },
+                        style = cardStyle(CardSizing.Role.Caption, look.textSecondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Box(Modifier.weight(1f)) { CardNodes(resolved) }
+                }
+            } else CardNodes(resolved, modifier = Modifier.fillMaxSize())
+        }
     }
 }
 
@@ -368,12 +372,30 @@ private fun BoxScope.SizeCue() {
 
 /**
  * #419: a drawn missing-value dash is spoken as [noValue] (`card_no_value_a11y`), not as a literal "—".
- * The usual "parts joined with commas" rule applies: `Used —` is spoken `Used, no value`, not `Used no value`.
+ * Wrap [noValue] in commas when text follows it (`updated, no value, ago`); use a single comma before it when it
+ * comes last (`Used, no value`). If punctuation already sits next to the dash, use that instead of adding a comma.
  */
 internal fun spokenNoValue(text: String, noValue: String): String {
     if (Bindings.MISSING !in text) return text
-    val dash = Regex.escape(Bindings.MISSING)
-    return text.replace(Regex("""(?:,\s*|\s+)?$dash""")) { match ->
-        if (match.range.first == 0) noValue else ", $noValue"
+    val dash = Bindings.MISSING
+    fun punct(c: Char) = c in ",.;:!?"
+    return buildString {
+        var i = 0
+        while (i < text.length) {
+            val at = text.indexOf(dash, i)
+            if (at < 0) { append(text, i, text.length); break }
+            var end = at
+            while (end > i && text[end - 1].isWhitespace()) end--
+            append(text, i, end)
+            when {
+                isEmpty() -> {}
+                punct(last()) -> append(' ')
+                else -> append(", ")
+            }
+            append(noValue)
+            i = at + dash.length
+            while (i < text.length && text[i].isWhitespace()) i++
+            if (i < text.length && !punct(text[i])) append(", ")
+        }
     }
 }
