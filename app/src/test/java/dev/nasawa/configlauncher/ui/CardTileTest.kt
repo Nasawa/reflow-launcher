@@ -432,6 +432,23 @@ class CardTileTest {
         assertTrue("expected 2 more items in $two", two.any { "2 more items" in it })
     }
 
+    @Test fun aTruncatedNonTappableListSpeaksDrawnRowsAndMoreNotHiddenRows() {
+        val el = Json.parseToJsonElement(
+            """{"id":"w-l","type":"card","requires":6,"page":"home","x":0,"y":0,"w":4,"h":3,"header":false,
+               "layouts":{"4x3":[{"type":"list","label":"Queue","items":"{data:queue}","maxItems":1}]}}"""
+        ).jsonObject
+        show(view(el, """{"queue":["alpha","beta","gamma"]}"""), 304f, 228f, 76f)
+        // The merged content region is the TalkBack stop; hidden rows must not appear there.
+        val said = rule.onAllNodes(hasContentDescription("", substring = true))
+            .fetchSemanticsNodes()
+            .mapNotNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString() }
+            .single { "alpha" in it && "more item" in it }
+        assertTrue("drawn row in $said", "alpha" in said)
+        assertTrue("more phrase in $said", "2 more items" in said)
+        assertFalse("hidden beta was spoken in $said", "beta" in said)
+        assertFalse("hidden gamma was spoken in $said", "gamma" in said)
+    }
+
     @Test fun headerlessStaleMarkerStaysOutOfEndContent() {
         val late = Instant.parse("2026-10-19T16:30:00Z")
         show(view(usage, CardFixtures.USAGE_DATA, late), 304f, 228f, 76f, px1 = true)
@@ -465,8 +482,49 @@ class CardTileTest {
         assertTrue("Site A is placed", a.size.width > 0 && a.size.height > 0)
         assertTrue("Site B is placed", b.size.width > 0 && b.size.height > 0)
         assertTrue("the second value is placed", up.size.width > 0 && up.size.height > 0)
-        assertTrue("Site B is to the right of Site A", b.boundsInRoot.left + 1f >= a.boundsInRoot.left)
+        assertTrue("Site B starts at or after Site A's right edge", b.boundsInRoot.left >= a.boundsInRoot.right - 0.5f)
         assertTrue("both values fit in the card", b.boundsInRoot.right <= 160f * rule.density.density + 1f)
         rule.onNodeWithContentDescription("not shown", substring = true, useUnmergedTree = true).assertDoesNotExist()
     }
+
+
+    @Test fun aTwoMetricRowWithNoWeightSetStillShowsTheSecondAndTheSecondStartsAfterTheFirst() {
+        // Grace's #418 nit: the earlier test set weight 1 on both metrics, so it did not pin the default weight of 1 when none is set.
+        val el = CardFixtures.spec(
+            """{"id":"w-x","type":"card","requires":6,"page":"home","x":0,"y":0,"w":4,"h":2,"title":"Sites","header":false,
+               "layouts":{"4x2":[{"type":"row","children":[
+                 {"type":"metric","label":"Site A","value":"THIS-VALUE-IS-VERY-LONG-AND-WOULD-EAT-THE-ROW"},
+                 {"type":"metric","label":"Site B","value":"up"}
+               ]}]}}""")
+        show(CardView(el, CardFixtures.env(null), false), 160f, 80f, 80f)
+        rule.waitForIdle()
+        val a = rule.onAllNodes(hasText("Site A"), useUnmergedTree = true).filterToOne(hasText("Site A")).fetchSemanticsNode()
+        val b = rule.onAllNodes(hasText("Site B"), useUnmergedTree = true).filterToOne(hasText("Site B")).fetchSemanticsNode()
+        val up = rule.onAllNodes(hasText("up"), useUnmergedTree = true).filterToOne(hasText("up")).fetchSemanticsNode()
+        assertTrue("Site A is placed", a.size.width > 0 && a.size.height > 0)
+        assertTrue("Site B is placed", b.size.width > 0 && b.size.height > 0)
+        assertTrue("the second value is placed", up.size.width > 0 && up.size.height > 0)
+        assertTrue("Site B starts at or after Site A's right edge (A right=${a.boundsInRoot.right}, B left=${b.boundsInRoot.left})",
+            b.boundsInRoot.left >= a.boundsInRoot.right - 0.5f)
+        assertTrue("both values fit in the card", b.boundsInRoot.right <= 160f * rule.density.density + 1f)
+    }
+
+    @Test @Config(qualifiers = "ar-ldrtl-w320dp-h711dp-xhdpi")
+    fun inRtlATwoMetricRowWithNoWeightMirrorsSoTheSecondStartsBeforeTheFirstEnds() {
+        val el = CardFixtures.spec(
+            """{"id":"w-x","type":"card","requires":6,"page":"home","x":0,"y":0,"w":4,"h":2,"title":"Sites","header":false,
+               "layouts":{"4x2":[{"type":"row","children":[
+                 {"type":"metric","label":"Site A","value":"THIS-VALUE-IS-VERY-LONG-AND-WOULD-EAT-THE-ROW"},
+                 {"type":"metric","label":"Site B","value":"up"}
+               ]}]}}""")
+        show(CardView(el, CardFixtures.env(null), false), 160f, 80f, 80f)
+        rule.waitForIdle()
+        val a = rule.onAllNodes(hasText("Site A"), useUnmergedTree = true).filterToOne(hasText("Site A")).fetchSemanticsNode()
+        val b = rule.onAllNodes(hasText("Site B"), useUnmergedTree = true).filterToOne(hasText("Site B")).fetchSemanticsNode()
+        // RTL: the first metric is on the right, the second to its left, and the second's right edge is at or before the first's left edge.
+        assertTrue("Site B is left of Site A in RTL (B right=${b.boundsInRoot.right}, A left=${a.boundsInRoot.left})",
+            b.boundsInRoot.right <= a.boundsInRoot.left + 0.5f)
+        assertTrue("the second value is placed", rule.onAllNodes(hasText("up"), useUnmergedTree = true).fetchSemanticsNodes().any { it.size.width > 0 })
+    }
+
 }

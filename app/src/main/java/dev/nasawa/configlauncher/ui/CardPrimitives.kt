@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -72,11 +73,24 @@ internal class CardNodeEnv(
 
 internal val LocalCardNodeEnv = compositionLocalOf<CardNodeEnv> { error("no CardNodeEnv") }
 
+/**
+ * Visible spoken text of a list after layout: every drawn row, then [more] (`card_more_a11y`) when the list is
+ * truncated. Hidden rows are omitted. A list that fits (or is empty) keeps its resolve-time [CardResolve.ListR.spoken].
+ */
+internal fun visibleListSpoken(r: CardResolve.ListR, show: Int, more: String?): String {
+    if (r.rows.isEmpty() || show >= r.rows.size) return r.spoken
+    return (r.rows.take(show).map { it.spoken } + listOfNotNull(more)).joinToString(". ")
+}
+
+/** Filled by [ListView] with [visibleListSpoken] so the content region can name only the rows that are on screen. */
+internal val LocalListVisibleSpoken = compositionLocalOf<MutableMap<String, String>?> { null }
+
 /** Text of the resolved nodes TalkBack reads as part of the card's content region (not the ones with their own tap). */
-internal fun regionSpoken(nodes: List<CardResolve.R>): List<String> = nodes.flatMap { n ->
+internal fun regionSpoken(nodes: List<CardResolve.R>, listSpoken: Map<String, String> = emptyMap()): List<String> = nodes.flatMap { n ->
     when {
-        n is CardResolve.Group -> if (n.tap != null) emptyList() else regionSpoken(n.children)
+        n is CardResolve.Group -> if (n.tap != null) emptyList() else regionSpoken(n.children, listSpoken)
         n.tap != null -> emptyList()
+        n is CardResolve.ListR -> listSpoken[n.path]?.let { listOf(it) }.orEmpty()
         else -> listOfNotNull(n.spoken)
     }
 }
@@ -183,11 +197,11 @@ private fun TextView(t: CardResolve.Text) {
     val backdrop = if (look.onWallpaper) LabelBackdrop.modifier(LocalLabelBackdrop.current) else Modifier
     val hasDot = t.status != CardResolve.NONE
     if (!hasDot) {
-        Text(t.text, Modifier.fillMaxWidth().then(backdrop).node(t), style = style, maxLines = t.maxLines, overflow = TextOverflow.Ellipsis)
+        Text(BidiNumbers.forDisplay(t.text), Modifier.fillMaxWidth().then(backdrop).node(t), style = style, maxLines = t.maxLines, overflow = TextOverflow.Ellipsis)
     } else {
         Row(Modifier.fillMaxWidth().node(t), verticalAlignment = Alignment.CenterVertically) {
             StatusMark(t.status, Modifier.padding(end = m.tokens.gapS.dp))
-            Text(t.text, Modifier.weight(1f).then(backdrop), style = style, maxLines = t.maxLines, overflow = TextOverflow.Ellipsis)
+            Text(BidiNumbers.forDisplay(t.text), Modifier.weight(1f).then(backdrop), style = style, maxLines = t.maxLines, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -205,7 +219,7 @@ private fun MetricView(r: CardResolve.Metric) {
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             // #417: in a tight row the value ellipsizes so a sibling metric still gets room (the unit still drops first).
-            Text(r.value, Modifier.weight(1f, fill = false), style = cardStyle(CardSizing.Role.Metric, value),
+            Text(BidiNumbers.forDisplay(r.value), Modifier.weight(1f, fill = false), style = cardStyle(CardSizing.Role.Metric, value),
                 maxLines = 1, overflow = TextOverflow.Ellipsis, softWrap = false)
             if (r.tone != CardResolve.NONE) StatusMark(r.tone, Modifier.padding(start = m.tokens.gapS.dp))
             // Too narrow: the unit goes first.
@@ -242,16 +256,13 @@ private fun ListView(r: CardResolve.ListR) {
         if (show < total && roomForRows != Int.MAX_VALUE && show == roomForRows && show > 0) show -= 1
         else if (show < total && show == cap && roomForRows - show < 1 && show > 0) show -= 1
         val moreN = (total - show).takeIf { show < total && it > 0 }
-        val moreSaid = moreN?.let { words.more(it) }
-        val visible = buildList {
-            add(r.spokenList)
-            if (total == 0) add(r.emptyText)
-            else {
-                r.rows.take(show).forEach { add(it.spoken) }
-                moreSaid?.let { add(it) }
-            }
-        }.joinToString(". ")
-        Column(Modifier.node(r, spoken = visible)) {
+        val visible = visibleListSpoken(r, show, moreN?.let { words.more(it) })
+        val holder = LocalListVisibleSpoken.current
+        LaunchedEffect(r.path, visible) { holder?.set(r.path, visible) }
+        // #419: a non-tappable list is spoken by the content region (or replaced by the `summary`), so it adds no
+        // spoken node of its own; otherwise merging the region would read the list twice. A tappable list is its own
+        // stop and uses the same visible (drawn rows + `card_more_a11y`) phrase.
+        Column(Modifier.node(r, spoken = if (r.tap != null) visible else null)) {
             r.label?.let { Text(it, style = capStyle, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             if (total == 0) {
                 Text(r.emptyText, style = bodyStyle.copy(color = look.textSecondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -259,8 +270,8 @@ private fun ListView(r: CardResolve.ListR) {
                 r.rows.take(show).forEach { row ->
                     Row(Modifier.fillMaxWidth().heightIn(min = with(density) { (rowPx - m.tokens.gapS.dp.roundToPx()).toDp() }), verticalAlignment = Alignment.CenterVertically) {
                         StatusMark(row.status, Modifier.padding(end = m.tokens.gapS.dp))
-                        Text(row.text, Modifier.weight(1f), style = bodyStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        row.caption?.let { Text(it, Modifier.padding(start = m.tokens.gap.dp), style = capStyle, maxLines = 1) }
+                        Text(BidiNumbers.forDisplay(row.text), Modifier.weight(1f), style = bodyStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        row.caption?.let { Text(BidiNumbers.forDisplay(it), Modifier.padding(start = m.tokens.gap.dp), style = capStyle, maxLines = 1) }
                     }
                     Spacer(Modifier.height(m.tokens.gapS.dp))
                 }
