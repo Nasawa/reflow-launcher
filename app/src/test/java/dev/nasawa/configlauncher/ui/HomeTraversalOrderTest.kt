@@ -175,24 +175,24 @@ class HomeTraversalOrderTest {
     @Test fun pageWithAFolderAndACardReadsFolderThenCardContentThenDock() {
         // Claw's page 1: a folder at the row start and a card beside it. The card's content was read after the dock.
         show(LayoutDirection.Ltr, listOf(folder("Folder", 0, 0)), listOf(live("w-usage", 2, 0)))
-        assertEquals(listOf("Top bar", "Folder", "Context", "DockApp"), swipeOrder().marked(*marks))
+        assertEquals(listOf("Top bar", "Folder", "Agent usage, widget", "Context", "DockApp"), swipeOrder().marked(*marks))
     }
 
     @Test fun pageWithIconsAboveAndBelowACardReadsItInRowOrder() {
         // Claw's page 2: app icons and a card. The card was read after every icon.
         show(LayoutDirection.Ltr, listOf(app("AppA", 0, 0), app("AppB", 1, 0), app("AppC", 0, 3)), listOf(live("w-usage", 0, 1)))
-        assertEquals(listOf("Top bar", "AppA", "AppB", "Context", "AppC", "DockApp"), swipeOrder().marked(*marks))
+        assertEquals(listOf("Top bar", "AppA", "AppB", "Agent usage, widget", "Context", "AppC", "DockApp"), swipeOrder().marked(*marks))
     }
 
     @Test fun aCardAtTheRowStartComesBeforeAnIconLaterInTheSameRow() {
         show(LayoutDirection.Ltr, listOf(app("AppA", 3, 0)), listOf(live("w-usage", 0, 0)))
-        assertEquals(listOf("Top bar", "Context", "AppA", "DockApp"), swipeOrder().marked(*marks))
+        assertEquals(listOf("Top bar", "Agent usage, widget", "Context", "AppA", "DockApp"), swipeOrder().marked(*marks))
     }
 
     @Test fun rtlReadsEachRowFromColumnZeroOnTheRight() {
         // Column 0 is on the right in RTL, so it is still the row start.
         show(LayoutDirection.Rtl, listOf(app("AppA", 3, 0), folder("Folder", 0, 1)), listOf(live("w-usage", 0, 0)))
-        assertEquals(listOf("Top bar", "Context", "AppA", "Folder", "DockApp"), swipeOrder().marked(*marks))
+        assertEquals(listOf("Top bar", "Agent usage, widget", "Context", "AppA", "Folder", "DockApp"), swipeOrder().marked(*marks))
     }
 
     @Test fun gridTraversalIndexIsRowMajorFromTheRowStart() {
@@ -256,6 +256,6 @@ class HomeTraversalOrderTest {
         rule.waitForIdle()
         val ids = rule.onAllNodes(SemanticsMatcher("all") { true }, useUnmergedTree = true).fetchSemanticsNodes().map { it.id }
         assertTrue("padding nodes should push ids above the old 400 cap, was ${ids.maxOrNull()}", (ids.maxOrNull() ?: 0) > 400)
-        assertEquals(listOf("Top bar", "Folder", "Context", "DockApp"), swipeOrder().marked(*marks))
+        assertEquals(listOf("Top bar", "Folder", "Agent usage, widget", "Context", "DockApp"), swipeOrder().marked(*marks))
     }
 }

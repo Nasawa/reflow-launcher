@@ -122,6 +122,9 @@ private fun words(ctx: android.content.Context) = object : CardResolve.Words {
     override fun nothing() = ctx.getString(R.string.card_list_empty)
 }
 
+/** #435: the card's own stop is first inside its group: content is 1, actions 1.5, stale 2. */
+internal const val CARD_NODE_TRAVERSAL = 0f
+
 /**
  * #362 RW-2: one live card (ux.md §17.8, §17.9, reflow-widgets.md §4). Back to front: the card surface (always drawn
  * first, so it shows while a picture loads or fails), the `layers` in file order with `content` where it is listed, and
@@ -182,17 +185,27 @@ fun CardTile(
             modifier.fillMaxSize().clip(shape)
                 .pointerInput(Unit) { detectTapGestures(onLongPress = { long() }) }
                 .then(if (focused) Modifier.focusRing() else Modifier)
-                .onKeyEvent(keys::onKey).focusable(interactionSource = focus)
                 .semantics {
                     // #420: the card is one traversal group, so its content region and stale line are read with it,
                     // not as loose stops after every card and the title bar.
                     isTraversalGroup = true
-                    contentDescription = said
-                    onLongClick { long(); true }
-                    customActions = listOf(CustomAccessibilityAction(permissions) { onPermissions(); true }) +
-                        (if (spec.hasReload) listOf(CustomAccessibilityAction(reloadLabel) { onReload(); true }) else emptyList()) + actions
                 },
         ) {
+            // #435: the card's own stop (name, role word, long-press and its actions). It is a leaf inside the card's
+            // group at index 0, so it's read right before the content (1), the actions (1.5) and the stale line (2).
+            // On the group node itself it had children and didn't merge them, so Compose left it out of the
+            // traversal order and TalkBack read it at the top of the window.
+            Box(
+                Modifier.matchParentSize()
+                    .onKeyEvent(keys::onKey).focusable(interactionSource = focus)
+                    .clearAndSetSemantics {
+                        traversalIndex = CARD_NODE_TRAVERSAL
+                        contentDescription = said
+                        onLongClick { long(); true }
+                        customActions = listOf(CustomAccessibilityAction(permissions) { onPermissions(); true }) +
+                            (if (spec.hasReload) listOf(CustomAccessibilityAction(reloadLabel) { onReload(); true }) else emptyList()) + actions
+                    },
+            )
             // 1. The card surface, always first.
             if (look.surfaceColor.alpha > 0f) Box(Modifier.matchParentSize().background(look.surfaceColor))
             // 2. Layers, in order; `content` where it is listed.

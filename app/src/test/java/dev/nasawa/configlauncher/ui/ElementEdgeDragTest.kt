@@ -80,7 +80,7 @@ class ElementEdgeDragTest {
     private val root get() = compose.onRoot().fetchSemanticsNode().boundsInRoot
     /** The element's span on screen (its visible tile, labelled "Weather" for every kind). */
     private fun element(): Rect = compose.onAllNodes(hasContentDescription("Weather", substring = true)).fetchSemanticsNodes().first().boundsInRoot
-    private fun pageShown(n: Int, of: Int) = compose.onAllNodes(hasContentDescription(app.getString(R.string.page_of, n, of)))
+    private fun pageShown(n: Int, of: Int) = compose.onAllNodes(hasContentDescription(ResourceLocale.string(app, R.string.page_of, n, of)))
         .fetchSemanticsNodes().isNotEmpty()
     private fun frames(ms: Long) { compose.mainClock.advanceTimeBy(ms); compose.waitForIdle() }
     private fun awaitPagerSettledOn(n: Int, of: Int) {

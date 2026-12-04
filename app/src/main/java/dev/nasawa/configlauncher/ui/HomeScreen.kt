@@ -326,7 +326,7 @@ fun HomeScreen(vm: HomeViewModel) {
     fun elementName(id: String) = ElementInfo.name(vm.store.shownConfig(), id, hostedAll.firstOrNull { it.id == id }?.label)
     fun pageName(pageId: String): String {
         val i = ui.layout.pages.indexOfFirst { it.id == pageId }
-        return ui.layout.pages.getOrNull(i)?.let(PageList::title) ?: res.getString(R.string.page_untitled, i + 1)
+        return ui.layout.pages.getOrNull(i)?.let(PageList::title) ?: ResourceLocale.string(ctx, R.string.page_untitled, i + 1)
     }
     fun removeElement(id: String) {
         val name = elementName(id)
@@ -482,7 +482,8 @@ fun HomeScreen(vm: HomeViewModel) {
         // Scroll first: clearing [addedPage] restarts this effect, which would cancel a scroll still running.
         if (i < pager.pageCount && i != pager.currentPage) { if (ReducedMotion.on(ctx)) pager.scrollToPage(i) else pager.animateScrollToPage(i) }
         // The page dots announce `Page N of M` themselves (polite live region); they only appear at 2 pages, so say it then.
-        if (pages.size == 2) view.announceForAccessibility(res.getString(R.string.page_of, i + 1, pages.size))
+        // #436: digits follow the resolved resource (#431), so the English fallback says `Page 1 of 2` in Latin digits.
+        if (pages.size == 2) view.announceForAccessibility(ResourceLocale.string(ctx, R.string.page_of, i + 1, pages.size))
         addedPage = null
     }
     val addPageSaid = stringResource(R.string.edit_add_page_a11y)
@@ -1514,7 +1515,8 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
 @Composable
 internal fun PageDots(count: Int, current: Int) {
     // §1.3: not tappable. §12 "Page 2 of 3", announced politely after a jump.
-    val desc = stringResource(R.string.page_of, current + 1, count)
+    // #436: digits follow the resolved resource (#431), not the device locale.
+    val desc = ResourceLocale.string(LocalContext.current, R.string.page_of, current + 1, count)
     Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = desc; liveRegion = LiveRegionMode.Polite }.padding(4.dp),
         horizontalArrangement = Arrangement.Center) {
         repeat(count) { i ->

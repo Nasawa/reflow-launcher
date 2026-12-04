@@ -55,8 +55,13 @@ class CardTalkBackTest {
         show(view(usage, CardFixtures.USAGE_DATA, late))
         val content = node("Agent usage, idle. Context 79 percent")
         assertTrue("content region merges its descendants, so it is a screen-reader stop", content.config.isMergingSemanticsOfDescendants)
-        val root = node("Agent usage, widget")
-        assertTrue("the card is a traversal group", root.config.getOrNull(SemanticsProperties.IsTraversalGroup) == true)
+        // #435: the card's own stop is a leaf first inside the card's traversal group, not the group itself
+        // (a group node with unmerged children is left out of the traversal order and read at the window top).
+        val stop = node("Agent usage, widget")
+        assertTrue("the card's stop is a leaf", stop.children.isEmpty())
+        assertTrue("inside the card's traversal group", stop.parent?.config?.getOrNull(SemanticsProperties.IsTraversalGroup) == true)
+        assertEquals("index 0 inside the card group (CARD_NODE_TRAVERSAL)", 0f, stop.config.getOrNull(SemanticsProperties.TraversalIndex))
+        assertTrue("card stop before content", 0f < content.config.getOrNull(SemanticsProperties.TraversalIndex)!!)
     }
 
     @Test fun eachMetricInARowIsInTheContentRegionSpokenInOrder() {
@@ -95,8 +100,8 @@ class CardTalkBackTest {
     @Test fun theStaleCornerFollowsTheContentInsideTheCardGroupAndIsNotActionable() {
         var longs = 0
         show(view(usage, CardFixtures.USAGE_DATA, late), onLong = { longs++ })
-        val root = node("Agent usage, widget")
-        assertTrue(root.config.getOrNull(SemanticsProperties.IsTraversalGroup) == true)
+        val root = node("Agent usage, widget").parent!!
+        assertTrue("the card's stop sits in the card's traversal group", root.config.getOrNull(SemanticsProperties.IsTraversalGroup) == true)
         val content = node("Agent usage, idle. Context 79 percent")
         val stale = node("stale, as of 08:38")
         val contentIndex = content.config.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f

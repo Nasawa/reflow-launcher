@@ -76,9 +76,9 @@ fun PageLabel(pages: List<ResolvedPage>, current: Int, enabled: Boolean, backdro
 fun PageLabelButton(pages: List<ResolvedPage>, current: Int, enabled: Boolean, backdrop: Boolean, modifier: Modifier = Modifier, onOpen: () -> Unit) {
     if (pages.isEmpty()) return
     val i = current.coerceIn(0, pages.size - 1)
-    val name = PageList.title(pages[i]) ?: stringResource(R.string.page_untitled, i + 1)
+    val name = PageList.title(pages[i]) ?: ResourceLocale.string(androidx.compose.ui.platform.LocalContext.current, R.string.page_untitled, i + 1)
     val tappable = PageList.tappable(pages)
-    val spoken = if (tappable) stringResource(R.string.page_a11y, name, i + 1, pages.size) else name
+    val spoken = if (tappable) ResourceLocale.string(androidx.compose.ui.platform.LocalContext.current, R.string.page_a11y, name, i + 1, pages.size) else name
     val hint = stringResource(R.string.pages_hint)
     val style = TextStyle(color = Color.White, fontSize = 14.sp, shadow = Shadow(Color(0x80000000), Offset(0f, 1f), 1f))
     Row(
@@ -111,8 +111,8 @@ fun PageListSheet(rows: List<PageRow>, onPick: (Int) -> Unit, onDismiss: () -> U
         Text(stringResource(R.string.pages_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
         LazyColumn(Modifier.padding(bottom = 24.dp).semantics { collectionInfo = CollectionInfo(rows.size, 1) }, state = state) {
             itemsIndexed(rows, key = { i, _ -> i }) { i, r ->
-                val name = r.title ?: stringResource(R.string.page_untitled, r.number)
-                val spoken = stringResource(R.string.page_a11y, name, r.number, rows.size)
+                val name = r.title ?: ResourceLocale.string(androidx.compose.ui.platform.LocalContext.current, R.string.page_untitled, r.number)
+                val spoken = ResourceLocale.string(androidx.compose.ui.platform.LocalContext.current, R.string.page_a11y, name, r.number, rows.size)
                 Row(
                     Modifier.fillMaxWidth().height(56.dp)
                         .then(if (r.current) Modifier.focusRequester(focus) else Modifier)

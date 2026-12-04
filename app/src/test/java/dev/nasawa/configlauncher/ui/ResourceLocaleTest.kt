@@ -131,5 +131,15 @@ class ResourceLocaleTest {
         val more = texts.single { "more" in it && "3" in it }
         assertExactLtrIsolate(more, "+3 more")
         assertEquals("+3 more", visual(more, rtl = true))
+
+        // #434 nit: what TalkBack gets is the merged region; it says the more phrase once and never the drawn `+3 more`.
+        val merged = rule.onAllNodes(
+            SemanticsMatcher("merged region") { it.config.getOrNull(SemanticsProperties.ContentDescription)?.any { d -> "Queue" in d } == true },
+        ).fetchSemanticsNodes().single()
+        val spoken = merged.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().joinToString(" | ")
+        val mergedText = merged.config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString(" | ") { it.text }
+        assertEquals("the more phrase once in [$spoken]", 1, Regex("3 more items").findAll(spoken).count())
+        assertTrue("the region speaks it at the end: [$spoken]", spoken.endsWith("3 more items"))
+        assertFalse("no drawn +N more in merged speech [$spoken]", "+3" in spoken || "more" in mergedText || "+3" in mergedText)
     }
 }

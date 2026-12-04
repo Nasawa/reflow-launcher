@@ -198,8 +198,8 @@ fun ElementMoveDialog(name: String, c: LauncherConfig, id: String, onMove: (Stri
         title = { Text(stringResource(R.string.move_to_title, name)) },
         text = {
             Column {
-                val pageLabel = if (hasRoom) stringResource(R.string.move_to_page, page + 1, pageIds.size)
-                    else stringResource(R.string.move_to_page, page + 1, pageIds.size) + ", " + stringResource(R.string.move_element_no_room)
+                val pageLabel = if (hasRoom) ResourceLocale.string(androidx.compose.ui.platform.LocalContext.current, R.string.move_to_page, page + 1, pageIds.size)
+                    else ResourceLocale.string(androidx.compose.ui.platform.LocalContext.current, R.string.move_to_page, page + 1, pageIds.size) + ", " + stringResource(R.string.move_element_no_room)
                 StepperRow(pageLabel, page, 0, pageIds.size - 1) { page = it }
                 StepperRow(stringResource(R.string.move_to_row, y + 1), y, 0, g.rows - p.h, enabled = hasRoom) { y = it }
                 StepperRow(stringResource(R.string.move_to_column, x + 1), x, 0, g.columns - p.w, enabled = hasRoom) { x = it }
