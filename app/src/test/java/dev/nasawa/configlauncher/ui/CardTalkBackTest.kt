@@ -142,6 +142,7 @@ class CardTalkBackTest {
         val el = CardFixtures.spec(
             """{"id":"w-x","type":"card","requires":6,"page":"home","x":0,"y":0,"w":4,"h":2,"title":"Sites","header":false,
                "capabilities":[{"kind":"data.file"},{"kind":"ui.reload"},{"kind":"ui.openUrl"}],
+               "data":{"staleAfter":"PT15M"},
                "layouts":{"4x2":[
                  {"type":"row","children":[
                    {"type":"button","label":"Refresh","tap":{"kind":"ui.reload"}},
@@ -152,17 +153,18 @@ class CardTalkBackTest {
                    {"type":"metric","label":"RAM","value":"34"}
                  ]}
                ]}}""")
-        show(CardView(el, CardFixtures.env(null), false), 304f, 152f)
+        show(CardView(el, CardFixtures.env("""{"updatedAt":"2026-10-19T08:38:00-06:00"}""", late), false), 304f, 228f)
         val content = node("CPU, 12. RAM, 34")
         val refresh = node("Reload data")
         val link = node("Open metrics.example.com")
+        val stale = node("stale, as of 08:38")
         val c = content.config.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
         val a1 = refresh.config.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
         val a2 = link.config.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
+        val s = stale.config.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
         assertTrue("metrics ($c) must be read before Refresh ($a1)", c < a1)
         assertTrue("metrics ($c) must be read before the open-link icon ($a2)", c < a2)
-        val staleIndex = 2f
-        assertTrue("actions ($a1) stay before stale ($staleIndex)", a1 < staleIndex && a2 < staleIndex)
+        assertTrue("actions ($a1, $a2) must be read before the stale line ($s)", a1 < s && a2 < s)
         assertEquals("Open metrics.example.com", link.config.getOrNull(SemanticsProperties.ContentDescription)!!.single())
     }
 }

@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
+import androidx.core.text.BidiFormatter
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.nasawa.configlauncher.R
@@ -49,12 +50,13 @@ class ResourceLocaleTest {
     }
 
 
-    /** BidiFormatter.unicodeWrap(..., isolate = true) uses LRI/FSI…PDI; older embeddings are LRE…PDF, sometimes with RLM. */
-    private fun isLtrWrapped(s: String): Boolean {
-        val core = s.trim('‏', '‎')
-        val starts = core.startsWith("⁨") || core.startsWith("⁦") || core.startsWith("‪")
-        val ends = core.endsWith("⁩") || core.endsWith("‬")
-        return starts && ends
+    /** Exact LTR isolate marks: LRI (U+2066) or FSI (U+2068) … PDI (U+2069). Rejects LRE/PDF (isolate = false). */
+    private fun assertExactLtrIsolate(s: String, core: String) {
+        val codes = s.codePoints().toArray().joinToString(",") { "U+%04X".format(it) }
+        assertTrue("expected LRI (U+2066) or FSI (U+2068) at the start, got $codes", s.startsWith("\u2066") || s.startsWith("\u2068"))
+        assertTrue("expected PDI (U+2069) at the end, got $codes", s.endsWith("\u2069"))
+        assertFalse("isolate=false would wrap with LRE/PDF, got $codes", "\u202A" in s || "\u202B" in s || "\u202C" in s)
+        assertEquals(core, s.substring(1, s.lastIndex))
     }
 
     @Test fun englishFallbackKeepsLatinDigitsInAnArabicLocale() {
@@ -84,16 +86,18 @@ class ResourceLocaleTest {
     @Test fun englishPlusNMoreIsWrappedInAnLtrIsolateInRtlAndATranslatedStringIsNot() {
         val formatted = "+3 more"
         val wrapped = ResourceLocale.wrapEnglishFallback(formatted, "+%1\$d more", "+%1\$d more", rtl = true)
-        assertTrue("expected an LTR isolate or embedding around +3 more, got " + wrapped.codePoints().toArray().joinToString(",") { "U+%04X".format(it) },
-            isLtrWrapped(wrapped) && formatted in wrapped)
+        assertExactLtrIsolate(wrapped, formatted)
         assertEquals("+3 more", visual(wrapped, rtl = true))
         assertEquals(formatted, ResourceLocale.wrapEnglishFallback(formatted, "+%1\$d more", "+%1\$d more", rtl = false))
-        val translated = "+٣ أكثر"
-        assertEquals(translated, ResourceLocale.wrapEnglishFallback(translated, "+%1\$d أكثر", "+%1\$d more", rtl = true))
-        // The real English fallback in an Arabic context is also wrapped.
         val fromResources = ResourceLocale.wrapEnglishCardMore(ctx, ResourceLocale.string(ctx, R.string.card_more, 3), rtl = true)
-        assertTrue(isLtrWrapped(fromResources))
-        assertEquals("+3 more", visual(fromResources, rtl = true))
+        assertExactLtrIsolate(fromResources, "+3 more")
+
+        // A translated string that unicodeWrap would actually change if we wrapped translations too.
+        val translated = "+3 de plus"
+        val translatedTemplate = "+%1\$d de plus"
+        val wouldWrap = BidiFormatter.getInstance(true).unicodeWrap(translated, true)
+        assertNotEquals("fixture must change if translations were wrapped", translated, wouldWrap)
+        assertEquals(translated, ResourceLocale.wrapEnglishFallback(translated, translatedTemplate, "+%1\$d more", rtl = true))
     }
 
     @Test fun aTruncatedListUsesLatinDigitsAndKeepsPlusNMoreInRtl() {
@@ -120,6 +124,12 @@ class ResourceLocaleTest {
         val arabic = String.format(Locale("ar"), "%d", 4)
         assertFalse("device-locale digits must not appear in $said", arabic in said)
 
-        // The drawn '+3 more' is clearAndSetSemantics so TalkBack reads card_more_a11y; wrap is asserted above.
+        val texts = rule.onAllNodes(
+            SemanticsMatcher("has text") { it.config.getOrNull(SemanticsProperties.Text) != null },
+            useUnmergedTree = true,
+        ).fetchSemanticsNodes().mapNotNull { it.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { a -> a.text } }
+        val more = texts.single { "more" in it && "3" in it }
+        assertExactLtrIsolate(more, "+3 more")
+        assertEquals("+3 more", visual(more, rtl = true))
     }
 }

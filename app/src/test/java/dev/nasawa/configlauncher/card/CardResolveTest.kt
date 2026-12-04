@@ -3,6 +3,7 @@ package dev.nasawa.configlauncher.card
 import dev.nasawa.configlauncher.card.CardResolve.EnglishWords
 import dev.nasawa.configlauncher.card.CardResolve.NONE
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -216,5 +217,20 @@ class CardResolveTest {
         assertEquals("Open link", missing.spoken)
         val blocked = resolve(spec("""[{"type":"icon","name":"open_in_new","tap":{"kind":"ui.openUrl","url":"javascript:alert(1)"}}]""", caps = caps), null).single() as CardResolve.IconR
         assertEquals("Open link", blocked.spoken)
+    }
+
+    @Test fun anOpenUrlIconWithUserinfoOrIpv6PinsHostOrOpenLink() {
+        val caps = """[{"kind":"data.file"},{"kind":"ui.openUrl"}]"""
+        val userinfo = resolve(spec("""[{"type":"icon","name":"open_in_new","tap":{"kind":"ui.openUrl","url":"https://user:s3cret@metrics.example.com/path"}}]""", caps = caps), null).single() as CardResolve.IconR
+        assertEquals("Open metrics.example.com", userinfo.spoken)
+        assertFalse(userinfo.spoken!!.contains("user") || userinfo.spoken!!.contains("s3cret"))
+        val idn = resolve(spec("""[{"type":"icon","name":"open_in_new","tap":{"kind":"ui.openUrl","url":"https://münchen.example.com/status"}}]""", caps = caps), null).single() as CardResolve.IconR
+        assertEquals("Open xn--mnchen-3ya.example.com", idn.spoken)
+        val ipv4 = resolve(spec("""[{"type":"icon","name":"open_in_new","tap":{"kind":"ui.openUrl","url":"http://192.168.1.5/health"}}]""", caps = caps), null).single() as CardResolve.IconR
+        assertEquals("Open 192.168.1.5", ipv4.spoken)
+        val lan = resolve(spec("""[{"type":"icon","name":"open_in_new","tap":{"kind":"ui.openUrl","url":"http://nas.local/"}}]""", caps = caps), null).single() as CardResolve.IconR
+        assertEquals("Open nas.local", lan.spoken)
+        val ipv6 = resolve(spec("""[{"type":"icon","name":"open_in_new","tap":{"kind":"ui.openUrl","url":"https://[2001:db8::1]/metrics"}}]""", caps = caps), null).single() as CardResolve.IconR
+        assertEquals("Open link", ipv6.spoken)
     }
 }

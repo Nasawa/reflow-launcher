@@ -44,7 +44,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.semantics.traversalIndex
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -301,7 +303,11 @@ private fun ListView(r: CardResolve.ListR) {
                         LocalLayoutDirection.current == LayoutDirection.Rtl,
                     )
                     Text(moreText, style = capStyle, maxLines = 1,
-                        modifier = Modifier.clearAndSetSemantics { contentDescription = words.more(n) })
+                        modifier = Modifier.clearAndSetSemantics {
+                            // TalkBack reads card_more_a11y; the drawn isolate stays in Text so tests can see it.
+                            contentDescription = words.more(n)
+                            text = AnnotatedString(moreText)
+                        })
                 }
             }
         }

@@ -5,15 +5,14 @@ import android.content.res.Configuration
 import android.content.res.Resources
 import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
-import androidx.core.text.BidiFormatter
 import java.util.Locale
 
 /**
  * #431: digits in a formatted string follow the language of the resource that was actually used, not the
  * device locale. An English fallback keeps Latin digits; a real translation is formatted in its own locale.
  * When the English `+%1$d more` is shown in an RTL layout, the whole formatted phrase is wrapped in an LTR
- * isolate (the same as [BidiFormatter.unicodeWrap]) so it stays `+3 more`. A translated RTL string sets its
- * own order and is left alone.
+ * isolate (LRI … PDI). [androidx.core.text.BidiFormatter.unicodeWrap] still uses LRE/PDF even with
+ * isolate = true, so the marks are applied directly. A translated RTL string sets its own order and is left alone.
  */
 internal object ResourceLocale {
     fun string(context: Context, @StringRes id: Int, vararg args: Any): String {
@@ -40,7 +39,8 @@ internal object ResourceLocale {
     /** Isolate only the English fallback in an RTL paragraph; leave a translated string's order alone. */
     fun wrapEnglishFallback(formatted: String, resolvedTemplate: String, englishTemplate: String, rtl: Boolean): String {
         if (!rtl || resolvedTemplate != englishTemplate) return formatted
-        return BidiFormatter.getInstance(true).unicodeWrap(formatted, true)
+        // LRI (U+2066) … PDI (U+2069). BidiFormatter.unicodeWrap emits LRE/PDF even when isolate is true.
+        return "\u2066$formatted\u2069"
     }
 
     fun digitsLocale(resolvedTemplate: String, englishTemplate: String, device: Locale): Locale =
