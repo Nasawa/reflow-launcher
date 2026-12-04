@@ -364,7 +364,12 @@
     <string name="open_confirm_open">Open</string>
     <string name="open_confirm_cancel">Cancel</string>
     <!-- TalkBack phrases (Pragma #377). On-screen `card_more` stays `+%1$d more`. -->
-    <string name="card_button_a11y">%1$s, button</string>
+    <!-- #430 (Pragma): the label only; Role.Button speaks the role. Never put the role word in a label. A ui.reload button uses reload_action_a11y ("Reload data"), not the drawn label. -->
+    <string name="card_button_a11y">%1$s</string>
+    <!-- #430 (Pragma): open-link icon. %1$s is the link's host in canonical form, never the path or query. -->
+    <string name="link_open_a11y">Open %1$s</string>
+    <!-- Fallback when the host can't be shown. Pragma named the wording, not the resource; this is the name we picked. -->
+    <string name="link_open_fallback_a11y">Open link</string>
     <string name="card_list_a11y">%1$s, list, %2$s</string>
     <string name="card_list_a11y_unlabelled">List, %1$s</string>
     <plurals name="card_list_items">

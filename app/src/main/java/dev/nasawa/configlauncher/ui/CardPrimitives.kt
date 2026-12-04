@@ -35,13 +35,16 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -51,6 +54,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.nasawa.configlauncher.R
@@ -59,7 +63,6 @@ import dev.nasawa.configlauncher.card.CardSizing
 import dev.nasawa.configlauncher.card.CardSpec
 import dev.nasawa.configlauncher.config.Card
 import dev.nasawa.configlauncher.config.Thresholds
-import androidx.compose.ui.res.stringResource
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -108,6 +111,9 @@ internal fun hasTappableDescendant(n: CardResolve.R): Boolean = when (n) {
     else -> false
 }
 
+/** #430: Refresh and the open-link icon are read after the metrics (content is 1, stale is 2), even when they're drawn above. */
+internal const val CARD_ACTION_TRAVERSAL = 1.5f
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Modifier.node(r: CardResolve.R, spoken: String? = null): Modifier {
@@ -124,6 +130,8 @@ private fun Modifier.node(r: CardResolve.R, spoken: String? = null): Modifier {
         .clearAndSetSemantics {
             contentDescription = said
             role = Role.Button
+            // Content comes before controls: only buttons and tappable icons, not tappable tiles or text.
+            if (r is CardResolve.ButtonR || r is CardResolve.IconR) traversalIndex = CARD_ACTION_TRAVERSAL
             onLongClick { env.onLong(); true }
         }
 }
@@ -286,7 +294,13 @@ private fun ListView(r: CardResolve.ListR) {
                 }
                 if (show < total) {
                     val n = total - show
-                    Text(stringResource(R.string.card_more, n), style = capStyle, maxLines = 1,
+                    val ctx = LocalContext.current
+                    val moreText = ResourceLocale.wrapEnglishCardMore(
+                        ctx,
+                        ResourceLocale.string(ctx, R.string.card_more, n),
+                        LocalLayoutDirection.current == LayoutDirection.Rtl,
+                    )
+                    Text(moreText, style = capStyle, maxLines = 1,
                         modifier = Modifier.clearAndSetSemantics { contentDescription = words.more(n) })
                 }
             }

@@ -3,6 +3,7 @@ package dev.nasawa.configlauncher.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -117,5 +118,51 @@ class CardTalkBackTest {
         assertEquals(2f, staleIndex)
         assertNull("the stale header row is not an actionable node", stale.config.getOrNull(SemanticsActions.OnClick))
         assertEquals("long-press stays on the card, not on the stale row", 0, longs)
+    }
+
+    @Test fun aReloadButtonIsSpokenAsReloadDataAndRoleButtonDoesNotRepeatTheWord() {
+        show(view(example, exampleData))
+        val refresh = node("Reload data")
+        assertEquals(Role.Button, refresh.config.getOrNull(SemanticsProperties.Role))
+        assertEquals("Reload data", refresh.config.getOrNull(SemanticsProperties.ContentDescription)!!.single())
+        rule.onNodeWithContentDescription("Refresh, button", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithContentDescription("Reload data, button", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test fun anOpenLinkIconIsSpokenAsOpenHostNeverPathOrQuery() {
+        show(view(example, exampleData))
+        val icon = node("Open status.example.org")
+        assertEquals(Role.Button, icon.config.getOrNull(SemanticsProperties.Role))
+        val said = icon.config.getOrNull(SemanticsProperties.ContentDescription)!!.single()
+        assertFalse("path or query must not be read: $said", "/" in said || "?" in said)
+        rule.onNodeWithContentDescription("Open link", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test fun metricsAreReadBeforeActionsEvenWhenTheActionsAreDrawnAbove() {
+        val el = CardFixtures.spec(
+            """{"id":"w-x","type":"card","requires":6,"page":"home","x":0,"y":0,"w":4,"h":2,"title":"Sites","header":false,
+               "capabilities":[{"kind":"data.file"},{"kind":"ui.reload"},{"kind":"ui.openUrl"}],
+               "layouts":{"4x2":[
+                 {"type":"row","children":[
+                   {"type":"button","label":"Refresh","tap":{"kind":"ui.reload"}},
+                   {"type":"icon","name":"open_in_new","tap":{"kind":"ui.openUrl","url":"https://metrics.example.com/path?q=1"}}
+                 ]},
+                 {"type":"row","children":[
+                   {"type":"metric","label":"CPU","value":"12"},
+                   {"type":"metric","label":"RAM","value":"34"}
+                 ]}
+               ]}}""")
+        show(CardView(el, CardFixtures.env(null), false), 304f, 152f)
+        val content = node("CPU, 12. RAM, 34")
+        val refresh = node("Reload data")
+        val link = node("Open metrics.example.com")
+        val c = content.config.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
+        val a1 = refresh.config.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
+        val a2 = link.config.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
+        assertTrue("metrics ($c) must be read before Refresh ($a1)", c < a1)
+        assertTrue("metrics ($c) must be read before the open-link icon ($a2)", c < a2)
+        val staleIndex = 2f
+        assertTrue("actions ($a1) stay before stale ($staleIndex)", a1 < staleIndex && a2 < staleIndex)
+        assertEquals("Open metrics.example.com", link.config.getOrNull(SemanticsProperties.ContentDescription)!!.single())
     }
 }
