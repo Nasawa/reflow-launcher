@@ -13,6 +13,18 @@ import dev.nasawa.configlauncher.secrets.SecretEntry
 object FetchWarnings {
     private fun shown(origin: String) = SecretEntry.displayOrigin(origin)
 
+    /** The clause used when a last-good snapshot is in memory. */
+    const val LAST_GOOD_KEPT = "so the last good data is kept."
+    /** The clause used when there is no last-good snapshot (a first failure, or the first failure after a restart). */
+    const val NO_LAST_GOOD = "and there's no last good data yet, so values show — and progress bars stay empty until a fetch works."
+
+    /** Swap the last-good clause to match whether a snapshot is in memory right now. Leaves "nothing was sent" and "wasn't followed" sentences alone. */
+    fun withLastGood(sentence: String, hasLastGood: Boolean): String = when {
+        hasLastGood && NO_LAST_GOOD in sentence -> sentence.replace(NO_LAST_GOOD, LAST_GOOD_KEPT)
+        !hasLastGood && LAST_GOOD_KEPT in sentence -> sentence.replace(LAST_GOOD_KEPT, NO_LAST_GOOD)
+        else -> sentence
+    }
+
     /** `warn_fetch_unreachable`. The spec's user text is [unreachableText]; it is written after the path like every other sentence. */
     fun unreachable(path: String, origin: String) = "$path: ${unreachableText(origin)}"
     fun unreachableText(origin: String) = "Can't reach ${shown(origin)}. Reflow connects directly and doesn't use network proxies."
@@ -54,17 +66,19 @@ object FetchWarnings {
         """$sourcePath: "${shown(origin)}" isn't approved for this widget, so nothing was sent. Approve that site for the widget, or remove this source."""
 
     /** The secure connection failed (a certificate Android doesn't trust is never accepted silently). */
-    fun tlsFailed(sourcePath: String, origin: String) =
-        """$sourcePath: couldn't connect securely to "${shown(origin)}", so the last good data is kept. Check that the site's certificate is valid and trusted by Android."""
+    fun tlsFailed(sourcePath: String, origin: String, hasLastGood: Boolean = true) = withLastGood(
+        """$sourcePath: couldn't connect securely to "${shown(origin)}", so the last good data is kept. Check that the site's certificate is valid and trusted by Android.""",
+        hasLastGood,
+    )
 
     /** A redirect with no usable address. */
     fun badRedirect(sourcePath: String) =
         "$sourcePath: the server sent a redirect without a usable address, so it wasn't followed. Check the source address."
 
-    /** The answer came (or the request couldn't go) but can't be used; one sentence per [Why]. Last-good data is kept where the sentence says so. */
-    fun failed(sourcePath: String, origin: String, why: Why): String {
+    /** The answer came (or the request couldn't go) but can't be used; one sentence per [Why]. The last-good clause is swapped when there is no snapshot in memory. */
+    fun failed(sourcePath: String, origin: String, why: Why, hasLastGood: Boolean = true): String {
         val o = shown(origin)
-        return when (why) {
+        return withLastGood(when (why) {
             is Why.Status -> """$sourcePath: "$o" answered with HTTP ${why.code}, so the last good data is kept. Check the source address and that the server is working."""
             Why.TooLarge -> """$sourcePath: the answer from "$o" was over 128 KB, so the last good data is kept. Use an endpoint that returns less data."""
             Why.NotJson -> """$sourcePath: the answer from "$o" wasn't valid JSON, so the last good data is kept. Point the source at an endpoint that returns a JSON object."""
@@ -77,7 +91,7 @@ object FetchWarnings {
                 if (origin.isEmpty()) "$sourcePath: the request couldn't be built, so nothing was sent. Check the source address and its header values."
                 else """$sourcePath: the request to "$o" couldn't be built, so nothing was sent. Check the source address and its header values."""
             Why.Timeout -> """$sourcePath: "$o" didn't answer within 10 seconds, so the last good data is kept. Check that the server is running and reachable."""
-        }
+        }, hasLastGood)
     }
 
     // Pragma's final copy for the scheduler (#403). `$sourcePath` is `elements[N].data.sources[i]`; no sentence echoes a URL path, query, header or body.

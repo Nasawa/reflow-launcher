@@ -111,7 +111,7 @@ internal fun CardNodes(nodes: List<CardResolve.R>, modifier: Modifier = Modifier
     val gap = with(LocalDensity.current) { (if (vertical) m.tokens.gap else m.tokens.gap).dp.roundToPx() }
     CardFlow(vertical, gap, modifier) {
         nodes.forEach { r ->
-            Box(Modifier.cardChild(CardChild(r.path, r.priority, if (vertical) null else r.weight ?: if (r is CardResolve.Group || r is CardResolve.ListR) 1 else null,
+            Box(Modifier.cardChild(CardChild(r.path, r.priority, if (vertical) null else r.weight ?: if (r is CardResolve.Group || r is CardResolve.ListR || r is CardResolve.Metric) 1 else null,
                 flex = r is CardResolve.ListR && r.maxItems == null))) { CardNode(r) }
         }
     }
@@ -203,10 +203,12 @@ private fun MetricView(r: CardResolve.Metric) {
         r.label?.let {
             Text(it, style = cardStyle(CardSizing.Role.Caption, look.textSecondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(r.value, style = cardStyle(CardSizing.Role.Metric, value), maxLines = 1, softWrap = false)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            // #417: in a tight row the value ellipsizes so a sibling metric still gets room (the unit still drops first).
+            Text(r.value, Modifier.weight(1f, fill = false), style = cardStyle(CardSizing.Role.Metric, value),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, softWrap = false)
             if (r.tone != CardResolve.NONE) StatusMark(r.tone, Modifier.padding(start = m.tokens.gapS.dp))
-            // Too narrow: the unit goes first (value never truncates).
+            // Too narrow: the unit goes first.
             r.unit?.let { u ->
                 Text(u, Modifier.padding(start = m.tokens.gapS.dp).layout { mm, c ->
                     val p = mm.measure(Constraints(0, Constraints.Infinity, 0, c.maxHeight))

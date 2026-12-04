@@ -500,6 +500,22 @@ class RefreshSchedulerTest {
         w.advance(2 * min); w.ok(2); assertTrue(w.sched.warnings.value.isEmpty())
     }
 
+    @Test fun aFailureUsesTheKeptTailWhenASnapshotIsInMemoryAndTheNoLastGoodTailAfterARestart() {
+        val path = "elements[0].data.sources[0]"; val origin = "https://ha.example"
+        // SourceFetcher emits the kept-tail sentence; the scheduler swaps it from the in-memory snapshot.
+        val fromFetcher = FetchWarnings.tlsFailed(path, origin)
+        fun failTls(w: World, i: Int) = w.calls[i].done(Outcome.Failed(Failure.Tls, fromFetcher))
+
+        val withSnap = World(); withSnap.sched.setSources(listOf(source(every = min))); withSnap.open(); withSnap.ok(0)
+        withSnap.advance(min); failTls(withSnap, 1)
+        assertEquals(listOf(FetchWarnings.tlsFailed(path, origin, hasLastGood = true)), withSnap.sched.warnings.value)
+
+        val afterRestart = World(); afterRestart.sched.setSources(listOf(source())); afterRestart.open()
+        failTls(afterRestart, 0)
+        assertEquals(listOf(FetchWarnings.tlsFailed(path, origin, hasLastGood = false)), afterRestart.sched.warnings.value)
+        assertTrue("a new scheduler has no snapshot from the earlier one", afterRestart.sched.snapshots.value.isEmpty())
+    }
+
     // ---- #369 RW-9b: when each answer finished (the `as of` fallback), and nothing kept across a restart ----
 
     private fun times(w: World) = w.sched.fetchedAt.value["w1"].orEmpty()

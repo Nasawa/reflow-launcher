@@ -449,4 +449,24 @@ class CardTileTest {
         assertEquals("no white text in the ▲ box (found $white px)", 0, white)
     }
 
+    @Test fun aTwoMetricRowWithALongFirstValueStillShowsTheSecond() {
+        // #417: a long first value used to take the row, dropping the second metric. Both must stay visible (the first ellipsizes).
+        val el = CardFixtures.spec(
+            """{"id":"w-x","type":"card","requires":6,"page":"home","x":0,"y":0,"w":4,"h":2,"title":"Sites","header":false,
+               "layouts":{"4x2":[{"type":"row","children":[
+                 {"type":"metric","label":"Site A","value":"THIS-VALUE-IS-VERY-LONG-AND-WOULD-EAT-THE-ROW","weight":1},
+                 {"type":"metric","label":"Site B","value":"up","weight":1}
+               ]}]}}""")
+        show(CardView(el, CardFixtures.env(null), false), 160f, 80f, 80f)
+        rule.waitForIdle()
+        val a = rule.onAllNodes(hasText("Site A"), useUnmergedTree = true).filterToOne(hasText("Site A")).fetchSemanticsNode()
+        val b = rule.onAllNodes(hasText("Site B"), useUnmergedTree = true).filterToOne(hasText("Site B")).fetchSemanticsNode()
+        val up = rule.onAllNodes(hasText("up"), useUnmergedTree = true).filterToOne(hasText("up")).fetchSemanticsNode()
+        assertTrue("Site A is placed", a.size.width > 0 && a.size.height > 0)
+        assertTrue("Site B is placed", b.size.width > 0 && b.size.height > 0)
+        assertTrue("the second value is placed", up.size.width > 0 && up.size.height > 0)
+        assertTrue("Site B is to the right of Site A", b.boundsInRoot.left + 1f >= a.boundsInRoot.left)
+        assertTrue("both values fit in the card", b.boundsInRoot.right <= 160f * rule.density.density + 1f)
+        rule.onNodeWithContentDescription("not shown", substring = true, useUnmergedTree = true).assertDoesNotExist()
+    }
 }

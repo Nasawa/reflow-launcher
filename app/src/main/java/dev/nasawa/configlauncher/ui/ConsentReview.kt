@@ -214,9 +214,13 @@ fun ConsentSnackbar(s: ConsentSnack, onUndo: () -> Unit, modifier: Modifier = Mo
 /** #414: the http privacy note under a detail-page line. A link uses `cap_http_note_link`; a Connect or Secret line uses `cap_http_note` with the origin as the host. */
 @Composable
 private fun httpNotes(l: Line) {
+    // #417 / Grace #416: Connect lines also get `cap_private_note` for a literal LAN http origin or localhost, same helper as the Allow sheet.
     val notes = when (l.kind) {
         Line.Kind.OpenSource -> listOf(stringResource(R.string.cap_http_note_link, l.arg ?: "")).takeIf { l.http }.orEmpty()
-        Line.Kind.Net -> l.origins.filter { it.startsWith("http://") }.map { stringResource(R.string.cap_http_note, ConsentUi.netHost(it)) }
+        Line.Kind.Net -> l.origins.filter { it.startsWith("http://") }.flatMap { o ->
+            listOf(stringResource(R.string.cap_http_note, ConsentUi.netHost(o))) +
+                if (ConsentUi.privateNote(o)) listOf(stringResource(R.string.cap_private_note, ConsentUi.netHost(o))) else emptyList()
+        }
         Line.Kind.Secret -> listOf(stringResource(R.string.cap_http_note, ConsentUi.netHost(l.origin ?: ""))).takeIf { l.http }.orEmpty()
         else -> emptyList()
     }

@@ -943,6 +943,9 @@ class Formatters(unittest.TestCase):
         self.assertEqual("0s", self.text("{data:started_at|since}", equal))
         fetched = dict(self.env, fetch={"status": {"last_updated": "2026-11-28T09:38:25-07:00"}})
         self.assertEqual("0s", self.text("{fetch:status.last_updated|since}", fetched))
+        # #417 / Grace #416: a large future skew is also 0s (the zero clamp, not a minus).
+        year = dict(self.env, now=datetime.fromisoformat("2025-11-28T14:35:00+00:00"))
+        self.assertEqual("0s", self.text("{data:started_at|since}", year))
         self.assertEqual("-1h", V.Bindings.format_duration(-3600))
 
     def test_missing_versus_empty_versus_default(self):

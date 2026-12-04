@@ -276,7 +276,7 @@ class RefreshScheduler(
                 is Outcome.Rejected -> { st.waiting = true; st.warnings = outcome.warnings; attemptFailed(src) }
                 is Outcome.Failed -> {
                     attemptFailed(src)
-                    st.failures++; st.warnings = listOf(outcome.warning)
+                    st.failures++; st.warnings = listOf(FetchWarnings.withLastGood(outcome.warning, hasAnswer(src)))
                     val mult = 1L shl minOf(st.failures, MAX_DOUBLINGS)
                     st.due = now + minOf(jitter(base * mult), maxOf(base, HOUR_MS))
                 }

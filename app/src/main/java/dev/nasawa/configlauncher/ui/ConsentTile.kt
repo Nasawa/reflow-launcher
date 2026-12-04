@@ -299,7 +299,8 @@ fun ConsentSheet(prompt: ConsentUi.Prompt, appLabel: (String) -> String, onAllow
             view.filterTouchesWhenObscured = true
             onDispose { view.filterTouchesWhenObscured = was }
         }
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
+        // #417: IME insets shrink the scroll viewport so Allow stays reachable while the secret field is focused.
+        Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
             // §17.7: focus starts on the title (focusable so the request lands), never on Allow.
             Text(heading, style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.focusRequester(titleFocus).focusable().semantics { heading() })

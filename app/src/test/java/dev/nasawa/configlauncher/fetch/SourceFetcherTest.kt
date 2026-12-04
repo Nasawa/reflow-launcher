@@ -184,12 +184,54 @@ class SourceFetcherTest {
         assertEquals("""$p: "https://ha.example.com" didn't answer within 10 seconds, so the last good data is kept. Check that the server is running and reachable.""", FetchWarnings.failed(p, s, FetchWarnings.Why.Timeout))
     }
 
+    @Test fun noLastGoodDataSwapsOnlyTheKeptTailOnTlsFailedAndEveryKeptFailure() {
+        val p = "elements[2].data.sources[0]"; val s = "https://ha.example.com:443"
+        val reasons = listOf(
+            FetchWarnings.tlsFailed(p, s, hasLastGood = true) to FetchWarnings.tlsFailed(p, s, hasLastGood = false),
+            FetchWarnings.failed(p, s, FetchWarnings.Why.Status(404), hasLastGood = true) to FetchWarnings.failed(p, s, FetchWarnings.Why.Status(404), hasLastGood = false),
+            FetchWarnings.failed(p, s, FetchWarnings.Why.TooLarge, hasLastGood = true) to FetchWarnings.failed(p, s, FetchWarnings.Why.TooLarge, hasLastGood = false),
+            FetchWarnings.failed(p, s, FetchWarnings.Why.NotJson, hasLastGood = true) to FetchWarnings.failed(p, s, FetchWarnings.Why.NotJson, hasLastGood = false),
+            FetchWarnings.failed(p, s, FetchWarnings.Why.NotObject, hasLastGood = true) to FetchWarnings.failed(p, s, FetchWarnings.Why.NotObject, hasLastGood = false),
+            FetchWarnings.failed(p, s, FetchWarnings.Why.NotAnObject, hasLastGood = true) to FetchWarnings.failed(p, s, FetchWarnings.Why.NotAnObject, hasLastGood = false),
+            FetchWarnings.failed(p, s, FetchWarnings.Why.Encoded, hasLastGood = true) to FetchWarnings.failed(p, s, FetchWarnings.Why.Encoded, hasLastGood = false),
+            FetchWarnings.failed(p, s, FetchWarnings.Why.Broken, hasLastGood = true) to FetchWarnings.failed(p, s, FetchWarnings.Why.Broken, hasLastGood = false),
+            FetchWarnings.failed(p, s, FetchWarnings.Why.Timeout, hasLastGood = true) to FetchWarnings.failed(p, s, FetchWarnings.Why.Timeout, hasLastGood = false),
+        )
+        for ((kept, none) in reasons) {
+            assertTrue(kept, FetchWarnings.LAST_GOOD_KEPT in kept)
+            assertEquals(kept.replace(FetchWarnings.LAST_GOOD_KEPT, FetchWarnings.NO_LAST_GOOD), none)
+            assertTrue(none, FetchWarnings.NO_LAST_GOOD in none && FetchWarnings.LAST_GOOD_KEPT !in none)
+        }
+        // Pragma's #418 item 2 example, word for word (em dash, straight apostrophe)
+        assertEquals(
+            """$p: couldn't connect securely to "https://ha.example.com", and there's no last good data yet, so values show — and progress bars stay empty until a fetch works. Check that the site's certificate is valid and trusted by Android.""",
+            FetchWarnings.tlsFailed(p, s, hasLastGood = false),
+        )
+        // "nothing was sent" and "wasn't followed" are unchanged when there is no snapshot
+        val unchanged = listOf(
+            FetchWarnings.metadata(p, s),
+            FetchWarnings.unapproved(p, s),
+            FetchWarnings.unapprovedHop(p, s),
+            FetchWarnings.badRedirect(p),
+            FetchWarnings.failed(p, s, FetchWarnings.Why.BadRequest),
+            FetchWarnings.failed(p, "", FetchWarnings.Why.BadRequest),
+            FetchWarnings.httpsToHttp(p),
+            FetchWarnings.tooManyRedirects(p),
+        )
+        for (w in unchanged) {
+            assertEquals(w, FetchWarnings.withLastGood(w, false))
+            assertFalse(w, FetchWarnings.LAST_GOOD_KEPT in w)
+        }
+    }
+
     @Test fun noSentenceEchoesAPathQueryHeaderOrBody() {
         val p = "elements[2].data.sources[0]"; val o = "https://ha.example.com:443"
         val all = listOf(FetchWarnings.metadata(p, o), FetchWarnings.unapproved(p, o), FetchWarnings.unapprovedHop(p, o), FetchWarnings.tlsFailed(p, o), FetchWarnings.badRedirect(p),
             FetchWarnings.publicAddress(p, o, true), FetchWarnings.resolvedPublic(p, o, true), FetchWarnings.unreachable(p, o)) +
             listOf(FetchWarnings.Why.Status(500), FetchWarnings.Why.TooLarge, FetchWarnings.Why.NotJson, FetchWarnings.Why.NotObject, FetchWarnings.Why.NotAnObject, FetchWarnings.Why.Encoded, FetchWarnings.Why.Broken, FetchWarnings.Why.BadRequest, FetchWarnings.Why.Timeout).map { FetchWarnings.failed(p, o, it) }
-        for (w in all) { assertFalse(w, "/api" in w || "?" in w || "Authorization" in w || "Bearer" in w) }
+        val withNone = all + listOf(FetchWarnings.tlsFailed(p, o, hasLastGood = false)) +
+            listOf(FetchWarnings.Why.Status(500), FetchWarnings.Why.TooLarge, FetchWarnings.Why.NotJson, FetchWarnings.Why.NotObject, FetchWarnings.Why.NotAnObject, FetchWarnings.Why.Encoded, FetchWarnings.Why.Broken, FetchWarnings.Why.Timeout).map { FetchWarnings.failed(p, o, it, hasLastGood = false) }
+        for (w in withNone) { assertFalse(w, "/api" in w || "?" in w || "Authorization" in w || "Bearer" in w) }
     }
 
     @Test fun eachCauseOfAnUnreadableAnswerMapsToItsOwnSentenceAndEchoesNothingFromTheReply() {
