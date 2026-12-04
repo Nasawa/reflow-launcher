@@ -267,12 +267,19 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
     var entering by remember { mutableStateOf<SecretEntry.Request?>(null) }
     var forgetting by remember { mutableStateOf<Pair<String, String>?>(null) }
     var restoreFocus by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // Index of the forgotten unused Approved secret in that section, captured before the value is removed.
+    var restoreIndex by remember { mutableStateOf(-1) }
     // Bumped on each Forget/Cancel so the restore effect is not cancelled by clearing its own key.
     var restoreTick by remember { mutableStateOf(0) }
     val rowFocus = remember { mutableMapOf<Pair<String, String>, FocusRequester>() }
     val rowSemantics = remember { mutableMapOf<Pair<String, String>, SemanticsIdHolder>() }
     fun focusOf(key: Pair<String, String>) = rowFocus.getOrPut(key) { FocusRequester() }
     fun semanticsOf(key: Pair<String, String>) = rowSemantics.getOrPut(key) { SemanticsIdHolder() }
+    /** Unused Approved-section secrets that still have a stored value, in section order. */
+    fun unusedStoredApprovedKeys(): List<Pair<String, String>> = d.approved.mapNotNull { (l, notUsed) ->
+        val k = if (l.kind == Line.Kind.Secret) l.arg.orEmpty() to l.origin.orEmpty() else null
+        k?.takeIf { notUsed && (d.secrets[it] ?: SecretStates.State.Missing) != SecretStates.State.Missing }
+    }
     fun askForget(key: Pair<String, String>) {
         // Focus the row first so closing the confirm (Cancel or Forget) lands back here, not on Back.
         runCatching { focusOf(key).requestFocus() }
@@ -383,6 +390,8 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
     forgetting?.let { (name, origin) ->
         ForgetSecretDialog(name, origin, onForget = {
             forgetting = null
+            // Capture the index in the still-complete unused-stored list before forget drops the row.
+            restoreIndex = unusedStoredApprovedKeys().indexOf(name to origin)
             rows?.forget(name, origin)
             // No Undo (the value is gone) and no History row (the value is shared across widgets).
             onSnack(ConsentSnack(res.getString(R.string.secret_forget_snack), null, SHORT_SNACK_MS, d.id))
@@ -402,17 +411,17 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
         // does not move TalkBack, and clearing this effect's key would cancel it before it ran. Request
         // accessibility focus on the secret row for a few frames so a later window-dismiss reset cannot win.
         // An unused Approved-section secret drops its row target when the value is gone; fall back to the next
-        // still-attached approved secret row, or the Approved section heading.
+        // still-attached approved secret row (the one after the forgotten row's old position, or the previous
+        // row if it was last), or the Approved section heading.
         val approvedHeading = "approved-heading" to ""
         fun liveHolder(k: Pair<String, String>): SemanticsIdHolder? = semanticsOf(k).takeIf { it.id >= 0 }
         fun fallback(): Pair<String, String> {
             if (liveHolder(key) != null) return key
-            val remaining = d.approved.mapNotNull { (l, notUsed) ->
-                val k = if (l.kind == Line.Kind.Secret) l.arg.orEmpty() to l.origin.orEmpty() else null
-                k?.takeIf { notUsed && (d.secrets[it] ?: SecretStates.State.Missing) != SecretStates.State.Missing && liveHolder(it) != null }
-            }
-            val i = remaining.indexOf(key)
-            return remaining.getOrNull(i + 1) ?: remaining.firstOrNull() ?: approvedHeading
+            val remaining = unusedStoredApprovedKeys().filter { liveHolder(it) != null }
+            // restoreIndex was captured before the forgotten key left the list; after removal, that
+            // index is the old next row, or past the end when the forgotten row was last.
+            val i = restoreIndex
+            return remaining.getOrNull(i) ?: remaining.getOrNull(i - 1) ?: approvedHeading
         }
         repeat(6) {
             androidx.compose.runtime.withFrameNanos { }
