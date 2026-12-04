@@ -432,20 +432,39 @@ class SecretRowsTest {
         rule.onNodeWithContentDescription("· Send the secret \"ha\" to ha.example.com").assertDoesNotExist()
     }
 
-    @Test fun aReviewListRowIncludesTheHostAndSecretState() {
+    @Test fun aReviewListRowJoinsTheHostAndSecretStateWithAComma() {
+        assertEquals("Send the secret \"ha\" to ha.example.com, Not entered yet",
+            joinHostAndState("Send the secret \"ha\" to ha.example.com", "Not entered yet"))
+        assertEquals("Send the secret \"ha\" to ha.example.com",
+            joinHostAndState("Send the secret \"ha\" to ha.example.com", null))
+
         val c = cfg(); val s = allowed(c)
-        val row = ConsentUi.review(c, s.report(c), s.entries(), secretState = { n, o -> actions.state(n, o) }).allowed.single()
-        assertEquals(listOf("ha.example.com"), row.hosts)
-        assertEquals(listOf(SecretStates.State.Missing), row.secretStates.map { it.second })
-        assertTrue(row.secretStates.single().first.contains("ha.example.com"))
+        val missing = ConsentUi.review(c, s.report(c), s.entries(), secretState = { n, o -> actions.state(n, o) }).allowed.single()
+        assertEquals(listOf("ha.example.com"), missing.hosts)
+        assertEquals(listOf(SecretStates.State.Missing), missing.secretStates.map { it.third })
         rule.setContent {
             MaterialTheme {
                 ReviewScreen(ConsentUi.review(c, s.report(c), s.entries(), secretState = { n, o -> actions.state(n, o) }),
                     onNeeds = {}, onOpen = {}, onDismiss = {})
             }
         }
-        seeIn("Example Co"); seeIn("ha.example.com"); seeIn("Not entered yet")
+        rule.onNodeWithText("Send the secret \"ha\" to ha.example.com, Not entered yet", useUnmergedTree = true).assertExists()
         rule.onNodeWithContentDescription("Back").assertExists()
+    }
+
+    @Test fun aReviewListRowWithASavedSecretHasNoTrailingCommaOrState() {
+        val c = cfg(); store.put("ha", https, marker); val s = allowed(c)
+        val saved = ConsentUi.review(c, s.report(c), s.entries(), secretState = { n, o -> actions.state(n, o) }).allowed.single()
+        assertEquals(listOf(SecretStates.State.Saved), saved.secretStates.map { it.third })
+        rule.setContent {
+            MaterialTheme {
+                ReviewScreen(ConsentUi.review(c, s.report(c), s.entries(), secretState = { n, o -> actions.state(n, o) }),
+                    onNeeds = {}, onOpen = {}, onDismiss = {})
+            }
+        }
+        rule.onNodeWithText("Send the secret \"ha\" to ha.example.com", useUnmergedTree = true).assertExists()
+        rule.onNodeWithText("Send the secret \"ha\" to ha.example.com,", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        none("Not entered yet")
     }
 
     @Test fun afterForgetOrCancelFocusReturnsToTheRowNotTheBackControl() {

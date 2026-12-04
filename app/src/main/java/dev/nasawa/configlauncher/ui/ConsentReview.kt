@@ -36,6 +36,9 @@ fun consentTime(t: Long): String =
 /** The locale's list format (`a, b and c`). */
 internal fun joinList(items: List<String>): String = android.icu.text.ListFormatter.getInstance().format(items)
 
+/** Host or secret line, then the secret state if there is one, joined with a comma. A saved secret has no state and no trailing punctuation. */
+internal fun joinHostAndState(line: String, state: String?): String = if (state == null) line else "$line, $state"
+
 @Composable
 private fun secondary() = MaterialTheme.colorScheme.onSurfaceVariant
 
@@ -154,8 +157,13 @@ private fun ReviewRow(r: ConsentUi.Row, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onClick).padding(vertical = 8.dp).semantics(mergeDescendants = true) {}) {
         Text(consentText(r.title) ?: r.id, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         whereText(r.where)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = secondary()) }
-        if (r.hosts.isNotEmpty()) Text(joinList(r.hosts), style = MaterialTheme.typography.bodySmall, color = secondary())
-        r.secretStates.forEach { (origin, state) -> SecretStateText(state, origin) }
+        if (r.secretStates.isNotEmpty()) {
+            // One spoken/visible line per secret: cap_secret, then the state if any, comma-joined. A saved secret has no trailing comma.
+            r.secretStates.forEach { (name, origin, state) ->
+                val line = stringResource(R.string.cap_secret, name, ConsentUi.netHost(origin))
+                Text(joinHostAndState(line, secretStateLabel(state, origin)), style = MaterialTheme.typography.bodySmall, color = secondary())
+            }
+        } else if (r.hosts.isNotEmpty()) Text(joinList(r.hosts), style = MaterialTheme.typography.bodySmall, color = secondary())
         when (r.state) {
             Consent.State.NeedsApproval, Consent.State.NeedsApprovalAgain -> {
                 if (r.news.isNotEmpty()) Text(stringResource(R.string.review_row_new, joinList(r.news.map { nounText(it) })), style = MaterialTheme.typography.bodySmall)
@@ -387,15 +395,19 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
     }, onCancel = { confirmForget = false })
 }
 
+/** Status wording under a secret line; `null` when the value is saved (`Replace` implies it). */
+@Composable
+private fun secretStateLabel(state: SecretStates.State, origin: String): String? = when (state) {
+    SecretStates.State.Saved -> null
+    SecretStates.State.Missing -> stringResource(R.string.secret_state_missing)
+    SecretStates.State.Rejected -> stringResource(R.string.secret_state_rejected, SecretEntry.displayOrigin(origin))
+    SecretStates.State.Waiting -> stringResource(R.string.secret_state_waiting)
+}
+
 /** What a secret row says under its line (§6.1 Secret rows): a saved value says nothing, `Replace` implies it. */
 @Composable
 private fun SecretStateText(state: SecretStates.State, origin: String) {
-    val text = when (state) {
-        SecretStates.State.Saved -> return
-        SecretStates.State.Missing -> stringResource(R.string.secret_state_missing)
-        SecretStates.State.Rejected -> stringResource(R.string.secret_state_rejected, SecretEntry.displayOrigin(origin))
-        SecretStates.State.Waiting -> stringResource(R.string.secret_state_waiting)
-    }
+    val text = secretStateLabel(state, origin) ?: return
     Text(text, style = MaterialTheme.typography.bodySmall, color = secondary(), modifier = Modifier.padding(start = 10.dp))
 }
 

@@ -183,8 +183,8 @@ object ConsentUi {
                    val changed: Long?, val news: List<Noun>, val chips: List<Chip>,
                    /** Hosts this card talks to, as [host] shows them (list-page TalkBack, #423). */
                    val hosts: List<String> = emptyList(),
-                   /** Each stored or declared secret's state on this phone, keyed later by origin for the status line. */
-                   val secretStates: List<Pair<String, SecretStates.State>> = emptyList())
+                   /** Each declared or stored secret: name, origin, and its state on this phone. */
+                   val secretStates: List<Triple<String, String, SecretStates.State>> = emptyList())
 
     data class Review(val needs: List<Row>, val allowed: List<Row>, val off: List<Row>) {
         val empty get() = needs.isEmpty() && allowed.isEmpty() && off.isEmpty()
@@ -207,7 +207,7 @@ object ConsentUi {
             val hosts = (group(lines).filter { it.kind == Line.Kind.Net }.flatMap { it.origins } +
                 lines.filter { it.kind == Line.Kind.Secret }.mapNotNull { it.origin }).distinct().map(::netHost)
             val secretStates = (st.lines + e?.ceiling.orEmpty()).mapNotNull(Consent::secretOf).distinct()
-                .map { (n, o) -> o to secretState(n, o) }
+                .map { (n, o) -> Triple(n, o, secretState(n, o)) }
             Row(st.id, st.title, where(c, card), st.state, card.str("author")?.takeIf { it.isNotBlank() }, e?.changed ?: e?.seen,
                 st.missing.mapNotNull { line(st.id, it)?.kind?.let(::noun) }.distinct().sorted(),
                 lines.map { chip(it.kind) }.distinct().sorted(), hosts, secretStates)
