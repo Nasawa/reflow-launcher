@@ -3,6 +3,7 @@ package dev.nasawa.configlauncher.card
 import dev.nasawa.configlauncher.card.CardLinks.Decision
 import dev.nasawa.configlauncher.card.CardLinks.Warn
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -186,5 +187,24 @@ class CardLinksTest {
         assertEquals(Warn.Host, (tpl("https://{data:host}/p", """{"host":"x@evil.example"}""") as Decision.Refused).warn)
         // exactly one token: the answer's own URL, raw
         assertEquals(Decision.Open("https://status.example.com/a?b=c"), tpl("{data:u}", """{"u":"https://status.example.com/a?b=c"}"""))
+    }
+
+    @Test fun spokenHostIsTheCanonicalHostNeverPathOrQuery() {
+        val env = CardFixtures.env()
+        assertEquals("metrics.example.com", CardLinks.spokenHost("https://metrics.example.com/path?q=1#frag", env))
+        assertEquals("status.example.org", CardLinks.spokenHost("https://status.example.org/", env))
+        assertEquals("example.com", CardLinks.spokenHost("http://EXAMPLE.com:8080/x", env))
+    }
+
+    @Test fun spokenHostExpandsAUrlTemplate() {
+        val env = CardFixtures.env("""{"u":"https://metrics.example.com/post/1"}""")
+        assertEquals("metrics.example.com", CardLinks.spokenHost("{data:u}", env))
+    }
+
+    @Test fun spokenHostIsNullWhenTheHostCannotBeShown() {
+        val env = CardFixtures.env()
+        assertNull(CardLinks.spokenHost("not a url", env))
+        assertNull(CardLinks.spokenHost("javascript:alert(1)", env))
+        assertNull(CardLinks.spokenHost("{data:missing}", CardFixtures.env("{}")))
     }
 }

@@ -148,9 +148,10 @@ class CardResolveTest {
 
     // ---- buttons and taps
 
-    @Test fun buttonSpokenAsLabelButton() {
+    @Test fun aReloadButtonIsSpokenAsReloadDataWithoutTheRoleWord() {
         val b = resolve(spec("""[{"type":"button","label":"Reload","icon":"refresh","tap":{"kind":"ui.reload"}}]"""), null).single() as CardResolve.ButtonR
-        assertEquals("Reload, button", b.spoken)
+        assertEquals("Reload", b.label)
+        assertEquals("Reload data", b.spoken)
     }
 
     @Test fun aButtonWhoseActionIsNotAllowedIsHiddenNeverGreyed() {
@@ -188,9 +189,32 @@ class CardResolveTest {
         val caps = """[{"kind":"data.file"},{"kind":"ui.openUrl"}]"""
         val button = resolve(spec("""[{"type":"button","label":"Open blog","tap":{"kind":"ui.openUrl","url":"https://status.example.com/"}}]""", caps = caps), null).single()
         assertEquals("Open blog", CardResolve.labelOf(button))
-        assertEquals("Open blog, button", button.spoken)
+        assertEquals("Open blog", button.spoken)
         val tile = resolve(spec("""[{"type":"tile","tap":{"kind":"ui.openUrl","url":"https://status.example.com/post"},"children":[{"type":"text","text":"Latest on status.example.com"},{"type":"text","text":"Friday evening"}]}]""", caps = caps), null).single()
         assertEquals("Latest on status.example.com. Friday evening", CardResolve.labelOf(tile))
         assertEquals(listOf(tile), CardResolve.tappable(listOf(tile)))
+    }
+
+    @Test fun englishWordsButtonIsTheLabelOnly() {
+        assertEquals("Refresh", EnglishWords.button("Refresh"))
+        assertEquals("Reload data", EnglishWords.reload())
+        assertEquals("Open metrics.example.com", EnglishWords.openLink("metrics.example.com"))
+        assertEquals("Open link", EnglishWords.openLink(null))
+        assertEquals("Open link", EnglishWords.openLink(""))
+    }
+
+    @Test fun anUnlabelledOpenUrlIconIsSpokenAsOpenHostNeverPathOrQuery() {
+        val caps = """[{"kind":"data.file"},{"kind":"ui.openUrl"}]"""
+        val icon = resolve(spec("""[{"type":"icon","name":"open_in_new","tap":{"kind":"ui.openUrl","url":"https://metrics.example.com/path?q=1"}}]""", caps = caps), null).single() as CardResolve.IconR
+        assertNull(icon.label)
+        assertEquals("Open metrics.example.com", icon.spoken)
+    }
+
+    @Test fun anOpenUrlIconWithNoHostIsSpokenAsOpenLink() {
+        val caps = """[{"kind":"data.file"},{"kind":"ui.openUrl"}]"""
+        val missing = resolve(spec("""[{"type":"icon","name":"open_in_new","tap":{"kind":"ui.openUrl","url":"{data:missing}"}}]""", caps = caps), """{}""").single() as CardResolve.IconR
+        assertEquals("Open link", missing.spoken)
+        val blocked = resolve(spec("""[{"type":"icon","name":"open_in_new","tap":{"kind":"ui.openUrl","url":"javascript:alert(1)"}}]""", caps = caps), null).single() as CardResolve.IconR
+        assertEquals("Open link", blocked.spoken)
     }
 }

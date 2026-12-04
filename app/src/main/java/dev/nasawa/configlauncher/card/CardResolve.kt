@@ -19,7 +19,12 @@ object CardResolve {
 
     /** TalkBack phrasing, injected so this layer has no Android resources (English defaults here are for tests only). */
     interface Words {
+        /** The button's spoken label only; Role.Button speaks the role. Never include the word "button". */
         fun button(label: String): String
+        /** Existing `Reload data` (reload_action_a11y), used for a ui.reload button instead of the drawn label. */
+        fun reload(): String
+        /** `Open %1$s` with the canonical host, or `Open link` when the host can't be shown. */
+        fun openLink(host: String?): String
         fun list(label: String?, count: Int): String
         fun percent(label: String?, percent: Int): String
         fun more(n: Int): String
@@ -28,7 +33,9 @@ object CardResolve {
     }
 
     object EnglishWords : Words {
-        override fun button(label: String) = "$label, button"
+        override fun button(label: String) = label
+        override fun reload() = "Reload data"
+        override fun openLink(host: String?) = if (host.isNullOrBlank()) "Open link" else "Open $host"
         override fun list(label: String?, count: Int) = listOfNotNull(label, "list", if (count == 1) "1 item" else "$count items").joinToString(", ")
         override fun percent(label: String?, percent: Int) = listOfNotNull(label, "$percent percent").joinToString(", ")
         override fun more(n: Int) = if (n == 1) "1 more item" else "$n more items"
@@ -74,7 +81,8 @@ object CardResolve {
     data class IconR(
         val name: String?, val pkg: String?, val label: String?,
         override val priority: Int, override val weight: Int?, override val tap: CardSpec.Tap?, override val color: CardSpec.ColorSpec?, override val path: String,
-    ) : R { override val spoken: String? get() = label }
+        override val spoken: String? = label,
+    ) : R
 
     /** [percent] null = a missing value (an empty track). [tones]: one tone per segment or tick when `by: position`, else null and [tone] colours the fill. */
     data class Progress(
@@ -150,7 +158,11 @@ object CardResolve {
                 val empty = n.emptyText?.let { drawn(it, env) } ?: words.nothing()
                 return ListR(label, rows, n.maxItems, empty, words.list(label, rows.size), n.priority, n.weight, tap, n.color, n.path)
             }
-            is CardSpec.Icon -> return IconR(n.name, n.pkg, n.label?.let { drawn(it, env) }, n.priority, n.weight, tap, n.color, n.path)
+            is CardSpec.Icon -> {
+                val label = n.label?.let { drawn(it, env) }
+                val spoken = label ?: (tap as? CardSpec.Tap.OpenUrl)?.let { words.openLink(CardLinks.spokenHost(it.url, env)) }
+                return IconR(n.name, n.pkg, label, n.priority, n.weight, tap, n.color, n.path, spoken)
+            }
             is CardSpec.Progress -> {
                 val v = Bindings.expand(n.value, env)
                 val number = if (v.empty) null else v.number
@@ -165,7 +177,8 @@ object CardResolve {
             is CardSpec.Button -> {
                 if (!allowed(spec, tap)) return null // never greyed-and-tappable
                 val label = drawn(n.label, env) ?: return null
-                return ButtonR(label, n.icon, n.priority, n.weight, tap, n.color, n.path, words.button(label))
+                val spoken = if (tap is CardSpec.Tap.Reload) words.reload() else words.button(label)
+                return ButtonR(label, n.icon, n.priority, n.weight, tap, n.color, n.path, spoken)
             }
         }
     }
