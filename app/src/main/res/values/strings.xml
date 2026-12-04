@@ -379,6 +379,8 @@
         <item quantity="other">%d more items</item>
     </plurals>
     <string name="card_hidden_a11y">%1$s, not shown</string>
+    <!-- #419: TalkBack form of the drawn "—" placeholder for a missing value. Draft, pending Pragma. -->
+    <string name="card_no_value_a11y">no value</string>
     <string name="card_list_empty">Nothing to show</string>
     <!-- #162 (§17.13, Pragma): the card changed or left the file while its prompt was open, or Allow was refused. -->
     <string name="consent_changed_snack">\"%1$s\" changed. Review it again.</string>

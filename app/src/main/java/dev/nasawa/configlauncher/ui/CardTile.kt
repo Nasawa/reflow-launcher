@@ -55,7 +55,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -175,6 +177,9 @@ fun CardTile(
                 .then(if (focused) Modifier.focusRing() else Modifier)
                 .onKeyEvent(keys::onKey).focusable(interactionSource = focus)
                 .semantics {
+                    // #420: the card is one traversal group, so its content region and stale line are read with it,
+                    // not as loose stops after every card and the title bar.
+                    isTraversalGroup = true
                     contentDescription = said
                     onLongClick { long(); true }
                     customActions = listOf(CustomAccessibilityAction(permissions) { onPermissions(); true }) +
@@ -259,17 +264,27 @@ private fun BoxScope.ContentLayer(spec: CardSpec.Spec, resolved: List<CardResolv
     val res = LocalResources.current
     val droppedTaps = CardResolve.tappable(resolved).filter { n -> dropped.any { (p, d) -> d && (n.path == p || n.path.startsWith("$p.")) } }
     val hidden = droppedTaps.mapNotNull { n -> CardResolve.labelOf(n).takeIf { it.isNotBlank() }?.let { res.getString(R.string.card_hidden_a11y, it) } }
-    val region = summary?.let { listOf(it) }.orEmpty().ifEmpty { regionSpoken(resolved) } + hidden
-    val said = region.joinToString(". ")
+    val noValue = stringResource(R.string.card_no_value_a11y)
+    // Layout-visible list speech (drawn rows + `card_more_a11y`); filled in by ListView after it knows what fits.
+    val listSpoken = remember { mutableStateMapOf<String, String>() }
+    val region = summary?.let { listOf(it) }.orEmpty().ifEmpty { regionSpoken(resolved, listSpoken) } + hidden
+    val said = region.joinToString(". ") { spokenNoValue(it, noValue) }
     Box(Modifier.matchParentSize().padding(start = t.padCard.dp, end = endPad, bottom = t.padCard.dp, top = topPad)
-        .semantics { contentDescription = said }) {
-        if (short && header) {
-            Row(Modifier.fillMaxSize()) {
-                Text(name, Modifier.weight(0.4f, fill = false).padding(end = t.gap.dp).clearAndSetSemantics { },
-                    style = cardStyle(CardSizing.Role.Caption, look.textSecondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Box(Modifier.weight(1f)) { CardNodes(resolved) }
-            }
-        } else CardNodes(resolved, modifier = Modifier.fillMaxSize())
+        .semantics(mergeDescendants = true) {
+            // #419: merging makes this region a TalkBack stop (a node with children is otherwise skipped).
+            // #420: after the card title (index 0), before the stale line (index 2).
+            traversalIndex = 1f
+            contentDescription = said
+        }) {
+        CompositionLocalProvider(LocalListVisibleSpoken provides listSpoken) {
+            if (short && header) {
+                Row(Modifier.fillMaxSize()) {
+                    Text(name, Modifier.weight(0.4f, fill = false).padding(end = t.gap.dp).clearAndSetSemantics { },
+                        style = cardStyle(CardSizing.Role.Caption, look.textSecondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Box(Modifier.weight(1f)) { CardNodes(resolved) }
+                }
+            } else CardNodes(resolved, modifier = Modifier.fillMaxSize())
+        }
     }
 }
 
@@ -293,7 +308,11 @@ private fun BoxScope.HeaderRow(name: String, fresh: CardChrome.Freshness, view: 
             asOf != null -> stringResource(R.string.card_as_of, asOf)
             else -> null
         }
-        Row(Modifier.padding(start = t.gap.dp).then(if (staleSpoken != null && !view.reloading) Modifier.clearAndSetSemantics { contentDescription = staleSpoken } else Modifier),
+        Row(Modifier.padding(start = t.gap.dp).then(if (staleSpoken != null && !view.reloading) Modifier.clearAndSetSemantics {
+            // #420: a plain, non-actionable stop after the content. The long-press sheet stays on the card itself.
+            contentDescription = staleSpoken
+            traversalIndex = 2f
+        } else Modifier),
             verticalAlignment = Alignment.CenterVertically) {
             if (right != null) Text(right, style = cap, maxLines = 1)
             // No `updatedAt`: a 12 dp dashboard glyph marks it as a widget.
@@ -319,7 +338,13 @@ internal fun StaleMark(modifier: Modifier = Modifier, against: Color? = null) {
 private fun BoxScope.StaleCorner(spoken: String?, cue: Boolean, backdrop: Color) {
     val m = LocalCardMetrics.current
     StaleMark(Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp + (if (cue) 16.dp else 0.dp))
-        .semantics { if (spoken != null) contentDescription = spoken }, against = backdrop)
+        .clearAndSetSemantics {
+            if (spoken != null) {
+                // #420: a plain, non-actionable stop after the content. The long-press sheet stays on the card itself.
+                contentDescription = spoken
+                traversalIndex = 2f
+            }
+        }, against = backdrop)
 }
 
 /** The colour under the chrome: last drawn scrim composited over the card surface, else the surface itself. */
@@ -343,4 +368,34 @@ private fun BoxScope.SizeCue() {
     Box(Modifier.matchParentSize().border(2.dp, SizeCueAmber, RoundedCornerShape(12.dp)))
     Text("▲", color = SizeCueAmber, fontSize = androidx.compose.ui.unit.TextUnit(12f, androidx.compose.ui.unit.TextUnitType.Sp),
         modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).clearAndSetSemantics { })
+}
+
+/**
+ * #419: a drawn missing-value dash is spoken as [noValue] (`card_no_value_a11y`), not as a literal "—".
+ * Wrap [noValue] in commas when text follows it (`updated, no value, ago`); use a single comma before it when it
+ * comes last (`Used, no value`). If punctuation already sits next to the dash, use that instead of adding a comma.
+ */
+internal fun spokenNoValue(text: String, noValue: String): String {
+    if (Bindings.MISSING !in text) return text
+    val dash = Bindings.MISSING
+    fun punct(c: Char) = c in ",.;:!?"
+    return buildString {
+        var i = 0
+        while (i < text.length) {
+            val at = text.indexOf(dash, i)
+            if (at < 0) { append(text, i, text.length); break }
+            var end = at
+            while (end > i && text[end - 1].isWhitespace()) end--
+            append(text, i, end)
+            when {
+                isEmpty() -> {}
+                punct(last()) -> append(' ')
+                else -> append(", ")
+            }
+            append(noValue)
+            i = at + dash.length
+            while (i < text.length && text[i].isWhitespace()) i++
+            if (i < text.length && !punct(text[i])) append(", ")
+        }
+    }
 }

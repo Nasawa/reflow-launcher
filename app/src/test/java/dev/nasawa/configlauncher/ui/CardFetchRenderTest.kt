@@ -88,7 +88,7 @@ class CardFetchRenderTest {
     @Test fun beforeTheFirstAnswerTheTokensAreMissingAndTheDefaultShows() {
         val (_, c) = launch(Elements.FL_FETCH)
         assertEquals("the scheduler started the one fetch", 1, c.calls.size)
-        see("Used —")
+        see("Used, no value")
         see("none")
     }
 
@@ -155,7 +155,7 @@ class CardFetchRenderTest {
         val (sched, c) = launch(Elements.FL_CARDS_READOUT)
         assertTrue("the scheduler is inert below 7", c.calls.isEmpty())
         assertTrue(sched.snapshots.value.isEmpty())
-        see("Used —")
+        see("Used, no value")
         see("none")
     }
 }
