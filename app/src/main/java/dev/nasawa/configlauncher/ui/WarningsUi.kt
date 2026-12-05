@@ -18,7 +18,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -41,7 +40,7 @@ object WarningsText {
 /** The Warnings section: header `1 warning` / `3 warnings`, each warning with its path, ▲ instead of ■. */
 @Composable
 fun WarningsDialog(warnings: List<String>, onCopy: (String) -> Unit, onDismiss: () -> Unit) {
-    val header = pluralStringResource(R.plurals.warnings_header, warnings.size, warnings.size)
+    val header = localQuantity(R.plurals.warnings_header, warnings.size)
     var copiedAt by remember { mutableStateOf<Long?>(null) }
     val announce = stringResource(R.string.warnings_copied)
     LaunchedEffect(copiedAt) { if (copiedAt != null) { delay(WarningsText.COPIED_MS); copiedAt = null } }

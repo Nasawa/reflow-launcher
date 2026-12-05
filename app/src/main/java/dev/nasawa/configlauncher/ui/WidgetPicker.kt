@@ -118,7 +118,7 @@ private fun RecipeHeader(name: String) {
 /** A recipe row: its label and `w × h`, no preview (the card is drawn live once it is on home). Tap adds it. */
 @Composable
 private fun RecipeRow(label: String, r: RecipeEdits.Recipe, onPick: () -> Unit) {
-    val size = stringResource(R.string.widget_size_chip, r.w, r.h)
+    val size = localString(R.string.widget_size_chip, r.w, r.h)
     Row(Modifier.fillMaxWidth().clickable(onClick = onPick).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.width(8.dp))
@@ -141,7 +141,7 @@ private fun GroupHeader(g: WidgetPickerModel.Group) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PickRow(p: WidgetRuntime.Pick, onPick: () -> Unit, onLong: () -> Unit) {
-    val size = stringResource(R.string.widget_size_chip, p.w, p.h)
+    val size = localString(R.string.widget_size_chip, p.w, p.h)
     Row(Modifier.fillMaxWidth().combinedClickable(onClick = onPick, onLongClick = onLong).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(width = 120.dp, height = 72.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {

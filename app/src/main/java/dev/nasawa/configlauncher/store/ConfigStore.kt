@@ -266,6 +266,9 @@ class ConfigStore(private val context: Context, private val scope: CoroutineScop
         when (src) {
             is LocalFileSource -> {
                 if (!isDebuggable) return // FileObserver is only for adb edits on debug builds (§18.5)
+                // Robolectric's ShadowFileObserver opens a WatchService it never closes, so each
+                // start() would leak an inotify instance for the rest of the JVM (the default cap is 128).
+                if (android.os.Build.FINGERPRINT.contains("robolectric", ignoreCase = true)) return
                 src.dir.mkdirs()
                 val mask = FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO or FileObserver.CREATE or FileObserver.DELETE
                 val onEvent = { path: String? -> if (path == LocalFileSource.FILE_NAME) pollNow() }

@@ -15,7 +15,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
@@ -70,7 +69,7 @@ fun B9Banner(count: Int, onReview: () -> Unit, onDismiss: () -> Unit) {
     ) {
         Shield(Color.White, 18.dp)
         Spacer(Modifier.width(8.dp))
-        Text(pluralStringResource(R.plurals.b9_widgets_review, count, count), color = Color.White, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+        Text(localQuantity(R.plurals.b9_widgets_review, count), color = Color.White, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
         TextButton(onReview, colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = B9Colors.review)) { Text(stringResource(R.string.b9_review)) }
         val dismiss = stringResource(R.string.b9_dismiss_a11y)
         TextButton(onDismiss, Modifier.semantics { contentDescription = dismiss }) { Text("×", color = Color.White) }
@@ -83,7 +82,7 @@ fun B9Banner(count: Int, onReview: () -> Unit, onDismiss: () -> Unit) {
  */
 @Composable
 fun ReviewCountChip(count: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val said = pluralStringResource(R.plurals.chip_review_a11y, count, count)
+    val said = localQuantity(R.plurals.chip_review_a11y, count)
     Box(
         modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clickable(onClick = onClick).clearAndSetSemantics {
             contentDescription = said; liveRegion = LiveRegionMode.Polite; onClick { onClick(); true }
@@ -139,15 +138,15 @@ fun ReviewScreen(review: ConsentUi.Review, onNeeds: (String) -> Unit, onOpen: (S
     FullScreen(stringResource(R.string.review_title), onDismiss, snack = { snack?.let { ConsentSnackbar(it, onUndo) } ?: notice?.let { NoticeSnack(it) } }) {
         if (review.empty) Text(stringResource(R.string.review_empty), color = secondary(), modifier = Modifier.padding(top = 24.dp))
         if (review.needs.isNotEmpty()) {
-            Section(stringResource(R.string.review_section_needs, review.needs.size))
+            Section(localString(R.string.review_section_needs, review.needs.size))
             review.needs.forEach { r -> ReviewRow(r) { onNeeds(r.id) } }
         }
         if (review.allowed.isNotEmpty()) {
-            Section(stringResource(R.string.review_section_allowed, review.allowed.size))
+            Section(localString(R.string.review_section_allowed, review.allowed.size))
             review.allowed.forEach { r -> ReviewRow(r) { onOpen(r.id) } }
         }
         if (review.off.isNotEmpty()) {
-            Section(stringResource(R.string.review_section_off, review.off.size))
+            Section(localString(R.string.review_section_off, review.off.size))
             review.off.forEach { r -> ReviewRow(r) { onOpen(r.id) } }
         }
     }

@@ -201,8 +201,8 @@ fun ElementMoveDialog(name: String, c: LauncherConfig, id: String, onMove: (Stri
                 val pageLabel = if (hasRoom) ResourceLocale.string(androidx.compose.ui.platform.LocalContext.current, R.string.move_to_page, page + 1, pageIds.size)
                     else ResourceLocale.string(androidx.compose.ui.platform.LocalContext.current, R.string.move_to_page, page + 1, pageIds.size) + ", " + stringResource(R.string.move_element_no_room)
                 StepperRow(pageLabel, page, 0, pageIds.size - 1) { page = it }
-                StepperRow(stringResource(R.string.move_to_row, y + 1), y, 0, g.rows - p.h, enabled = hasRoom) { y = it }
-                StepperRow(stringResource(R.string.move_to_column, x + 1), x, 0, g.columns - p.w, enabled = hasRoom) { x = it }
+                StepperRow(localString(R.string.move_to_row, y + 1), y, 0, g.rows - p.h, enabled = hasRoom) { y = it }
+                StepperRow(localString(R.string.move_to_column, x + 1), x, 0, g.columns - p.w, enabled = hasRoom) { x = it }
             }
         },
         confirmButton = { TextButton({ onMove(pageId, x, y) }, enabled = ok) { Text(stringResource(R.string.move_to_confirm)) } },
@@ -225,9 +225,9 @@ fun ElementResizeDialog(name: String, c: LauncherConfig, id: String, limits: Ele
         title = { Text(stringResource(R.string.resize_title, name)) },
         text = {
             Column {
-                StepperRow(stringResource(R.string.resize_width, w, maxW), w, limits.minW, maxW) { w = it }
-                StepperRow(stringResource(R.string.resize_height, h, maxH), h, limits.minH, maxH) { h = it }
-                Text(stringResource(R.string.resize_range, limits.minW, limits.minH, limits.maxW, limits.maxH),
+                StepperRow(localString(R.string.resize_width, w, maxW), w, limits.minW, maxW) { w = it }
+                StepperRow(localString(R.string.resize_height, h, maxH), h, limits.minH, maxH) { h = it }
+                Text(localString(R.string.resize_range, limits.minW, limits.minH, limits.maxW, limits.maxH),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },

@@ -47,6 +47,7 @@ internal fun DockRail(
     a11y: (ResolvedItem, TilePlace) -> List<CustomAccessibilityAction>,
     /** Measured width of the Apps/Done label at the current font; rail grows past 80 dp when needed. */
     headLabelWidthDp: Float = 0f,
+    tab: HomeTab? = null,
     head: @Composable () -> Unit,
 ) {
     val res = androidx.compose.ui.platform.LocalResources.current
@@ -80,7 +81,7 @@ internal fun DockRail(
                 if (scrollable) Modifier.verticalScroll(scroll) else Modifier,
             )
             Column(colMod, horizontalAlignment = Alignment.CenterHorizontally) {
-                items.forEach { r ->
+                items.forEachIndexed { index, r ->
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -101,7 +102,8 @@ internal fun DockRail(
                                     )
                                     .semantics {
                                         contentDescription = res.getString(R.string.a11y_dock_item, Labels.clean(r.title))
-                                    },
+                                    }
+                                    .tileKeys({ onOpen(r) }, { onLong(r) }, tab?.dockItem(index, items.size) ?: Modifier),
                                 showLabel = false,
                                 iconDp = iconDp,
                             )
@@ -171,8 +173,9 @@ internal fun BottomDock(
     onLong: (ResolvedItem) -> Unit,
     a11y: (ResolvedItem, TilePlace) -> List<CustomAccessibilityAction>,
     contentWidthDp: Float? = null,
+    tab: HomeTab? = null,
 ) {
     ContentWidthBox(contentWidthDp) {
-        Dock(items, apps, drag, onOpen, onLong, a11y)
+        Dock(items, apps, drag, onOpen, onLong, a11y, tab)
     }
 }

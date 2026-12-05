@@ -415,7 +415,7 @@ internal fun lineText(l: Line, appLabel: (String) -> String): String = when (l.k
 internal fun netText(origins: List<String>, expanded: Boolean): String {
     val hosts = origins.map(ConsentUi::netHost)
     val list = if (hosts.size <= 3 || expanded) joinList(hosts)
-        else stringResource(R.string.cap_list_more, hosts.take(3).joinToString(", "), hosts.size - 3)
+        else localString(R.string.cap_list_more, hosts.take(3).joinToString(", "), hosts.size - 3)
     return stringResource(R.string.cap_net, list)
 }
 
