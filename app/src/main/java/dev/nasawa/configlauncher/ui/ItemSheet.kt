@@ -6,7 +6,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.nasawa.configlauncher.R
@@ -63,7 +62,7 @@ fun ItemSheet(r: ResolvedItem, onAction: (ItemAction) -> Unit, onDismiss: () -> 
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
             Text(m.title, style = MaterialTheme.typography.titleMedium)
             when {
-                m.folderSize != null -> Text(pluralStringResource(R.plurals.sheet_folder_apps, m.folderSize, m.folderSize), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                m.folderSize != null -> Text(localQuantity(R.plurals.sheet_folder_apps, m.folderSize), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 m.realName == null -> Text(stringResource(R.string.sheet_not_installed, m.packageName.orEmpty()), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else -> {
                     if (m.showRealName) Text(m.realName, style = MaterialTheme.typography.bodyMedium)
@@ -111,7 +110,7 @@ fun HomeMenuSheet(pageCount: Int, reviewCount: Int, onAction: (HomeAction) -> Un
             HomeMenu.actions(pageCount, reviewCount).forEach { a ->
                 TextButton({ onAction(a) }, Modifier.fillMaxWidth()) {
                     if (a == HomeAction.WIDGETS_REVIEW) Text(
-                        if (reviewCount > 0) androidx.compose.ui.res.pluralStringResource(R.plurals.menu_widgets_review, reviewCount, reviewCount) else stringResource(R.string.review_title),
+                        if (reviewCount > 0) localQuantity(R.plurals.menu_widgets_review, reviewCount) else stringResource(R.string.review_title),
                         Modifier.fillMaxWidth())
                     else Text(stringResource(when (a) {
                         HomeAction.EDIT_LAYOUT -> R.string.action_edit_layout

@@ -54,3 +54,13 @@ internal object ResourceLocale {
 
     fun locale(res: Resources): Locale = res.configuration.locales[0] ?: Locale.getDefault()
 }
+
+/** [ResourceLocale.string] for the current composition's context (#438): digits follow the resolved resource's locale. */
+@androidx.compose.runtime.Composable
+internal fun localString(@StringRes id: Int, vararg args: Any): String =
+    ResourceLocale.string(androidx.compose.ui.platform.LocalContext.current, id, *args)
+
+/** [ResourceLocale.quantity] for the current composition's context; [count] is the format argument unless [args] are given. */
+@androidx.compose.runtime.Composable
+internal fun localQuantity(@PluralsRes id: Int, count: Int, vararg args: Any): String =
+    ResourceLocale.quantity(androidx.compose.ui.platform.LocalContext.current, id, count, *args)

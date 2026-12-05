@@ -6,7 +6,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import dev.nasawa.configlauncher.R
 import dev.nasawa.configlauncher.store.ConfigEngine.Inspection
@@ -59,7 +58,7 @@ fun MoveDialog(ins: Inspection, onChoose: (Boolean) -> Unit, onDismiss: () -> Un
     title = { Text(stringResource(R.string.move_title)) },
     text = {
         Text(when (ins) {
-            is Inspection.Valid -> stringResource(R.string.move_valid, pluralStringResource(R.plurals.move_pages, ins.pages, ins.pages), pluralStringResource(R.plurals.move_items, ins.items, ins.items))
+            is Inspection.Valid -> stringResource(R.string.move_valid, localQuantity(R.plurals.move_pages, ins.pages), localQuantity(R.plurals.move_items, ins.items))
             is Inspection.Invalid -> stringResource(R.string.move_invalid, ins.errors.take(3).joinToString("\n") { "• $it" })
             Inspection.Empty, is Inspection.Unreadable -> ""
         })

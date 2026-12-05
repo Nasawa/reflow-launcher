@@ -48,8 +48,8 @@ fun MoveToDialog(r: ResolvedItem, pageIds: List<String>, grid: Grid, onMove: (St
         text = {
             Column {
                 Stepper(ResourceLocale.string(androidx.compose.ui.platform.LocalContext.current, R.string.move_to_page, page + 1, pageIds.size), page, pageIds.size) { page = it }
-                Stepper(stringResource(R.string.move_to_row, y + 1), y, grid.rows) { y = it }
-                Stepper(stringResource(R.string.move_to_column, x + 1), x, grid.columns) { x = it }
+                Stepper(localString(R.string.move_to_row, y + 1), y, grid.rows) { y = it }
+                Stepper(localString(R.string.move_to_column, x + 1), x, grid.columns) { x = it }
             }
         },
         confirmButton = { TextButton({ onMove(pageIds[page], x, y) }) { Text(stringResource(R.string.move_to_confirm)) } },

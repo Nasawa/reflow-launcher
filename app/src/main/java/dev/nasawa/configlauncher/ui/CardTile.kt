@@ -141,6 +141,8 @@ fun CardTile(
     onTap: (CardSpec.Tap, String) -> Unit = { _, _ -> },
     appIcon: (String, Int) -> ImageBitmap? = { _, _ -> null },
     actions: List<CustomAccessibilityAction> = emptyList(),
+    /** #440: Tab order. [tabStop] on the card's own stop, [tabTail] after its last focusable. */
+    tabStop: Modifier = Modifier, tabTail: Modifier = Modifier,
 ) {
     val spec = view.spec
     val dark = currentHomeDark()
@@ -197,6 +199,7 @@ fun CardTile(
             // traversal order and TalkBack read it at the top of the window.
             Box(
                 Modifier.matchParentSize()
+                    .then(tabStop)
                     .onKeyEvent(keys::onKey).focusable(interactionSource = focus)
                     .clearAndSetSemantics {
                         traversalIndex = CARD_NODE_TRAVERSAL
@@ -221,6 +224,8 @@ fun CardTile(
             // 4. Size cue.
             if (cue) SizeCue()
             view.announce?.let { msg -> Box(Modifier.size(1.dp).semantics { liveRegion = LiveRegionMode.Polite; contentDescription = msg }) }
+            // #440: last in the card's focus order; Tab arriving here goes on to the stop after the card.
+            Box(Modifier.size(0.dp).then(tabTail))
         }
     }
 }

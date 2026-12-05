@@ -1,7 +1,6 @@
 package dev.nasawa.configlauncher.ui
 
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.res.pluralStringResource
 import dev.nasawa.configlauncher.R
 import dev.nasawa.configlauncher.model.TitleBarModel
 import dev.nasawa.configlauncher.model.TitleBarEdits
@@ -435,6 +434,23 @@ fun HomeScreen(vm: HomeViewModel) {
     // #214: remembered here, above the rail / bottom-dock branch. HomeBody has two call sites, and saved state is
     // keyed by composition position, so a pager remembered inside it lost its page whenever useRail flipped.
     val pager = rememberPagerById(pages.map { it.id })
+    // #440: Tab order links the page's stops (icons, cards) in TalkBack's order and then the dock.
+    val homeTab = remember { HomeTab() }
+    homeTab.currentPage = { pages.getOrNull(pager.currentPage)?.id }
+    // #439: a card's sheet, detail page or prompt closing returns focus to the card (or, once it is removed, a neighbour).
+    var focusReturn by remember { mutableStateOf<FocusReturn?>(null) }
+    var focusWasOpen by remember { mutableStateOf(false) }
+    val focusOpen = focusReturn != null && (widgetSheet != null || detailFor != null || consentOpen != null)
+    val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
+    LaunchedEffect(focusOpen) {
+        val was = focusWasOpen
+        focusWasOpen = focusOpen
+        val fr = focusReturn
+        if (!was || focusOpen || fr == null) return@LaunchedEffect
+        focusReturn = null
+        val am = ctx.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager
+        homeTab.restoreFocus(fr, accessibility = am.isEnabled, inputFocus = am.isEnabled || inputMode.inputMode == androidx.compose.ui.input.InputMode.Keyboard)
+    }
     // #302: show the page the picker placed the widget on, once that page is in the pager.
     LaunchedEffect(pages, pickedPage) {
         val i = pages.indexOfFirst { it.id == pickedPage }.takeIf { it >= 0 } ?: return@LaunchedEffect
@@ -538,6 +554,8 @@ fun HomeScreen(vm: HomeViewModel) {
             // Local body so the rail Row and the bottom-dock Column share the same chrome.
             @Composable
             fun HomeBody(mod: Modifier, railHead: Boolean) {
+                homeTab.rail = railHead
+                homeTab.hasDock = ui.layout.dock.isNotEmpty()
             // Measure the page column (window − rail after safeDrawing) so title-bar padding
             // keys off the laid-out height, not Configuration.screenHeightDp (Pragma #201).
             BoxWithConstraints(mod) {
@@ -555,7 +573,7 @@ fun HomeScreen(vm: HomeViewModel) {
                 if (editing) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     // #182: on the wallpaper like Done, so white with the label shadow (and the scrim with Label backdrop on).
                     Box(Modifier.weight(1f)) { WallpaperText(stringResource(R.string.editing_layout), backdrop) }
-                    WallpaperTextButton({ pickerOpen = true }, backdrop) { Text(stringResource(R.string.action_add_widget)) }
+                    WallpaperTextButton({ pickerOpen = true }, backdrop, Modifier.focusRequester(homeTab.top)) { Text(stringResource(R.string.action_add_widget)) }
                     WallpaperTextButton(addPage, backdrop, Modifier.semantics { contentDescription = addPageSaid }) { Text(stringResource(R.string.edit_add_page)) }
                     WallpaperTextButton(leaveEdit, backdrop) { Text(stringResource(R.string.done)) }
                 } else Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -565,7 +583,7 @@ fun HomeScreen(vm: HomeViewModel) {
                     else Spacer(Modifier.weight(1f))
                     // §1.4: the Apps button is the tap path (hint "open app list"); hidden in edit mode.
                     val hint = stringResource(R.string.a11y_open_drawer_hint)
-                    WallpaperTextButton({ drawerOpen = true }, backdrop, Modifier.semantics { onClick(label = hint) { drawerOpen = true; true } }) { Text(stringResource(R.string.apps)) }
+                    WallpaperTextButton({ drawerOpen = true }, backdrop, Modifier.focusRequester(homeTab.top).semantics { onClick(label = hint) { drawerOpen = true; true } }) { Text(stringResource(R.string.apps)) }
                     Box {
                         // §17.4: a ⋮ icon by itself only gets a dot, never a number.
                         val dotSaid = stringResource(R.string.menu_dot_a11y)
@@ -614,7 +632,7 @@ fun HomeScreen(vm: HomeViewModel) {
                                     { menuOpen = false; runAgentUpdate(false) })
                             }
                             // §17.4: `Widget permissions`, or `Review cards · N` while some wait (R10 interim ⋮ item).
-                            if (consent != null) DropdownMenuItem({ Text(if (reviewCount > 0) pluralStringResource(R.plurals.menu_widgets_review, reviewCount, reviewCount) else stringResource(R.string.review_title)) },
+                            if (consent != null) DropdownMenuItem({ Text(if (reviewCount > 0) localQuantity(R.plurals.menu_widgets_review, reviewCount) else stringResource(R.string.review_title)) },
                                 { menuOpen = false; reviewOpen = true })
                             DropdownMenuItem({ Text(stringResource(R.string.menu_reload)) }, { menuOpen = false; vm.store.pollNow() })
                             if (!isHome) DropdownMenuItem({ Text(stringResource(R.string.home_role_button)) }, { menuOpen = false; becomeHome() })
@@ -678,10 +696,11 @@ fun HomeScreen(vm: HomeViewModel) {
                 ) { index ->
                     pages.getOrNull(index)?.let { PageGrid(it, ui.layout.grid, vm.apps, drag, editing, onOpen, onLong, a11y, onEmptyLong = { homeMenu = true },
                         tiles = consentTiles(it.id),
-                        onTile = { t -> if (t.reason == ConsentUi.Reason.Update) updateHint = true else openPrompt(t.id ?: "") },
+                        onTile = { t -> if (t.reason == ConsentUi.Reason.Update) updateHint = true else { focusReturn = homeTab.focusReturnFor(WidgetSheetFor(t, null).stopKey()); openPrompt(t.id ?: "") } },
                         live = ConsentUi.live(ui.load.config, consentReport, it.id),
                         cards = cards,
-                        onWidgetLong = { s -> widgetSheet = s }, onPermissions = { id -> detailFor = id }, windowWidthClass = widthClass,
+                        onWidgetLong = { s -> focusReturn = homeTab.focusReturnFor(s.stopKey()); widgetSheet = s },
+                        onPermissions = { id -> focusReturn = homeTab.focusReturnFor("l:$id"); detailFor = id }, windowWidthClass = widthClass, tab = homeTab,
                         hosted = hostedAll.filter { t -> t.placement.page == it.id }, runtime = widgets,
                         onHostedLong = { t -> hostedSheet = t }, onHostedTap = ::hostedTap,
                         onCell = { w, h -> if (widgets.setCell(w, h)) hostedScope.launch(kotlinx.coroutines.Dispatchers.IO) { vm.store.engine.appWidgetsChanged() } },
@@ -713,7 +732,7 @@ fun HomeScreen(vm: HomeViewModel) {
                 if (!railHead) Box(Modifier.homeTraversalGroup(HOME_DOCK_TRAVERSAL)) {
                     BottomDock(
                         ui.layout.dock, vm.apps, drag, onOpen, onLong, a11y,
-                        contentWidthDp = chromeContent,
+                        contentWidthDp = chromeContent, tab = homeTab,
                     )
                 }
                 // §1.5: snackbars sit at the bottom of the page column (content-width on Medium/Expanded).
@@ -769,21 +788,21 @@ fun HomeScreen(vm: HomeViewModel) {
                     val more = stringResource(R.string.drawer_menu)
                     DockRail(
                         ui.layout.dock, vm.apps, drag, onOpen, onLong, a11y,
-                        headLabelWidthDp = headLabelWidthDp,
+                        headLabelWidthDp = headLabelWidthDp, tab = homeTab,
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             if (editing) {
                                 // Never clip/ellipsize/hide Apps/Done — the rail grows to fit (§1.5).
-                                WallpaperTextButton(leaveEdit, backdrop) {
+                                WallpaperTextButton(leaveEdit, backdrop, Modifier.focusRequester(homeTab.top)) {
                                     Text(stringResource(R.string.done), maxLines = 1, softWrap = false, overflow = TextOverflow.Visible)
                                 }
                             } else {
-                                WallpaperTextButton({ drawerOpen = true }, backdrop, Modifier.semantics { onClick(label = hint) { drawerOpen = true; true } }) {
+                                WallpaperTextButton({ drawerOpen = true }, backdrop, Modifier.focusRequester(homeTab.top).semantics { onClick(label = hint) { drawerOpen = true; true } }) {
                                     Text(stringResource(R.string.apps), maxLines = 1, softWrap = false, overflow = TextOverflow.Visible)
                                 }
                             }
                             Box {
-                                WallpaperTextButton({ menuOpen = true }, backdrop, Modifier.semantics { contentDescription = more }) {
+                                WallpaperTextButton({ menuOpen = true }, backdrop, Modifier.then(homeTab.railMenuStop()).semantics { contentDescription = more }) {
                                     BadgedBox(badge = { if (reviewCount > 0) Badge(Modifier.semantics { contentDescription = dotSaid }) }) { Text("⋮", Modifier.clearAndSetSemantics { }) }
                                 }
                                 // Menu items live on the top-row DropdownMenu when !useRail; with a rail the same
@@ -830,7 +849,7 @@ fun HomeScreen(vm: HomeViewModel) {
                                         DropdownMenuItem({ Text(stringResource(if (agentAction == AgentDocs.MenuAction.ADD) R.string.agent_docs_add else R.string.agent_docs_update)) },
                                             { menuOpen = false; runAgentUpdate(false) })
                                     }
-                                    if (consent != null) DropdownMenuItem({ Text(if (reviewCount > 0) pluralStringResource(R.plurals.menu_widgets_review, reviewCount, reviewCount) else stringResource(R.string.review_title)) },
+                                    if (consent != null) DropdownMenuItem({ Text(if (reviewCount > 0) localQuantity(R.plurals.menu_widgets_review, reviewCount) else stringResource(R.string.review_title)) },
                                         { menuOpen = false; reviewOpen = true })
                                     DropdownMenuItem({ Text(stringResource(R.string.menu_reload)) }, { menuOpen = false; vm.store.pollNow() })
                                     if (!isHome) DropdownMenuItem({ Text(stringResource(R.string.home_role_button)) }, { menuOpen = false; becomeHome() })
@@ -1028,6 +1047,8 @@ fun HomeScreen(vm: HomeViewModel) {
             WidgetItemSheet(liveId?.let { cards.name(it) } ?: w.name, w.live != null, reason = w.tile?.takeIf { it.placement.w == 1 && it.placement.h == 1 }?.reason,
                 caption = liveId?.let { cards.asOf(it) }, reload = liveId?.let { cards.canReload(it) } == true, onAction = { a ->
                 widgetSheet = null
+                // #439: a removed card's focus goes to a neighbour; the card is gone once the write lands.
+                if (a == ConsentUi.SheetAction.REMOVE) focusReturn = focusReturn?.removing()
                 when (a) {
                     ConsentUi.SheetAction.RELOAD -> w.live?.id?.let { cards.reload(it) }
                     ConsentUi.SheetAction.EDIT_LAYOUT -> editing = true
@@ -1041,7 +1062,7 @@ fun HomeScreen(vm: HomeViewModel) {
         val secretVersion by vm.secretActions.version.collectAsStateWithLifecycle(0)
         if (reviewOpen && consent != null) ReviewScreen(ConsentUi.review(ui.load.config, consentReport, consent.entries(),
             secretState = { n, o -> secretVersion.let { vm.secretActions.state(n, o) } }),
-            onNeeds = { id -> openPrompt(id) }, onOpen = { id -> detailFor = id }, onDismiss = { reviewOpen = false },
+            onNeeds = { id -> openPrompt(id) }, onOpen = { id -> focusReturn = null; detailFor = id }, onDismiss = { reviewOpen = false },
             notice = changedSnack.takeIf { detailFor == null }, snack = consentSnacks.forReview(detailFor), onUndo = consentSnacks::undo)
         detailFor?.let { id ->
             val st = consentReport.firstOrNull { it.id == id }
@@ -1081,12 +1102,12 @@ fun HomeScreen(vm: HomeViewModel) {
                 onDismissRequest = { folderInfo = null },
                 title = { Text(stringResource(R.string.menu_config_folder)) },
                 text = {
-                    val loadedSpoken = pluralStringResource(R.plurals.status_loaded_warnings_a11y, warnings.size, warnings.size)
+                    val loadedSpoken = localQuantity(R.plurals.status_loaded_warnings_a11y, warnings.size)
                     Column {
                         androidx.compose.foundation.text.selection.SelectionContainer { Text(path.ifEmpty { stringResource(R.string.folder_app_only) }) }
                         // ux.md §15: a valid file with warnings says so here; tap → the Warnings list.
                         if (warnings.isNotEmpty()) Text(
-                            pluralStringResource(R.plurals.status_loaded_warnings, warnings.size, warnings.size),
+                            localQuantity(R.plurals.status_loaded_warnings, warnings.size),
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(top = 12.dp).heightIn(min = 48.dp)
                                 // §15: TalkBack reads "Layout loaded, 2 warnings, button" (comma, not the · glyph).
@@ -1203,7 +1224,7 @@ private fun ConflictBanner(count: Int, onUseFile: () -> Unit, onKeepMine: () -> 
         Modifier.fillMaxWidth().padding(8.dp).background(c.background, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(pluralStringResource(R.plurals.b6_conflict, count, count), color = c.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+        Text(localQuantity(R.plurals.b6_conflict, count), color = c.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
         TextButton(onUseFile, colors = buttons) { Text(stringResource(R.string.action_use_file)) }
         TextButton(onKeepMine, colors = buttons) { Text(stringResource(R.string.action_keep_mine)) }
     }
@@ -1215,7 +1236,7 @@ internal fun IssueBanner(issue: dev.nasawa.configlauncher.store.Issue, reconnect
     var expanded by remember(issue) { mutableStateOf(false) }
     val title = when (issue) {
         is dev.nasawa.configlauncher.store.Issue.ParseError, is dev.nasawa.configlauncher.store.Issue.ReadFailed -> stringResource(R.string.b1_cant_read)
-        is dev.nasawa.configlauncher.store.Issue.Invalid -> pluralStringResource(R.plurals.b2_invalid, errors.size, errors.size)
+        is dev.nasawa.configlauncher.store.Issue.Invalid -> localQuantity(R.plurals.b2_invalid, errors.size)
         is dev.nasawa.configlauncher.store.Issue.AccessLost -> stringResource(R.string.b3_access_lost)
         dev.nasawa.configlauncher.store.Issue.Missing -> stringResource(R.string.b4_missing)
         is dev.nasawa.configlauncher.store.Issue.SaveFailed -> issue.title.resolve(androidx.compose.ui.platform.LocalResources.current)
@@ -1245,7 +1266,7 @@ internal fun IssueBanner(issue: dev.nasawa.configlauncher.store.Issue, reconnect
             where = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { locate(errors) }.getOrDefault(emptyList()) }
         }
         val res = androidx.compose.ui.platform.LocalResources.current
-        val shown = if (expanded) errors.mapIndexed { i, e -> where.getOrNull(i)?.let { res.getString(R.string.error_at, it.line, it.column, e) } ?: e } else errors.take(1)
+        val shown = if (expanded) errors.mapIndexed { i, e -> where.getOrNull(i)?.let { localString(R.string.error_at, it.line, it.column, e) } ?: e } else errors.take(1)
         shown.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall, color = c.detail) }
         if (!expanded && errors.size > 1) Text(stringResource(R.string.tap_to_see_all), style = MaterialTheme.typography.labelSmall, color = c.hint)
     }
@@ -1267,8 +1288,22 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                      onSelectElement: (String) -> Unit = {}, resizeBounds: (String) -> ElementInfo.Limits? = { null },
                      canResize: (String, Int, Int, Int, Int) -> Boolean = { _, _, _, _, _ -> false },
                      onResizeElement: (String, ResizeMath.Rect) -> Unit = { _, _ -> }, onResizeActive: (Boolean) -> Unit = {},
-                     reducedMotion: Boolean = false) {
+                     reducedMotion: Boolean = false, tab: HomeTab? = null) {
     val byCell = page.items.associateBy { (it.item.x ?: 0) to (it.item.y ?: 0) }
+    // #440: the Tab stops of this page in TalkBack's order (row-major by grid index); bound hosted widgets are Android views
+    // and keep the view system's own focus handling, so they are not part of the chain.
+    val stopKeys = remember(page.items, tiles, live, hosted, grid.columns, runtime == null) {
+        buildList {
+            page.items.forEach { add(gridTraversalIndex(it.item.x ?: 0, it.item.y ?: 0, grid.columns) to "i:" + it.item.id) }
+            tiles.forEach { add(gridTraversalIndex(it.placement.x, it.placement.y, grid.columns) to "t:" + (it.id ?: "${it.placement.x},${it.placement.y}")) }
+            live.forEach { add(gridTraversalIndex(it.placement.x, it.placement.y, grid.columns) to "l:" + it.id) }
+            hosted.filter { it.state != dev.nasawa.configlauncher.hosted.HostedWidgets.State.BOUND || it.appWidgetId == null || runtime == null }
+                .forEach { add(gridTraversalIndex(it.placement.x, it.placement.y, grid.columns) to "h:" + it.id) }
+        }.sortedBy { it.first }.map { it.second }
+    }
+    val chain = remember(stopKeys) { TabChain(stopKeys) }
+    val stops = if (tab != null) chain else null
+    if (tab != null) DisposableEffect(tab, page.id, chain) { tab.register(page.id, chain); onDispose { tab.unregister(page.id, chain) } }
     val rows = grid.rows
     val occupied by rememberUpdatedState(byCell.keys + tiles.flatMap { it.placement.cells() } + live.flatMap { it.placement.cells() } + hosted.flatMap { it.placement.cells() })
     val onEmpty by rememberUpdatedState(onEmptyLong)
@@ -1397,9 +1432,10 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                                     } else {
                                         { Tile(r, apps, Modifier.fillMaxSize().then(pad), showLabel = true, iconDp = iconDp, drawLabel = drawLabels, tight = tight) }
                                     }
+                                    // #440: keyboard-focusable in Tab order (Enter opens it, a held Enter opens its sheet).
                                     val core = with(drag) {
                                         Modifier.tile(r, canDrag = true, onClick = { onOpen(r) }, onLongClick = { onLong(r) }, actions = actions, visual = visual)
-                                    }
+                                    }.tileKeys({ onOpen(r) }, { onLong(r) }, Modifier.tabStop(stops, "i:" + r.item.id).stopId(tab, "i:" + r.item.id))
                                     if (shortCell) {
                                         Box(
                                             Modifier
@@ -1443,7 +1479,8 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                 ConsentTile(
                     t, onReview = { onTile(t) },
                     modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp)
-                        .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) },
+                        .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) }
+                        .tabStop(stops, "t:" + (t.id ?: "${p.x},${p.y}")).stopId(tab, "t:" + (t.id ?: "${p.x},${p.y}")),
                     onLongPress = { onWidgetLong(WidgetSheetFor(t, null)) },
                     actions = t.id?.let { elementActions(it, ElementKind.CONSENT_TILE) }.orEmpty(),
                 )
@@ -1459,6 +1496,7 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                         view, minOf(cellWDp.value, cellHDp.value),
                         modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp)
                             .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) },
+                        tabStop = Modifier.tabStop(stops, "l:" + l.id, card = true).stopId(tab, "l:" + l.id), tabTail = Modifier.tabTail(stops, "l:" + l.id),
                         pictures = cards.pictures,
                         onLongPress = { onWidgetLong(WidgetSheetFor(null, l)) }, onPermissions = { onPermissions(l.id) },
                         onReload = { cards.reload(l.id) }, onTap = { t, path -> cards.tap(l.id, t, path) }, appIcon = cards::appIcon,
@@ -1467,7 +1505,8 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                 } else LiveCardTarget(
                     l, onLongPress = { onWidgetLong(WidgetSheetFor(null, l)) }, onPermissions = { onPermissions(l.id) },
                     modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp)
-                        .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) },
+                        .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) }
+                        .tabStop(stops, "l:" + l.id).stopId(tab, "l:" + l.id),
                     actions = elementActions(l.id, ElementKind.LIVE_CARD),
                 )
             }
@@ -1480,7 +1519,8 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                 val (offX, offY) = HomeGeometry.widgetHostOffsetDp(p.w, p.h, cellWDp.value, cellHDp.value)
                 HostedWidgetCell(t, runtime, hostW, hostH, onLong = { onHostedLong(t) }, onTap = onHostedTap(t),
                     modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp)
-                        .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) },
+                        .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) }
+                        .tabStop(stops, "h:" + t.id).stopId(tab, "h:" + t.id),
                     actions = elementActions(t.id, ElementKind.APP_WIDGET))
             }
             // #303 §16.7.2: in edit mode a widget or card is dragged by its whole span (on top, so the widget's own
@@ -1526,15 +1566,17 @@ internal fun PageDots(count: Int, current: Int) {
 }
 
 @Composable
-internal fun Dock(items: List<ResolvedItem>, apps: InstalledApps, drag: DragController, onOpen: (ResolvedItem) -> Unit, onLong: (ResolvedItem) -> Unit, a11y: (ResolvedItem, TilePlace) -> List<CustomAccessibilityAction>) {
+internal fun Dock(items: List<ResolvedItem>, apps: InstalledApps, drag: DragController, onOpen: (ResolvedItem) -> Unit, onLong: (ResolvedItem) -> Unit, a11y: (ResolvedItem, TilePlace) -> List<CustomAccessibilityAction>, tab: HomeTab? = null) {
     val res = androidx.compose.ui.platform.LocalResources.current
     Row(
         Modifier.fillMaxWidth().padding(8.dp).heightIn(min = 64.dp).onGloballyPositioned { drag.dockRect = it.boundsInRoot() }.background(Color(0x22FFFFFF), RoundedCornerShape(20.dp)).padding(6.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
-        items.forEach { r -> Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { with(drag) { Tile(r, apps, Modifier.tile(r, canDrag = true, onClick = { onOpen(r) }, onLongClick = { onLong(r) }, actions = a11y(r, TilePlace.DOCK),
+        items.forEachIndexed { index, r -> Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { with(drag) { Tile(r, apps, Modifier.tile(r, canDrag = true, onClick = { onOpen(r) }, onLongClick = { onLong(r) }, actions = a11y(r, TilePlace.DOCK),
                     visual = { Tile(r, apps, Modifier.fillMaxSize(), showLabel = false, iconDp = HomeGeometry.ICON_DP) })
-                    .semantics { contentDescription = res.getString(R.string.a11y_dock_item, Labels.clean(r.title)) }, showLabel = false, iconDp = HomeGeometry.ICON_DP) } } }
+                    .semantics { contentDescription = res.getString(R.string.a11y_dock_item, Labels.clean(r.title)) }
+                    // #440: keyboard-focusable, in Tab order after the grid (the first item is where the grid's last stop leads).
+                    .tileKeys({ onOpen(r) }, { onLong(r) }, tab?.dockItem(index, items.size) ?: Modifier), showLabel = false, iconDp = HomeGeometry.ICON_DP) } } }
         if (items.isEmpty()) Text(stringResource(R.string.dock_empty), color = Color.Gray, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.CenterVertically))
     }
 }
@@ -1633,6 +1675,10 @@ private fun FolderIcon(r: ResolvedItem, apps: InstalledApps, sizeDp: Int = HomeG
 
 /** Which widget the long-press sheet is for: a consent [tile] or a [live] card (exactly one is set). */
 data class WidgetSheetFor(val tile: ConsentUi.Tile?, val live: ConsentUi.Live?) {
+    /** This widget's stop in the page's Tab chain (#439), the key its focus is returned to. */
+    internal fun stopKey(): String = live?.let { "l:" + it.id }
+        ?: tile?.let { "t:" + (it.id ?: "${it.placement.x},${it.placement.y}") } ?: ""
+
     val name: String get() = consentText(tile?.title ?: live?.title) ?: tile?.id ?: live?.id ?: ""
 }
 
