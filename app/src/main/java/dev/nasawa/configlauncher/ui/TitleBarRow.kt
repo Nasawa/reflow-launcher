@@ -368,6 +368,8 @@ fun TitleBarRow(
     enabled: Boolean,
     labelBackdrop: Boolean,
     pageColumnHeightDp: Float? = null,
+    /** #459: the first tappable `{page}` slot is the PAGE focus-return stop when a title bar has replaced the page label. */
+    pageFocus: Modifier = Modifier,
     onFit: (String?) -> Unit = {},
     onOpen: () -> Unit,
 ) {
@@ -445,6 +447,8 @@ fun TitleBarRow(
         Box(
             Modifier
                 .then(if (button) Modifier.height(48.dp) else Modifier)
+                // pageFocus (requester + previous) must sit before clickable, as PageLabelButton does with `stop`.
+                .then(if (button && s == pageSlot) pageFocus else Modifier)
                 .then(if (button) Modifier.clickable(enabled = enabled, onClickLabel = hint, role = Role.Button, onClick = onOpen) else Modifier)
                 // #424: a contentDescription plus the visible Text was spoken twice (`21:31, 21:31`). Buttons keep merge so the ▾ stays in the same stop.
                 .then(if (button) Modifier.semantics(mergeDescendants = true) { contentDescription = said }

@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -107,6 +108,7 @@ fun HomeScreen(vm: HomeViewModel) {
     // ux.md §4.1 edit mode: entered from `Edit layout` or a drag; left on Done, Back, Home or 30 s idle.
     var editing by remember { mutableStateOf(false) }
     var pageList by remember { mutableStateOf(false) }
+    var pageListRestore by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var sheetFor by remember { mutableStateOf<ResolvedItem?>(null) }
     var homeMenu by remember { mutableStateOf(false) }
     // #142 (S3-C): consent states for the file that's showing, recomputed whenever an approval changes.
@@ -607,7 +609,7 @@ fun HomeScreen(vm: HomeViewModel) {
                     Box(Modifier.weight(1f)) { WallpaperText(stringResource(R.string.editing_layout), backdrop) }
                     WallpaperTextButton({ pickerOpen = true }, backdrop, homeTab.topStop()) { Text(stringResource(R.string.action_add_widget)) }
                     WallpaperTextButton(addPage, backdrop, Modifier.semantics { contentDescription = addPageSaid }) { Text(stringResource(R.string.edit_add_page)) }
-                    WallpaperTextButton(leaveEdit, backdrop) { Text(stringResource(R.string.done)) }
+                    WallpaperTextButton(leaveEdit, backdrop, homeTab.headLastStop()) { Text(stringResource(R.string.done)) }
                 } else Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     // #217: hidden by `Show config location`, but always back while the source needs attention (any banner issue).
                     if (showSource || ui.load.issue != null)
@@ -620,7 +622,7 @@ fun HomeScreen(vm: HomeViewModel) {
                         // §17.4: a ⋮ icon by itself only gets a dot, never a number.
                         val dotSaid = stringResource(R.string.menu_dot_a11y)
                         val more = stringResource(R.string.drawer_menu)
-                        WallpaperTextButton({ menuOpen = true }, backdrop, Modifier.semantics { contentDescription = more }) {
+                        WallpaperTextButton({ menuOpen = true }, backdrop, Modifier.then(homeTab.headLastStop()).semantics { contentDescription = more }) {
                             BadgedBox(badge = { if (reviewCount > 0) Badge(Modifier.semantics { contentDescription = dotSaid }) }) { Text("⋮", Modifier.clearAndSetSemantics { }) }
                         }
                         DropdownMenu(menuOpen, { menuOpen = false }) {
@@ -693,13 +695,23 @@ fun HomeScreen(vm: HomeViewModel) {
                 CompositionLocalProvider(LocalLabelBackdrop provides backdrop) {
                 // #79: a title bar in the file replaces the §1.3 page label on pages where it's enabled.
                 val titleBar = TitleBarModel.forPage(ui.load.config, pages.getOrNull(pager.settledPage)?.id)
+                homeTab.labelStop = titleBar == null && PageList.tappable(pages)
+                homeTab.titleBar = titleBar != null
+                // pageLabel is attached only when a tappable {page} slot is composed (not a date/time-only bar).
+                homeTab.pageSlot = titleBar != null && PageList.tappable(pages) &&
+                    titleBar.slots.values.any { TitleBarModel.hasPage(it) }
                 // §6.1 notice row (#173 L1): the collapsed chips (the §17.4 count chip; the B-banner ▲ chip once built) at the
                 // end, the page label centred in the same row. A title bar keeps its own row, so the chips get one above it.
                 val chips: @Composable RowScope.() -> Unit = { ReviewCountChip(reviewCount, { reviewOpen = true }) }
                 ContentWidthBox(chromeContent, Modifier.homeTraversalGroup(HOME_TOP_BAR_TRAVERSAL)) {
                     if (titleBar != null) {
                         if (countChip) NoticeRow(null, chips = chips)
-                        TitleBarRow(titleBar, pages, pager.settledPage, enabled = drag.dragged == null, labelBackdrop = backdrop, pageColumnHeightDp = pageColH, onFit = { titleFit = it }) { pageList = true }
+                        TitleBarRow(titleBar, pages, pager.settledPage, enabled = drag.dragged == null, labelBackdrop = backdrop, pageColumnHeightDp = pageColH,
+                            // #459 / #443: the first `{page}` button is the PAGE stop when there is no page label.
+                            // #461: its previous is `⋮`/`Done`, so a rail (head after the pager) still Shift+Tabs to the head.
+                            pageFocus = Modifier.focusProperties { previous = homeTab.headLast }
+                                .focusRequester(homeTab.pageLabel).semanticsId(homeTab.holder(HomeTab.PAGE)),
+                            onFit = { titleFit = it }) { pageList = true }
                     } else {
                         LaunchedEffect(Unit) { titleFit = null }
                         if (countChip) NoticeRow(if (PageList.showLabel(pages)) { { PageLabelButton(pages, pager.settledPage, enabled = drag.dragged == null, backdrop = backdrop, modifier = homeTab.pageStop()) { pageList = true } } } else null, chips = chips)
@@ -747,7 +759,7 @@ fun HomeScreen(vm: HomeViewModel) {
                             hostedAll.firstOrNull { t -> t.id == id }?.let { t -> widgets.info(t.pkg, t.cls)?.let(widgets::facts) }) },
                         canResize = { id, x, y, w, h -> ElementEdits.fits(vm.store.shownConfig(), it.id, x, y, w, h, ignore = id) },
                         onResizeElement = { id, r -> writeResize(id, elementName(id), r) },
-                        onResizeActive = { a -> resizingElement = a }, reducedMotion = ReducedMotion.on(ctx)) }
+                        onResizeActive = { a -> resizingElement = a }, reducedMotion = ReducedMotion.on(ctx), onPage = index == pager.settledPage) }
                 }
                 } // LocalLabelBackdrop
             } // top part (the top half on a tabletop)
@@ -758,7 +770,14 @@ fun HomeScreen(vm: HomeViewModel) {
                 // ux.md §1.3: page label → page list → jump. Nothing is written.
                 if (pageList) PageListSheet(PageList.rows(pages, pager.settledPage), onPick = { i ->
                     pageList = false
-                    if (i != pager.settledPage) scope.launch { if (ReducedMotion.on(ctx)) pager.scrollToPage(i) else pager.animateScrollToPage(i) }
+                    // #459: focus goes to the page label (or the title bar's first `{page}` button, the same PAGE stop),
+                    // not to whatever TalkBack finds first on the new page. A newer pick cancels this wait; a timeout
+                    // drops it so an interrupted turn cannot jump focus later.
+                    pageListRestore = PageListFocus.start(scope, pageListRestore) {
+                        if (i != pager.settledPage) { if (ReducedMotion.on(ctx)) pager.scrollToPage(i) else pager.animateScrollToPage(i) }
+                        // The label changes its text once the page has settled; ask after that, or it clears the focus.
+                        if (PageListFocus.awaitSettled({ pager.settledPage }, i)) restoreFocusTo(FocusReturn(HomeTab.PAGE, emptyList()))
+                    }
                 }, onDismiss = { pageList = false })
                 }
                 if (!railHead) Box(Modifier.homeTraversalGroup(HOME_DOCK_TRAVERSAL)) {
@@ -834,7 +853,7 @@ fun HomeScreen(vm: HomeViewModel) {
                                 }
                             }
                             Box {
-                                WallpaperTextButton({ menuOpen = true }, backdrop, Modifier.then(homeTab.railMenuStop()).semantics { contentDescription = more }) {
+                                WallpaperTextButton({ menuOpen = true }, backdrop, Modifier.then(homeTab.headLastStop()).semantics { contentDescription = more }) {
                                     BadgedBox(badge = { if (reviewCount > 0) Badge(Modifier.semantics { contentDescription = dotSaid }) }) { Text("⋮", Modifier.clearAndSetSemantics { }) }
                                 }
                                 // Menu items live on the top-row DropdownMenu when !useRail; with a rail the same
@@ -1333,7 +1352,7 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                      onSelectElement: (String) -> Unit = {}, resizeBounds: (String) -> ElementInfo.Limits? = { null },
                      canResize: (String, Int, Int, Int, Int) -> Boolean = { _, _, _, _, _ -> false },
                      onResizeElement: (String, ResizeMath.Rect) -> Unit = { _, _ -> }, onResizeActive: (Boolean) -> Unit = {},
-                     reducedMotion: Boolean = false, tab: HomeTab? = null) {
+                     reducedMotion: Boolean = false, tab: HomeTab? = null, onPage: Boolean = true) {
     val byCell = page.items.associateBy { (it.item.x ?: 0) to (it.item.y ?: 0) }
     // #440: the Tab stops of this page in TalkBack's order (row-major by grid index); bound hosted widgets are Android views
     // and keep the view system's own focus handling, so they are not part of the chain.
@@ -1575,7 +1594,7 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                     actions = elementActions(t.id, ElementKind.APP_WIDGET),
                     entry = Modifier.hostedEntry(stops, hostKey), before = Modifier.hostedEdge(stops, hostKey, forward = false),
                     after = Modifier.hostedEdge(stops, hostKey, forward = true),
-                    onTabFocusable = { stops?.setCanFocus(hostKey, it) })
+                    onTabFocusable = { stops?.setCanFocus(hostKey, it) }, onPage = onPage)
             }
             // #303 §16.7.2: in edit mode a widget or card is dragged by its whole span (on top, so the widget's own
             // touches pause while editing); it lands only on a fully free rectangle, in one write.

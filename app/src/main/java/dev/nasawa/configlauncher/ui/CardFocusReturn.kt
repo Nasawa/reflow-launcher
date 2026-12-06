@@ -1,6 +1,12 @@
 package dev.nasawa.configlauncher.ui
 
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * #439: where TalkBack focus (and keyboard focus) goes back to when a card's sheet or detail page closes. The window
@@ -20,10 +26,10 @@ internal fun HomeTab.focusReturnFor(key: String) = FocusReturn(key, neighbours(k
 /**
  * Where focus goes back to (#439, #443). One rule for every way a stop leaves or is left: the stop itself while it is
  * there (a closed sheet, a cancelled Move or Resize); once it is gone, the next stop on its page, else the one before
- * it, else the page itself (its label, then its dots), else the top bar. Next-first matches the Tab and TalkBack order.
+ * it, else the page itself (its label, then its dots), else the top bar (its first button). Next-first matches the Tab and TalkBack order.
  */
 internal fun FocusReturn.order(): List<String> =
-    (if (removed) neighbours else listOf(key) + neighbours) + listOf(HomeTab.PAGE, HomeTab.DOTS)
+    (if (removed) neighbours else listOf(key) + neighbours) + listOf(HomeTab.PAGE, HomeTab.DOTS, HomeTab.TOP)
 
 /**
  * Wait (for a removed stop) until its node has left the tree, then ask for focus on the stop, or on the first of its
@@ -57,3 +63,20 @@ internal suspend fun HomeTab.restoreFocus(fr: FocusReturn, accessibility: Boolea
 
 internal const val FOCUS_RESTORE_FRAMES = 8
 private const val GONE_WAIT_FRAMES = 90
+
+/**
+ * #459: wait until the pager has settled on [want], or give up. An interrupted page turn must not restore focus later
+ * if the user later arrives at [want] by another route. [settleTimeoutMs] is the bound; tests may shorten it and must
+ * use a test dispatcher (never the real clock).
+ */
+internal object PageListFocus {
+    var settleTimeoutMs: Long = 2_000L
+    suspend fun awaitSettled(settled: () -> Int, want: Int): Boolean =
+        withTimeoutOrNull(settleTimeoutMs) { snapshotFlow { settled() }.first { it == want } } != null
+
+    /** A newer page-list pick cancels the previous settle-and-restore job so it cannot move focus later. */
+    fun start(scope: CoroutineScope, previous: Job?, block: suspend CoroutineScope.() -> Unit): Job {
+        previous?.cancel()
+        return scope.launch(block = block)
+    }
+}

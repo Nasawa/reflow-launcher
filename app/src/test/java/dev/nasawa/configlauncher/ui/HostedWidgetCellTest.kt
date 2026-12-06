@@ -53,4 +53,21 @@ class HostedWidgetCellTest {
         assertEquals(listOf(SizeF(168f, 80.8f)), view!!.sizes.last())
         assertEquals(2, view!!.sizes.size)
     }
+
+    /** #458: a widget whose page is not the shown one hides its views from TalkBack, and shows them again on its page. */
+    @Test fun aWidgetOnAnotherPageIsHiddenFromTalkBackUntilItsPageIsShown() {
+        var view: Recording? = null
+        var shown by mutableStateOf(false)
+        rule.setContent { MaterialTheme { Box(Modifier.size(200.dp)) {
+            HostedWidgetCell(tile(), null, 228f, 80.8f, onLong = {}, onTap = null, onPage = shown, makeView = { c, _ -> Recording(c).also { view = it } })
+        } } }
+        rule.waitForIdle()
+        assertEquals(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, view!!.importantForAccessibility)
+        shown = true
+        rule.waitForIdle()
+        assertEquals(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, view!!.importantForAccessibility)
+        shown = false
+        rule.waitForIdle()
+        assertEquals(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, view!!.importantForAccessibility)
+    }
 }

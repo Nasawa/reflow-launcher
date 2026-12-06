@@ -28,7 +28,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 internal class TabChain(val keys: List<String>) {
     private val requesters = keys.associateWith { FocusRequester() }
     var after: () -> FocusRequester? = { null }
-    /** Where Shift+Tab goes before the first stop (the rail's `⋮`, on a rail posture). */
+    /** Where Shift+Tab goes before the first stop: the page label, or the last top-bar button (#453). */
     var before: () -> FocusRequester? = { null }
 
     /** #442: a card's tail (its zero-size last target) and `rev` (where Shift+Tab enters it), per card key. */
@@ -71,15 +71,19 @@ internal class TabChain(val keys: List<String>) {
         return keys.take(i).asReversed().firstOrNull { it !in unfocusable }?.let(::backEntry) ?: before() ?: FocusRequester.Default
     }
 
-    /** Ask for focus on the first still-focusable stop after [key], then [after]; remember a failed `requestFocus`. */
+    /**
+     * Ask for focus on the first still-focusable stop after [key], then [after]; remember a failed `requestFocus`.
+     * The direction goes with the request (#453): a bound widget is entered at its first control going forward and at
+     * its last going back, however the request was made.
+     */
     fun requestAfter(key: String): Boolean {
         val i = keys.indexOf(key).takeIf { it >= 0 } ?: return false
         for (k in keys.drop(i + 1)) {
             if (k in unfocusable) continue
-            if (runCatching { requesters.getValue(k).requestFocus() }.getOrDefault(false)) return true
+            if (ask(requesters.getValue(k), FocusDirection.Next)) return true
             setCanFocus(k, false)
         }
-        return after()?.let { runCatching { it.requestFocus() }.getOrDefault(false) } == true
+        return after()?.let { ask(it, FocusDirection.Next) } == true
     }
 
     /** Ask for focus on the first still-focusable stop before [key], then [before]. */
@@ -88,18 +92,37 @@ internal class TabChain(val keys: List<String>) {
         for (k in keys.take(i).asReversed()) {
             if (k in unfocusable) continue
             val r = backEntry(k) ?: continue
-            if (runCatching { r.requestFocus() }.getOrDefault(false)) return true
+            if (ask(r, FocusDirection.Previous)) return true
             setCanFocus(k, false)
         }
-        return before()?.let { runCatching { it.requestFocus() }.getOrDefault(false) } == true
+        return before()?.let { ask(it, FocusDirection.Previous) } == true
+    }
+
+    companion object {
+        /**
+         * How [requestAfter] and [requestBefore] ask for focus (#453). Tests replace this to pin that the forward
+         * path passes [FocusDirection.Next] (the Previous side is also covered by the hosted-widget walk).
+         */
+        var ask: (FocusRequester, FocusDirection) -> Boolean =
+            { r, d -> runCatching { r.requestFocus(d) }.getOrDefault(false) }
     }
 }
 
 /** What the dock and the pages share: the dock's first item, and the current page's chain to come back to. */
 internal class HomeTab {
     val dockFirst = FocusRequester()
-    /** On a rail posture the head (`Apps`, `⋮`) is TalkBack's first stop but composes after the pager. */
-    val railMenu = FocusRequester()
+    /**
+     * The last stop of the top bar before the grid: `⋮`, or `Done` in the edit bar. On a rail posture the head (`Apps`, `⋮`)
+     * is TalkBack's first stop but composes after the pager. #453: Tab from here goes to the page label, or the page's first
+     * stop, and Shift+Tab from the page's first stop comes back to the label or here, never by tree order.
+     */
+    val headLast = FocusRequester()
+    /** #453: the page label can take keyboard focus (two pages or more, no title bar in its place). */
+    var labelStop = false
+    /** #461 should-fix: a title bar sits between `⋮`/`Done` and the grid; Tab must not skip its page buttons. */
+    var titleBar = false
+    /** The first tappable `{page}` slot is composed, so [pageLabel] is attached. A date/time-only bar leaves this false. */
+    var pageSlot = false
     /** The first top-bar button (`Apps`, or the first edit-bar button): where Tab wraps to from the end. */
     val top = FocusRequester()
     /** The dock's last item (#442): Shift+Tab from [top] wraps back to it. */
@@ -123,10 +146,26 @@ internal class HomeTab {
     fun has(key: String): Boolean = pages.values.any { key in it.keys }
 
     /** The page label, as a focus-return fallback ([PAGE]) and with its semantics id. */
-    fun pageStop(): Modifier = Modifier.focusRequester(pageLabel).semanticsId(holder(PAGE))
+    fun pageStop(): Modifier = Modifier
+        .focusProperties { next = firstOfPage() ?: FocusRequester.Default; previous = headLast }
+        .focusRequester(pageLabel).semanticsId(holder(PAGE))
+
+    private fun firstOfPage(): FocusRequester? = currentPage()?.let { pages[it]?.first }
+
+    /**
+     * #453: where Shift+Tab goes from the page's first stop: the label when it is a stop, else the last top-bar button.
+     * When a tappable `{page}` slot is attached, this stays [FocusRequester.Default] so Shift+Tab from the first icon
+     * walks the remaining page buttons; that slot's `previous` is [headLast], which takes Shift+Tab on to `⋮`.
+     * A title bar with no such slot (date/time only) uses [headLast], same as no title bar.
+     */
+    fun headBefore(): FocusRequester = when {
+        labelStop -> pageLabel
+        pageSlot -> FocusRequester.Default
+        else -> headLast
+    }
 
     /** What [restoreFocus] asks for input focus for: a stop, or the page label. */
-    fun inputEntry(key: String): FocusRequester? = entry(key) ?: if (key == PAGE) pageLabel else null
+    fun inputEntry(key: String): FocusRequester? = entry(key) ?: when (key) { PAGE -> pageLabel; TOP -> top; else -> null }
 
     /** The stops around [key] on its page, nearest first: those after it, then those before it, going back. */
     fun neighbours(key: String): List<String> {
@@ -139,15 +178,28 @@ internal class HomeTab {
         /** #443: fallback stops once a page has no stop left: the page label, then its dots (TalkBack only). */
         const val PAGE = "page"
         const val DOTS = "dots"
+        /** #455: the last fallback, the top bar's first button (`Apps`), for TalkBack when a page has no label and no dots. */
+        const val TOP = "top"
     }
 
     fun register(pageId: String, chain: TabChain) {
-        pages[pageId] = chain; chain.after = { if (hasDock) dockFirst else top }; chain.before = { if (rail) railMenu else null }
+        pages[pageId] = chain; chain.after = { if (hasDock) dockFirst else top }; chain.before = ::headBefore
     }
 
-    /** The rail's last head stop: Tab goes on to the page's first stop. */
-    fun railMenuStop(): Modifier =
-        Modifier.focusProperties { next = currentPage()?.let { pages[it]?.first } ?: FocusRequester.Default }.focusRequester(railMenu)
+    /**
+     * The last top-bar stop (`⋮`, or `Done` in the edit bar): Tab goes on to the page label, or the page's first stop.
+     * When a tappable `{page}` slot is attached, `next` is [pageLabel]. Leaving it to the tree is right on a phone
+     * (the bar is composed after the head) but loops `⋮` into the dock on a rail, where the head is composed after
+     * the pager. The remaining page buttons stay on the tree. A title bar with no such slot must not aim at
+     * [pageLabel] (it is unattached); Tab goes to [firstOfPage] instead.
+     */
+    fun headLastStop(): Modifier =
+        Modifier.focusProperties {
+            next = when {
+                labelStop || pageSlot -> pageLabel
+                else -> firstOfPage() ?: FocusRequester.Default
+            }
+        }.focusRequester(headLast)
     fun unregister(pageId: String, chain: TabChain) { if (pages[pageId] === chain) pages.remove(pageId) }
 
     /** For dock item [index] of [count]: the first goes back (Shift+Tab) to the page's last stop, the last wraps to the top bar. */
@@ -164,7 +216,7 @@ internal class HomeTab {
      */
     fun topStop(): Modifier = Modifier.focusProperties {
         previous = if (hasDock) dockLast else currentPage()?.let { pages[it]?.last } ?: FocusRequester.Default
-    }.focusRequester(top)
+    }.focusRequester(top).semanticsId(holder(TOP))
 }
 
 /**
