@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -128,7 +129,9 @@ private fun Modifier.node(r: CardResolve.R, spoken: String? = null): Modifier {
         else this.clearAndSetSemantics { contentDescription = spoken }
     }
     val said = spoken ?: nodeSpoken(r)
-    return this.combinedClickable(onClick = { env.onTap(tap, r.path) }, onLongClick = env.onLong, role = Role.Button)
+    // #468: Menu on a focused control opens the card's item sheet, as it does on the card's own stop.
+    return this.onKeyEvent { menuKeyOpens(it, env.onLong) }
+        .combinedClickable(onClick = { env.onTap(tap, r.path) }, onLongClick = env.onLong, role = Role.Button)
         .clearAndSetSemantics {
             contentDescription = said
             role = Role.Button

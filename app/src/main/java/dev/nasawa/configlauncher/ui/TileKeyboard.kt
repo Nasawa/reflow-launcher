@@ -119,8 +119,6 @@ internal class HomeTab {
     val headLast = FocusRequester()
     /** #453: the page label can take keyboard focus (two pages or more, no title bar in its place). */
     var labelStop = false
-    /** #461 should-fix: a title bar sits between `⋮`/`Done` and the grid; Tab must not skip its page buttons. */
-    var titleBar = false
     /** The first tappable `{page}` slot is composed, so [pageLabel] is attached. A date/time-only bar leaves this false. */
     var pageSlot = false
     /** The first top-bar button (`Apps`, or the first edit-bar button): where Tab wraps to from the end. */

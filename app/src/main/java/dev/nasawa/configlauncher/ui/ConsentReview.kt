@@ -53,6 +53,21 @@ internal fun sourceLine(@androidx.annotation.StringRes id: Int, at: Long, author
     return ResourceLocale.wrapEnglishFallback(line, resolved, english, androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl)
 }
 
+/**
+ * #467: one permissions-history line (`10:42 · Allowed`): the time in the digits of the resource used, the whole line one LTR
+ * run when it is the English fallback in an RTL layout (the same rule as [sourceLine]).
+ */
+@Composable
+internal fun historyLine(at: Long, what: String): String {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val id = R.string.history_entry
+    val resolved = ctx.resources.getString(id)
+    val english = ResourceLocale.englishResources(ctx).getString(id)
+    val locale = ResourceLocale.digitsLocale(resolved, english, ResourceLocale.locale(ctx.resources))
+    val line = stringResource(id, consentTime(at, locale), what)
+    return ResourceLocale.wrapEnglishFallback(line, resolved, english, androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl)
+}
+
 /** The locale's list format (`a, b and c`). */
 internal fun joinList(items: List<String>): String = android.icu.text.ListFormatter.getInstance().format(items)
 
@@ -341,7 +356,7 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
         if (d.history.isNotEmpty()) {
             // Quiet: never a badge or dot.
             Section(stringResource(R.string.detail_history))
-            d.history.forEach { e -> Text(stringResource(R.string.history_entry, consentTime(e.at), historyText(d.id, e, appLabel)), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 2.dp)) }
+            d.history.forEach { e -> Text(historyLine(e.at, historyText(d.id, e, appLabel)), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 2.dp)) }
         }
 
         val approvedHeading = "approved-heading" to ""

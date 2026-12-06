@@ -17,7 +17,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * [key] is the card's stop in the page chain (`l:<id>`, `t:<id>`); [neighbours] are the stops around it at the time it
  * opened, nearest first (the next stop, then the ones before it), for when the card is gone ([removed]).
  */
-internal class FocusReturn(val key: String, val neighbours: List<String>, val removed: Boolean = false) {
+internal class FocusReturn(val key: String, val neighbours: List<String>, val removed: Boolean = false,
+                           /** #469: [key] (or one of [neighbours], its other possible kinds) is not on screen yet: wait for it to arrive (an Undo that puts a card back). */
+                           val arriving: Boolean = false) {
     fun removing() = FocusReturn(key, neighbours, removed = true)
 }
 
@@ -42,6 +44,7 @@ internal var restoreFocusSeen: ((FocusReturn) -> Unit)? = null
 internal suspend fun HomeTab.restoreFocus(fr: FocusReturn, accessibility: Boolean, inputFocus: Boolean, frames: Int = FOCUS_RESTORE_FRAMES) {
     restoreFocusSeen?.invoke(fr)
     if (fr.removed) { var n = 0; while (holder(fr.key).id >= 0 && n++ < GONE_WAIT_FRAMES) withFrameNanos { } }
+    if (fr.arriving) { var n = 0; while ((listOf(fr.key) + fr.neighbours).none { holder(it).id >= 0 } && n++ < GONE_WAIT_FRAMES) withFrameNanos { } }
     repeat(frames) {
         withFrameNanos { }
         val order = fr.order()
