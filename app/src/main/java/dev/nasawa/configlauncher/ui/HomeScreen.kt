@@ -36,6 +36,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -384,7 +385,12 @@ fun HomeScreen(vm: HomeViewModel) {
             if (snack.endUndo(restored)) elementUndo.release(snack.removed)
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 when (out) {
-                    ElementUndo.Undone.Same -> snack.job?.cancel()
+                    ElementUndo.Undone.Same -> {
+                        snack.job?.cancel()
+                        // #469 nit 1: the card is back on this page: TalkBack (or the keyboard) goes to it, not to the top bar.
+                        val id = snack.removed.id
+                        scope.launch { restoreFocusTo(FocusReturn("l:$id", listOf("t:$id", "h:$id"), arriving = true)) }
+                    }
                     is ElementUndo.Undone.Moved -> { snack.job?.cancel(); note(bidi(R.string.undo_element_moved, snack.name, pageName(out.pageId))) }
                     ElementUndo.Undone.Back -> note(bidi(R.string.undo_element_back, snack.name))
                     ElementUndo.Undone.NoRoom -> note(bidi(R.string.undo_element_no_room, snack.name))
@@ -437,7 +443,9 @@ fun HomeScreen(vm: HomeViewModel) {
     // #315 GO follow-up: also while a bind flow is running (Android's bind dialog or the widget's setup screen is up).
     val editPaused = EditIdle.paused(pickerOpen, hostedSheet != null, widgetSheet != null, sheetFor != null, moveFor != null,
         elementMove != null, elementResize != null, homeMenu, resizingElement, EditIdle.bindUp(bindPending))
-    LaunchedEffect(editing, ui.load.config, editPaused) {
+    // #469 nit 3: a key press in edit mode (Tab, Shift+Tab, arrows) is activity: it restarts the idle window.
+    var editKeyTick by remember { mutableStateOf(0) }
+    LaunchedEffect(editing, ui.load.config, editPaused, editKeyTick) {
         if (editing && !editPaused) { kotlinx.coroutines.delay(EditIdle.MS); if (drag.dragged == null) leaveEdit() }
     }
     // ux.md §12: drag-free editing through TalkBack custom actions, one write each.
@@ -581,7 +589,7 @@ fun HomeScreen(vm: HomeViewModel) {
 
             // Book: the start half only; the window otherwise. Tabletop splits inside HomeBody.
             val rootMod = (if (book != null) Modifier.fillMaxHeight().width(with(density) { book.startPx.toDp() }) else Modifier.fillMaxSize())
-                .windowInsetsPadding(homeDrawingInsets).swipeUpToOpen(
+                .windowInsetsPadding(homeDrawingInsets).onPreviewKeyEvent { if (editing) editKeyTick++; false }.swipeUpToOpen(
                 // §1.4: off in edit mode and while dragging; the bottom system-gesture strip belongs to the system.
                 // Insets are safeDrawing without the keyboard (§1.5, #454); the gesture strip is still nav-bar-relative.
                 { !editing && drag.dragged == null && !drawerOpen }, { gestureBottomPx }) { drawerOpen = true }
@@ -696,7 +704,6 @@ fun HomeScreen(vm: HomeViewModel) {
                 // #79: a title bar in the file replaces the §1.3 page label on pages where it's enabled.
                 val titleBar = TitleBarModel.forPage(ui.load.config, pages.getOrNull(pager.settledPage)?.id)
                 homeTab.labelStop = titleBar == null && PageList.tappable(pages)
-                homeTab.titleBar = titleBar != null
                 // pageLabel is attached only when a tappable {page} slot is composed (not a date/time-only bar).
                 homeTab.pageSlot = titleBar != null && PageList.tappable(pages) &&
                     titleBar.slots.values.any { TitleBarModel.hasPage(it) }
@@ -814,11 +821,14 @@ fun HomeScreen(vm: HomeViewModel) {
                         UndoSnackbar(u, onUndo = {
                             undoSnack = null
                             // Restore only fails when home has no room left; say so instead of doing nothing (Grace, #70).
+                            // #469 item 4: Undo reads the file as it is now (after a reload too). Already-back is the
+                            // existing path and changes nothing; otherwise Restore applies to this file, never rewriting others.
                             val cfg = vm.store.shownConfig()
                             val undo = u.undo
                             when {
                                 undo !is Edit.Restore || Edits.apply(cfg, undo).applied -> vm.store.edit(undo)
                                 cfg.allItems().none { it.id == undo.item.id } -> toast(res.getString(R.string.undo_no_room, u.label))
+                                else -> note(bidi(R.string.undo_element_back, u.label))
                             }
                         }, onDismiss = { if (undoSnack == u) undoSnack = null })
                     }

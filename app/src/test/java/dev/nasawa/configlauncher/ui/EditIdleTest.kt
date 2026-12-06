@@ -4,6 +4,8 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
@@ -72,5 +74,20 @@ class EditIdleTest {
         compose.mainClock.advanceTimeBy(10_000)
         compose.mainClock.autoAdvance = true
         assertTrue("left edit mode after 30 s idle", shown(app.getString(R.string.apps)))
+    }
+
+    /** #469 nit 3: Tab, Shift+Tab and the arrows are activity, so a keyboard user walking the edit bar is not timed out. */
+    @Test fun aKeyPressRestartsTheIdleWindow() {
+        compose.waitForIdle()
+        compose.onAllNodes(hasText("QA Settings")).onFirst().performTouchInput { longClick() }
+        click(app.getString(R.string.action_edit_layout))
+        assertTrue("edit mode", shown(app.getString(R.string.done)))
+        fun advance(ms: Long) { compose.mainClock.autoAdvance = false; compose.mainClock.advanceTimeBy(ms); compose.mainClock.autoAdvance = true }
+        advance(EditIdle.MS - 10_000)
+        compose.onRoot().performKeyInput { keyDown(androidx.compose.ui.input.key.Key.Tab); keyUp(androidx.compose.ui.input.key.Key.Tab) }
+        advance(EditIdle.MS - 10_000)      // 40 s since entering, 20 s since the key
+        assertTrue("still editing: the key press restarted the window", shown(app.getString(R.string.done)))
+        advance(15_000)
+        assertTrue("left edit mode 30 s after the last key", shown(app.getString(R.string.apps)))
     }
 }
