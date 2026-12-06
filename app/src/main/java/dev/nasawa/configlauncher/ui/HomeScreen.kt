@@ -1327,6 +1327,8 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
     }
     val chain = remember(stopKeys) { TabChain(stopKeys) }
     val stops = if (tab != null) chain else null
+    // Recompose tab stops when a bound widget gains or loses a focusable control (#442 S1).
+    stops?.canFocusTick
     if (tab != null) DisposableEffect(tab, page.id, chain) { tab.register(page.id, chain); onDispose { tab.unregister(page.id, chain) } }
     val rows = grid.rows
     val occupied by rememberUpdatedState(byCell.keys + tiles.flatMap { it.placement.cells() } + live.flatMap { it.placement.cells() } + hosted.flatMap { it.placement.cells() })
@@ -1541,15 +1543,19 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                 val p = t.placement
                 // #442: a bound widget is a Tab stop too: the chain enters its view (see hostedEntry), not the cell.
                 val bound = t.state == dev.nasawa.configlauncher.hosted.HostedWidgets.State.BOUND && t.appWidgetId != null && runtime != null
+                val hostKey = "h:" + t.id
+                // A placeholder is a Compose tab stop and can take focus; a bound view starts unfocusable until it reports a control.
+                if (!bound) stops?.setCanFocus(hostKey, true)
                 val (hostW, hostH) = HomeGeometry.widgetHostSizeDp(p.w, p.h, cellWDp.value, cellHDp.value)
                 val (offX, offY) = HomeGeometry.widgetHostOffsetDp(p.w, p.h, cellWDp.value, cellHDp.value)
                 HostedWidgetCell(t, runtime, hostW, hostH, onLong = { onHostedLong(t) }, onTap = onHostedTap(t),
                     modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp)
                         .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) }
-                        .then(if (bound) Modifier else Modifier.tabStop(stops, "h:" + t.id)).stopId(tab, "h:" + t.id),
+                        .then(if (bound) Modifier else Modifier.tabStop(stops, hostKey)).stopId(tab, hostKey),
                     actions = elementActions(t.id, ElementKind.APP_WIDGET),
-                    entry = Modifier.hostedEntry(stops, "h:" + t.id), before = Modifier.hostedEdge(stops, "h:" + t.id, forward = false),
-                    after = Modifier.hostedEdge(stops, "h:" + t.id, forward = true))
+                    entry = Modifier.hostedEntry(stops, hostKey), before = Modifier.hostedEdge(stops, hostKey, forward = false),
+                    after = Modifier.hostedEdge(stops, hostKey, forward = true),
+                    onTabFocusable = { stops?.setCanFocus(hostKey, it) })
             }
             // #303 §16.7.2: in edit mode a widget or card is dragged by its whole span (on top, so the widget's own
             // touches pause while editing); it lands only on a fully free rectangle, in one write.

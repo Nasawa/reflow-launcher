@@ -26,12 +26,16 @@ internal object HomeScreenSeed {
     fun app(id: String, label: String, x: Int, y: Int, pkg: String = "com.android.settings") =
         item("id" to id, "type" to "app", "package" to pkg, "label" to label, "x" to x, "y" to y)
 
+    /** An app inside a folder: no x/y (those are a page-grid field). */
+    fun folderApp(id: String, label: String, pkg: String) =
+        item("id" to id, "type" to "app", "package" to pkg, "label" to label)
+
     /** A dock entry (no x/y allowed there). */
     fun dockApp(id: String, label: String, pkg: String = ABSENT) =
         item("id" to id, "type" to "app", "package" to pkg, "label" to label)
 
-    fun folder(id: String, label: String, x: Int, y: Int) =
-        item("id" to id, "type" to "folder", "label" to label, "x" to x, "y" to y, "items" to JsonArray(emptyList()))
+    fun folder(id: String, label: String, x: Int, y: Int, items: List<JsonObject> = emptyList()) =
+        item("id" to id, "type" to "folder", "label" to label, "x" to x, "y" to y, "items" to JsonArray(items))
 
     /** [pageItems] go on the first page; [extraPages] follow; the card sits at ([cx], [cy]) 2×2; [layouts] replaces its layouts when given. */
     fun rule(
@@ -40,6 +44,7 @@ internal object HomeScreenSeed {
         /** More grid elements (an `appWidget`, say) after the card; the provider must be installed with [hostedProvider]. */
         extraElements: List<JsonObject> = emptyList(), hostedProvider: Boolean = false, boundWidget: Pair<String, Int>? = null,
         page2Items: List<JsonObject> = emptyList(),
+        extraElementsFor: ((String) -> List<JsonObject>)? = null,
     ): TestRule = object : TestRule {
         override fun apply(base: Statement, d: Description) = object : Statement() {
             override fun evaluate() {
@@ -53,7 +58,7 @@ internal object HomeScreenSeed {
                 val el = json["elements"]!!.jsonArray[0].jsonObject.toMutableMap()
                 el["x"] = JsonPrimitive(cx); el["y"] = JsonPrimitive(cy); el["w"] = JsonPrimitive(2); el["h"] = JsonPrimitive(2)
                 if (layouts != null) { el.remove("summary"); el["layouts"] = Json.parseToJsonElement(layouts) }
-                json["elements"] = JsonArray(listOf(JsonObject(el)) + extraElements)
+                json["elements"] = JsonArray(listOf(JsonObject(el)) + (extraElementsFor?.invoke(d.methodName) ?: extraElements))
                 if (hostedProvider) installProvider(app, boundId = boundWidget?.second)
                 if (boundWidget != null) {
                     val w = File(app.filesDir, "widgets"); w.mkdirs()

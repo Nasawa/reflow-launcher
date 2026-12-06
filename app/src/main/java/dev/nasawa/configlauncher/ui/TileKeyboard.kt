@@ -38,6 +38,19 @@ internal class TabChain(val keys: List<String>) {
     internal val cardEnds = mutableSetOf<String>()
     /** Set by `rev` just before it hands focus to the tail, so the tail goes back into the card instead of on. */
     internal val reversing = mutableSetOf<String>()
+    /**
+     * #442 S1: keys Tab must not land on. Bound hosted widgets (`h:`) start here, because their `AndroidView` often
+     * has no focusable control (a clock, a photo); pointing `next`/`previous` at that requester makes `requestFocus`
+     * fail and dead-ends the chain (the dock is skipped, Shift+Tab sticks on the last dock item).
+     * [setCanFocus] takes a key out once a descendant can take focus.
+     */
+    private val unfocusable = keys.filter { it.startsWith("h:") }.toMutableSet()
+    /** Observed by the page so [tabStop] recomposes `next`/`previous` when a widget gains or loses a control. */
+    var canFocusTick by androidx.compose.runtime.mutableStateOf(0); private set
+    fun setCanFocus(key: String, can: Boolean) {
+        val changed = if (can) unfocusable.remove(key) else unfocusable.add(key)
+        if (changed) canFocusTick++
+    }
     fun tailOf(key: String) = tails.getOrPut(key) { FocusRequester() }
     fun revOf(key: String) = revs.getOrPut(key) { FocusRequester() }
 
@@ -47,15 +60,38 @@ internal class TabChain(val keys: List<String>) {
      * (its Reload button, say), the reverse of the forward order stop, buttons, next; everything else at its stop.
      */
     fun backEntry(key: String): FocusRequester? = if (key in cardEnds) revOf(key) else requesters[key]
-    val first: FocusRequester? get() = keys.firstOrNull()?.let(requesters::get)
-    val last: FocusRequester? get() = keys.lastOrNull()?.let(::backEntry)
+    val first: FocusRequester? get() = keys.firstOrNull { it !in unfocusable }?.let(requesters::get)
+    val last: FocusRequester? get() = keys.lastOrNull { it !in unfocusable }?.let(::backEntry)
     fun next(key: String): FocusRequester {
         val i = keys.indexOf(key).takeIf { it >= 0 } ?: return FocusRequester.Default
-        return keys.getOrNull(i + 1)?.let(requesters::get) ?: after() ?: FocusRequester.Default
+        return keys.drop(i + 1).firstOrNull { it !in unfocusable }?.let(requesters::get) ?: after() ?: FocusRequester.Default
     }
     fun previous(key: String): FocusRequester {
         val i = keys.indexOf(key).takeIf { it >= 0 } ?: return FocusRequester.Default
-        return keys.getOrNull(i - 1)?.let(::backEntry) ?: before() ?: FocusRequester.Default
+        return keys.take(i).asReversed().firstOrNull { it !in unfocusable }?.let(::backEntry) ?: before() ?: FocusRequester.Default
+    }
+
+    /** Ask for focus on the first still-focusable stop after [key], then [after]; remember a failed `requestFocus`. */
+    fun requestAfter(key: String): Boolean {
+        val i = keys.indexOf(key).takeIf { it >= 0 } ?: return false
+        for (k in keys.drop(i + 1)) {
+            if (k in unfocusable) continue
+            if (runCatching { requesters.getValue(k).requestFocus() }.getOrDefault(false)) return true
+            setCanFocus(k, false)
+        }
+        return after()?.let { runCatching { it.requestFocus() }.getOrDefault(false) } == true
+    }
+
+    /** Ask for focus on the first still-focusable stop before [key], then [before]. */
+    fun requestBefore(key: String): Boolean {
+        val i = keys.indexOf(key).takeIf { it >= 0 } ?: return false
+        for (k in keys.take(i).asReversed()) {
+            if (k in unfocusable) continue
+            val r = backEntry(k) ?: continue
+            if (runCatching { r.requestFocus() }.getOrDefault(false)) return true
+            setCanFocus(k, false)
+        }
+        return before()?.let { runCatching { it.requestFocus() }.getOrDefault(false) } == true
     }
 }
 
@@ -166,8 +202,7 @@ internal fun Modifier.tabTail(chain: TabChain?, key: String): Modifier {
         if (!arrived) return@LaunchedEffect
         arrived = false
         if (chain.reversing.remove(key)) { manager.moveFocus(FocusDirection.Previous); return@LaunchedEffect }
-        val next = chain.next(key)
-        if (next === FocusRequester.Default) manager.moveFocus(FocusDirection.Next) else runCatching { next.requestFocus() }
+        if (!chain.requestAfter(key)) manager.moveFocus(FocusDirection.Next)
     }
     return this.focusRequester(chain.tailOf(key)).onFocusChanged { if (it.isFocused) arrived = true }.focusTarget()
 }
@@ -210,9 +245,8 @@ internal fun Modifier.hostedEdge(chain: TabChain?, key: String, forward: Boolean
     LaunchedEffect(arrived) {
         if (!arrived) return@LaunchedEffect
         arrived = false
-        val to = if (forward) chain.next(key) else chain.previous(key)
-        if (to === FocusRequester.Default) manager.moveFocus(if (forward) FocusDirection.Next else FocusDirection.Previous)
-        else runCatching { to.requestFocus() }
+        val ok = if (forward) chain.requestAfter(key) else chain.requestBefore(key)
+        if (!ok) manager.moveFocus(if (forward) FocusDirection.Next else FocusDirection.Previous)
     }
     return this.onFocusChanged { if (it.isFocused) arrived = true }.focusTarget()
 }

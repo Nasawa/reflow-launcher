@@ -41,7 +41,11 @@ class HomeHostedKeyboardTest {
         ),
         page2Items = listOf(HomeScreenSeed.app("a-p2", "P2App", 0, 0, HomeScreenSeed.ABSENT)),
         extraPages = 1, hostedProvider = true, boundWidget = "w-gal" to 7,
-        extraElements = listOf(HomeScreenSeed.widget("w-gal", 2, 2)),
+        extraElementsFor = { name ->
+            // Mid-chain: a 1×1 widget between AppA (0,1) and AppC (1,2). End-of-chain: 2×2 at (2,2), last grid stop.
+            if ("MidChain" in name) listOf(HomeScreenSeed.widget("w-gal", 1, 1, 1, 1))
+            else listOf(HomeScreenSeed.widget("w-gal", 2, 2))
+        },
         layouts = """{"4x3":[{"type":"row","children":[{"type":"button","label":"Refresh","tap":{"kind":"ui.reload"}}]},
                        {"type":"metric","label":"CPU","value":"12"}]}""",
     )
@@ -126,6 +130,58 @@ class HomeHostedKeyboardTest {
     private fun labels(n: SemanticsNode): List<String> =
         listOfNotNull(n.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" "),
             n.config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }) + n.children.flatMap(::labels)
+
+    /**
+     * #442 S1: a bound widget with no focusable control (a clock or a photo; [LongPressHostView] with no children)
+     * is not a Tab stop. Tab still reaches the dock, and Shift+Tab from Apps is not trapped on it.
+     */
+    @Test fun tabSkipsAControlLessBoundWidgetAtTheEndOfTheChainAndStillReachesTheDock() {
+        compose.waitForIdle()
+        assertTrue("the host is on screen and has no control", hostView() != null && hostView()!!.childCount == 0)
+        toFolder()
+        val seen = listOf(focused()) + List(7) { tab(); focused() }
+        assertEquals(
+            listOf("Folder", "AppB", "Agent usage, widget", "Reload data", "AppA", "AppC", "DockApp, dock", "Apps"), seen,
+        )
+        tab(shift = true)
+        assertEquals("DockApp, dock", focused())
+        val stuck = List(9) { tab(shift = true); focused() }
+        assertTrue("Shift+Tab left the dock (was $stuck)", stuck.first() != "DockApp, dock" && "DockApp, dock" !in stuck.take(3))
+        assertTrue("page 2's icon was never a stop", "P2App" !in seen && "P2App" !in stuck)
+    }
+
+    @Test fun shiftTabSkipsAControlLessBoundWidgetAtTheEndOfTheChain() {
+        compose.waitForIdle()
+        toDock()
+        val back = List(7) { tab(shift = true); focused() }
+        assertEquals(
+            listOf("AppC", "AppA", "Reload data", "Agent usage, widget", "AppB", "Folder", "Page 1, page 1 of 2"), back,
+        )
+        assertTrue("never stuck on the dock", back.count { it == "DockApp, dock" } == 0)
+        assertTrue("page 2's icon was never a stop", "P2App" !in back)
+    }
+
+    @Test fun tabSkipsAControlLessBoundWidgetMidChainAndStillReachesTheDock() {
+        compose.waitForIdle()
+        assertTrue("the host is mid-chain and has no control", hostView() != null && hostView()!!.childCount == 0)
+        toFolder()
+        val seen = listOf(focused()) + List(7) { tab(); focused() }
+        assertEquals(
+            listOf("Folder", "AppB", "Agent usage, widget", "Reload data", "AppA", "AppC", "DockApp, dock", "Apps"), seen,
+        )
+        // The widget sits between AppA and AppC; it must not appear and must not block the dock.
+        assertTrue("P2App" !in seen)
+    }
+
+    @Test fun shiftTabSkipsAControlLessBoundWidgetMidChain() {
+        compose.waitForIdle()
+        toDock()
+        val back = List(7) { tab(shift = true); focused() }
+        assertEquals(
+            listOf("AppC", "AppA", "Reload data", "Agent usage, widget", "AppB", "Folder", "Page 1, page 1 of 2"), back,
+        )
+        assertTrue("never stuck on the dock", back.none { it == "DockApp, dock" })
+    }
 
     /** #443: removing the last icon on a page that still has a bound widget sends keyboard focus to the widget's first control. */
     @Test fun removingTheLastIconBeforeABoundWidgetSendsFocusToTheWidget() {

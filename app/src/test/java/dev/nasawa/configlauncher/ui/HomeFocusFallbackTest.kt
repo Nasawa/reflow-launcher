@@ -51,7 +51,10 @@ class HomeFocusFallbackTest {
     private val compose = createAndroidComposeRule<MainActivity>()
     private val seed = HomeScreenSeed.rule(
         pageItems = listOf(
-            HomeScreenSeed.folder("f-folder", "Folder", 0, 0),
+            HomeScreenSeed.folder("f-folder", "Folder", 0, 0, listOf(
+                HomeScreenSeed.folderApp("a-in-1", "InOne", "x.folder.one"),
+                HomeScreenSeed.folderApp("a-in-2", "InTwo", "x.folder.two"),
+            )),
             HomeScreenSeed.app("a-b", "AppB", 1, 0, "x.absent.b"),
             HomeScreenSeed.app("a-a", "AppA", 0, 1, "x.absent.a"),
             HomeScreenSeed.app("a-c", "AppC", 1, 2, "x.absent.c"),
@@ -163,8 +166,48 @@ class HomeFocusFallbackTest {
         var frames = 0
         while (gone("AppA") && frames++ < 600) { compose.mainClock.advanceTimeByFrame(); Thread.sleep(2) }
         assertTrue("AppA is back on home", !gone("AppA"))
-        // In its own place on page 1, not moved to another page.
         val app = compose.activity.application as dev.nasawa.configlauncher.ConfigLauncherApp
-        assertEquals(setOf("f-folder", "a-b", "a-a", "a-c"), app.store.shownConfig().pages[0].items.map { it.id }.toSet())
+        val page = app.store.shownConfig().pages[0]
+        assertEquals(listOf("f-folder", "a-b", "a-a", "a-c"), page.items.map { it.id })
+        val restored = page.items.first { it.id == "a-a" }
+        assertEquals("restored to the same cell", 0, restored.x)
+        assertEquals(1, restored.y)
+        val folder = page.items.filterIsInstance<dev.nasawa.configlauncher.model.FolderItem>().first { it.id == "f-folder" }
+        assertEquals(listOf("a-in-1", "a-in-2"), folder.items.map { it.id })
+        assertEquals(0, folder.x)
+        assertEquals(0, folder.y)
+    }
+
+    /** #445: Undo of a folder brings back its cell and the apps inside it, not just the folder id. */
+    @Test fun removingAFolderSaysRemovedAndUndoRestoresItsContentsAtTheSameCell() {
+        removeAndSettle("Folder")
+        compose.onNodeWithText(ctx.getString(R.string.removed_folder, "Folder")).assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.merge_undo)).performClick()
+        var frames = 0
+        while (gone("Folder") && frames++ < 600) { compose.mainClock.advanceTimeByFrame(); Thread.sleep(2) }
+        assertTrue("Folder is back on home", !gone("Folder"))
+        val page = (compose.activity.application as dev.nasawa.configlauncher.ConfigLauncherApp).store.shownConfig().pages[0]
+        val folder = page.items.filterIsInstance<dev.nasawa.configlauncher.model.FolderItem>().first { it.id == "f-folder" }
+        assertEquals(0, folder.x)
+        assertEquals(0, folder.y)
+        assertEquals(listOf("a-in-1", "a-in-2"), folder.items.map { it.id })
+        assertEquals(listOf("InOne", "InTwo"), folder.items.map { it.label })
+    }
+
+    /**
+     * Confirming Move to the same page (even a different cell) must not treat the icon as removed: focus stays
+     * on it. Marking the return as `removed` would send focus to the next stop (AppC).
+     */
+    @Test fun confirmingMoveToTheSamePageKeepsFocusOnTheIcon() {
+        doAction("AppA", ctx.getString(R.string.a11y_move_to))
+        // Confirm the current cell on page 1: a same-page Move must not be marked `removed`.
+        compose.onNodeWithText(ctx.getString(R.string.move_to_confirm)).performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText(ctx.getString(R.string.cancel)).assertCountEquals(0)
+        repeat(FOCUS_RESTORE_FRAMES + 4) { compose.waitForIdle() }
+        assertEquals("AppA", talkBackFocus())
+        val item = (compose.activity.application as dev.nasawa.configlauncher.ConfigLauncherApp).store.shownConfig().pages[0].items.first { it.id == "a-a" }
+        assertEquals(0, item.x)
+        assertEquals(1, item.y)
     }
 }

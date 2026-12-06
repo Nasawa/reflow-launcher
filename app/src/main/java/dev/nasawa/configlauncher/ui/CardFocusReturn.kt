@@ -37,8 +37,12 @@ internal suspend fun HomeTab.restoreFocus(fr: FocusReturn, accessibility: Boolea
         val order = fr.order()
         val target = order.firstOrNull { holder(it).id >= 0 }
         if (inputFocus) {
-            // The dots are not keyboard-focusable and the label only with two pages: the top bar is the last resort.
-            val ok = target?.let { inputEntry(it) }?.let { r -> runCatching { r.requestFocus() }.getOrDefault(false) } == true
+            // Try each still-attached stop that can take input focus; a bound widget with no control fails
+            // `requestFocus` and must not be the only attempt. The dots are not keyboard-focusable and the
+            // label only with two pages: the top bar is the last resort.
+            val ok = order.any { k ->
+                holder(k).id >= 0 && inputEntry(k)?.let { r -> runCatching { r.requestFocus() }.getOrDefault(false) } == true
+            }
             if (!ok) runCatching { top.requestFocus() }
         }
         val h = target?.let { holder(it) }
