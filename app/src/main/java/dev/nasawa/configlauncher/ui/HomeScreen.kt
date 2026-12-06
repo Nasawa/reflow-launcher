@@ -695,6 +695,9 @@ fun HomeScreen(vm: HomeViewModel) {
                 val titleBar = TitleBarModel.forPage(ui.load.config, pages.getOrNull(pager.settledPage)?.id)
                 homeTab.labelStop = titleBar == null && PageList.tappable(pages)
                 homeTab.titleBar = titleBar != null
+                // pageLabel is attached only when a tappable {page} slot is composed (not a date/time-only bar).
+                homeTab.pageSlot = titleBar != null && PageList.tappable(pages) &&
+                    titleBar.slots.values.any { TitleBarModel.hasPage(it) }
                 // §6.1 notice row (#173 L1): the collapsed chips (the §17.4 count chip; the B-banner ▲ chip once built) at the
                 // end, the page label centred in the same row. A title bar keeps its own row, so the chips get one above it.
                 val chips: @Composable RowScope.() -> Unit = { ReviewCountChip(reviewCount, { reviewOpen = true }) }

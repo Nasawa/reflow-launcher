@@ -121,6 +121,8 @@ internal class HomeTab {
     var labelStop = false
     /** #461 should-fix: a title bar sits between `⋮`/`Done` and the grid; Tab must not skip its page buttons. */
     var titleBar = false
+    /** The first tappable `{page}` slot is composed, so [pageLabel] is attached. A date/time-only bar leaves this false. */
+    var pageSlot = false
     /** The first top-bar button (`Apps`, or the first edit-bar button): where Tab wraps to from the end. */
     val top = FocusRequester()
     /** The dock's last item (#442): Shift+Tab from [top] wraps back to it. */
@@ -152,12 +154,13 @@ internal class HomeTab {
 
     /**
      * #453: where Shift+Tab goes from the page's first stop: the label when it is a stop, else the last top-bar button.
-     * With a title bar, this stays [FocusRequester.Default] so Shift+Tab from the first icon walks the remaining page
-     * buttons; the first `{page}` slot's `previous` is [headLast], which takes Shift+Tab on to `⋮`.
+     * When a tappable `{page}` slot is attached, this stays [FocusRequester.Default] so Shift+Tab from the first icon
+     * walks the remaining page buttons; that slot's `previous` is [headLast], which takes Shift+Tab on to `⋮`.
+     * A title bar with no such slot (date/time only) uses [headLast], same as no title bar.
      */
     fun headBefore(): FocusRequester = when {
         labelStop -> pageLabel
-        titleBar -> FocusRequester.Default
+        pageSlot -> FocusRequester.Default
         else -> headLast
     }
 
@@ -185,14 +188,15 @@ internal class HomeTab {
 
     /**
      * The last top-bar stop (`⋮`, or `Done` in the edit bar): Tab goes on to the page label, or the page's first stop.
-     * With a title bar, `next` is [pageLabel] (the first tappable `{page}` slot). Leaving it to the tree is right on a
-     * phone (the bar is composed after the head) but loops `⋮` into the dock on a rail, where the head is composed
-     * after the pager. The remaining page buttons stay on the tree.
+     * When a tappable `{page}` slot is attached, `next` is [pageLabel]. Leaving it to the tree is right on a phone
+     * (the bar is composed after the head) but loops `⋮` into the dock on a rail, where the head is composed after
+     * the pager. The remaining page buttons stay on the tree. A title bar with no such slot must not aim at
+     * [pageLabel] (it is unattached); Tab goes to [firstOfPage] instead.
      */
     fun headLastStop(): Modifier =
         Modifier.focusProperties {
             next = when {
-                labelStop || titleBar -> pageLabel
+                labelStop || pageSlot -> pageLabel
                 else -> firstOfPage() ?: FocusRequester.Default
             }
         }.focusRequester(headLast)
