@@ -1,6 +1,18 @@
 package dev.nasawa.configlauncher.ui
 
+import android.content.Context
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import dev.nasawa.configlauncher.R
+import dev.nasawa.configlauncher.store.MergeCopy
+import dev.nasawa.configlauncher.store.MergeNotice
+import dev.nasawa.configlauncher.store.Msg
+import org.junit.Assert.assertTrue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -74,5 +86,70 @@ class ReviewBidiTest {
         rule.setContent { MaterialTheme { B9Banner(1, {}, {}) } }
         rule.onNodeWithText("1 widget needs your OK.").assertExists()
         rule.onAllNodesWithText(lri("1 widget needs your OK.")).assertCountEquals(0)
+    }
+
+    private val ctx: Context get() = ApplicationProvider.getApplicationContext()
+
+    // ---- #456 ----
+
+    /** 2026-12-06 14:05 in the test's zone, and "now" the same day: the line shows a time, from a clock the test sets. */
+    private val at = java.util.Calendar.getInstance().apply { clear(); set(2026, java.util.Calendar.DECEMBER, 6, 14, 5) }.timeInMillis
+    private val now = at + 3_600_000L
+
+    private fun textMatching(re: Regex) = SemanticsMatcher("text matches $re") { n ->
+        n.config.getOrNull(SemanticsProperties.Text)?.any { re.matches(it.text) } == true
+    }
+
+    @Test fun theReviewSourceLineIsOneLtrRunWithLatinDigits() {
+        rule.setContent { MaterialTheme { Text(sourceLine(R.string.review_source_file, at, null, now)) } }
+        // `in launcher.json · 2:05 PM` (any spacing before AM/PM): isolated, and no Arabic-Indic digit anywhere.
+        rule.onNode(textMatching(Regex("\u2066in launcher\\.json · 2:05.*\u2069"))).assertExists()
+        rule.onNode(textMatching(Regex(".*[\u0660-\u0669\u06F0-\u06F9].*"))).assertDoesNotExist()
+    }
+
+    /** The repro: the device's Arabic locale writes the time in Arabic-Indic digits, which is what the line used to show. */
+    @Test fun anArabicLocaleWouldDrawTheTimeInNativeDigits() {
+        assertTrue(consentTime(at, java.util.Locale.forLanguageTag("ar"), now).any { it in '\u0660'..'\u0669' })
+        assertTrue(consentTime(at, java.util.Locale.US, now).none { it in '\u0660'..'\u0669' })
+    }
+
+    @Test fun theSourceLineWithAnAuthorIsOneRunToo() {
+        rule.setContent { MaterialTheme { Text(sourceLine(R.string.review_source_file, at, "Alex", now)) } }
+        rule.onNode(textMatching(Regex("\u2066in launcher\\.json · 2:05.* · says \"Alex\"\u2069"))).assertExists()
+    }
+
+    @Test @Config(sdk = [35], qualifiers = "en-ldltr-w320dp-h711dp-xhdpi")
+    fun anLtrSourceLineIsLeftAlone() {
+        rule.setContent { MaterialTheme { Text(sourceLine(R.string.review_source_file, at, null, now)) } }
+        rule.onNode(textMatching(Regex("in launcher\\.json · 2:05.*"))).assertExists()
+        rule.onNode(textMatching(Regex("\u2066.*"))).assertDoesNotExist()
+    }
+
+    @Test fun theTooLargeBannerSentenceIsOneLtrRunInRtl() {
+        val m = Msg(R.string.b5_too_large, 5)
+        assertEquals(lri("Couldn't save your change: launcher.json would be over 5 MB."), m.resolveBidi(ctx, rtl = true))
+        assertEquals("Couldn't save your change: launcher.json would be over 5 MB.", m.resolveBidi(ctx, rtl = false))
+    }
+
+    @Test fun theMergeSnackbarSentenceIsOneLtrRunInRtl() {
+        val copy = MergeCopy(ctx)
+        val n = MergeNotice(kept = 0, skipped = 2, undo = false)
+        assertTrue("a sentence that ends in a period", copy.text(n).endsWith("."))
+        assertEquals(lri(copy.text(n)), copy.displayText(n, rtl = true))
+        assertEquals(copy.text(n), copy.displayText(n, rtl = false))
+    }
+
+    @Test fun theTurnOffSnackbarSentenceIsOneLtrRunInRtl() {
+        val doc = """{"schemaVersion":1,"grid":{"columns":4,"rows":6},"pages":[{"id":"home","items":[]}],"elements":[
+            {"id":"w-1","type":"card","requires":4,"page":"home","x":0,"y":0,"w":2,"h":2,"title":"Weather",
+             "capabilities":[{"kind":"data.file"}],"layouts":{"2x2":[{"type":"text","text":"hi"}]}}]}"""
+        val c = cfg(doc)
+        val s = ConsentStore(tmp.newFolder()); s.settle(c); s.allow("w-1", s.report(c).single().lines, c)
+        val d = ConsentUi.detail(c, s.report(c).single(), s.entry("w-1"))!!
+        var said: String? = null
+        rule.setContent { MaterialTheme { DetailScreen(d, { it }, onTurnOff = { null }, onAllow = {}, onForget = {}, onRemoveSite = { null },
+            onDismiss = {}, snack = null, onSnack = { said = it.text }, onUndo = {}) } }
+        rule.onNodeWithText(ctx.getString(R.string.detail_turn_off)).performClick()
+        rule.runOnIdle { assertEquals(lri(ctx.getString(R.string.turned_off_snack, "Weather")), said) }
     }
 }

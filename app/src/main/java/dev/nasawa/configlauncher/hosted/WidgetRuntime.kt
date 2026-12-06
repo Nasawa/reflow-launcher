@@ -181,6 +181,12 @@ class WidgetRuntime(
     data class Pick(val pkg: String, val cls: String, val label: String, val app: String, val w: Int, val h: Int, val info: AppWidgetProviderInfo,
                     val sized: Boolean = true)
 
+    /**
+     * #454: [p]'s size at the tap, held to the provider's own range ([WidgetPlacement.clampToRange]) in the cells known now.
+     * A backstop: [defaultCells] already does this when the list is built, so a pick can never be above the maximum.
+     */
+    fun pickCells(p: Pick): Pair<Int, Int> = WidgetPlacement.clampToRange(p.w, p.h, facts(p.info))
+
     fun picks(grid: dev.nasawa.configlauncher.model.Grid): List<Pick> = providers.mapNotNull { i ->
         val cells = defaultCells(i, grid)
         val (w, h) = cells ?: (1 to 1)

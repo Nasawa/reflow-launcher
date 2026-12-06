@@ -28,9 +28,30 @@ import dev.nasawa.configlauncher.consent.SecretActions
 import dev.nasawa.configlauncher.consent.SecretStates
 import dev.nasawa.configlauncher.secrets.SecretEntry
 
-/** `10:42` today, a date otherwise (§17.13 time placeholders). */
-fun consentTime(t: Long): String =
-    android.text.format.DateUtils.formatSameDayTime(t, System.currentTimeMillis(), java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).toString()
+/**
+ * `10:42` today, a date otherwise (§17.13 time placeholders), in [locale]'s digits (#456: Latin when the sentence around it is
+ * the English fallback, as #431 does for counts). The same rule as `DateUtils.formatSameDayTime`, with the locale given.
+ */
+fun consentTime(t: Long, locale: java.util.Locale = java.util.Locale.getDefault(), now: Long = System.currentTimeMillis()): String {
+    val day = { ms: Long -> java.util.Calendar.getInstance().apply { timeInMillis = ms }.let { it.get(java.util.Calendar.YEAR) * 1000 + it.get(java.util.Calendar.DAY_OF_YEAR) } }
+    val f = if (day(t) == day(now)) java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT, locale) else java.text.DateFormat.getDateInstance(java.text.DateFormat.SHORT, locale)
+    return f.format(java.util.Date(t))
+}
+
+/**
+ * #456: a review or detail source line (`in launcher.json · 10:42`, plus ` · says "Alex"`). The time is in the digits of the
+ * resource that was used, and the whole line is one LTR run when it is the English fallback in an RTL layout, so the time
+ * and the punctuation around it keep their order.
+ */
+@Composable
+internal fun sourceLine(@androidx.annotation.StringRes id: Int, at: Long, author: String?, now: Long = System.currentTimeMillis()): String {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val resolved = ctx.resources.getString(id)
+    val english = ResourceLocale.englishResources(ctx).getString(id)
+    val locale = ResourceLocale.digitsLocale(resolved, english, ResourceLocale.locale(ctx.resources))
+    val line = withAuthor(stringResource(id, consentTime(at, locale, now)), author)
+    return ResourceLocale.wrapEnglishFallback(line, resolved, english, androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl)
+}
 
 /** The locale's list format (`a, b and c`). */
 internal fun joinList(items: List<String>): String = android.icu.text.ListFormatter.getInstance().format(items)
@@ -167,7 +188,7 @@ private fun ReviewRow(r: ConsentUi.Row, onClick: () -> Unit) {
         when (r.state) {
             Consent.State.NeedsApproval, Consent.State.NeedsApprovalAgain -> {
                 if (r.news.isNotEmpty()) Text(stringResource(R.string.review_row_new, joinList(r.news.map { nounText(it) })), style = MaterialTheme.typography.bodySmall)
-                r.changed?.let { Text(withAuthor(stringResource(R.string.review_source_file, consentTime(it)), r.author), style = MaterialTheme.typography.bodySmall, color = secondary()) }
+                r.changed?.let { Text(sourceLine(R.string.review_source_file, it, r.author), style = MaterialTheme.typography.bodySmall, color = secondary()) }
             }
             Consent.State.Allowed -> if (r.chips.isNotEmpty()) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 r.chips.forEach { c ->
@@ -261,6 +282,8 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
                  secrets: SecretActions? = null) {
     val title = consentText(d.title) ?: d.id
     val res = androidx.compose.ui.platform.LocalResources.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     var confirmForget by remember { mutableStateOf(false) }
     // RW-10: one re-enter sheet and one Forget confirm at a time, for the one row that was tapped (no picker, no queue).
     var entering by remember { mutableStateOf<SecretEntry.Request?>(null) }
@@ -290,7 +313,7 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
         snack?.let { ConsentSnackbar(it, onUndo) } ?: notice?.let { NoticeSnack(it) }
     }, dialogViewSink = dialogView) {
         whereText(d.where)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = secondary()) }
-        d.changed?.let { Text(withAuthor(stringResource(R.string.detail_changed_file, consentTime(it)), d.author), style = MaterialTheme.typography.bodySmall, color = secondary()) }
+        d.changed?.let { Text(sourceLine(R.string.detail_changed_file, it, d.author), style = MaterialTheme.typography.bodySmall, color = secondary()) }
 
         Section(stringResource(R.string.consent_can))
         d.lines.forEach { (l, allowed) ->
@@ -372,7 +395,7 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
         if (d.state == Consent.State.Off) Button(onAllow) { Text(stringResource(R.string.detail_allow)) }
         else if (d.state == Consent.State.Allowed) Button({
             val undo = onTurnOff()
-            onSnack(ConsentSnack(res.getString(R.string.turned_off_snack, title), undo, UndoSnack.DURATION_MS, d.id))
+            onSnack(ConsentSnack(ResourceLocale.stringBidi(ctx, R.string.turned_off_snack, rtl, title), undo, UndoSnack.DURATION_MS, d.id))
         }) { Text(stringResource(R.string.detail_turn_off)) }
         if (d.canForget) {
             val a11y = stringResource(R.string.detail_forget_a11y, title)

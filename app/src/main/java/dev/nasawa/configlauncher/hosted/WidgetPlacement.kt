@@ -39,6 +39,15 @@ object WidgetPlacement {
         return axis(s.targetW, s.minWDp, s.maxResizeWDp, cellW, columns) to axis(s.targetH, s.minHDp, s.maxResizeHDp, cellH, rows)
     }
 
+    /**
+     * #454: [w]×[h] brought down to [f]'s maximum, but never below its minimum (the minimum wins in a conflict, #444). It only
+     * lowers a size: raising to the minimum is [defaultCells]'s job, which also keeps the grid's own limit.
+     */
+    fun clampToRange(w: Int, h: Int, f: HostedWidgets.Facts): Pair<Int, Int> {
+        fun axis(n: Int, min: Int?, max: Int?): Int = if (max == null) n else minOf(n, maxOf(max, min ?: 1))
+        return axis(w, f.minW, f.maxW) to axis(h, f.minH, f.maxH)
+    }
+
     /** True when the [w]×[h] rectangle at ([x], [y]) is inside the grid and touches no item or element cell. */
     fun fits(c: LauncherConfig, page: Page, x: Int, y: Int, w: Int, h: Int): Boolean {
         val g = c.effectiveGrid
