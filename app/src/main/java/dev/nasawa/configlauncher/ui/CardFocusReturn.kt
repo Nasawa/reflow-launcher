@@ -20,10 +20,10 @@ internal fun HomeTab.focusReturnFor(key: String) = FocusReturn(key, neighbours(k
 /**
  * Where focus goes back to (#439, #443). One rule for every way a stop leaves or is left: the stop itself while it is
  * there (a closed sheet, a cancelled Move or Resize); once it is gone, the next stop on its page, else the one before
- * it, else the page itself (its label, then its dots), else the top bar. Next-first matches the Tab and TalkBack order.
+ * it, else the page itself (its label, then its dots), else the top bar (its first button). Next-first matches the Tab and TalkBack order.
  */
 internal fun FocusReturn.order(): List<String> =
-    (if (removed) neighbours else listOf(key) + neighbours) + listOf(HomeTab.PAGE, HomeTab.DOTS)
+    (if (removed) neighbours else listOf(key) + neighbours) + listOf(HomeTab.PAGE, HomeTab.DOTS, HomeTab.TOP)
 
 /**
  * Wait (for a removed stop) until its node has left the tree, then ask for focus on the stop, or on the first of its

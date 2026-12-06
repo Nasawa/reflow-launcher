@@ -76,7 +76,9 @@ fun HostedWidgetCell(tile: HostedWidgets.Tile, runtime: WidgetRuntime?, hostWDp:
                      entry: Modifier = Modifier, before: Modifier = Modifier, after: Modifier = Modifier,
                      makeView: ((android.content.Context, Int) -> LongPressHostView?)? = runtime?.let { r -> { c, i -> r.host.createView(c, i) } },
                      /** #442 S1: true once the host has a descendant the keyboard can land on; false for a control-less widget. */
-                     onTabFocusable: (Boolean) -> Unit = {}) {
+                     onTabFocusable: (Boolean) -> Unit = {},
+                     /** #458: false while the widget's page is not the shown one; TalkBack then skips the widget's views. */
+                     onPage: Boolean = true) {
     val id = tile.appWidgetId
     if (tile.state == State.BOUND && id != null && makeView != null) {
         val cue = if (tile.range != null) stringResource(R.string.hosted_size_cue_a11y) else null
@@ -95,6 +97,8 @@ fun HostedWidgetCell(tile: HostedWidgets.Tile, runtime: WidgetRuntime?, hostWDp:
                     },
                     modifier = Modifier.matchParentSize().then(entry),
                     update = { v ->
+                        v.importantForAccessibility =
+                            if (onPage) android.view.View.IMPORTANT_FOR_ACCESSIBILITY_AUTO else android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                         (v as? LongPressHostView)?.let {
                             it.sizeCue = cue
                             it.a11yActions = actions.map { a -> a.label to { a.action(); Unit } }

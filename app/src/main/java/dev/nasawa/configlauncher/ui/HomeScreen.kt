@@ -594,7 +594,7 @@ fun HomeScreen(vm: HomeViewModel) {
                     Box(Modifier.weight(1f)) { WallpaperText(stringResource(R.string.editing_layout), backdrop) }
                     WallpaperTextButton({ pickerOpen = true }, backdrop, homeTab.topStop()) { Text(stringResource(R.string.action_add_widget)) }
                     WallpaperTextButton(addPage, backdrop, Modifier.semantics { contentDescription = addPageSaid }) { Text(stringResource(R.string.edit_add_page)) }
-                    WallpaperTextButton(leaveEdit, backdrop) { Text(stringResource(R.string.done)) }
+                    WallpaperTextButton(leaveEdit, backdrop, homeTab.headLastStop()) { Text(stringResource(R.string.done)) }
                 } else Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     // #217: hidden by `Show config location`, but always back while the source needs attention (any banner issue).
                     if (showSource || ui.load.issue != null)
@@ -607,7 +607,7 @@ fun HomeScreen(vm: HomeViewModel) {
                         // §17.4: a ⋮ icon by itself only gets a dot, never a number.
                         val dotSaid = stringResource(R.string.menu_dot_a11y)
                         val more = stringResource(R.string.drawer_menu)
-                        WallpaperTextButton({ menuOpen = true }, backdrop, Modifier.semantics { contentDescription = more }) {
+                        WallpaperTextButton({ menuOpen = true }, backdrop, Modifier.then(homeTab.headLastStop()).semantics { contentDescription = more }) {
                             BadgedBox(badge = { if (reviewCount > 0) Badge(Modifier.semantics { contentDescription = dotSaid }) }) { Text("⋮", Modifier.clearAndSetSemantics { }) }
                         }
                         DropdownMenu(menuOpen, { menuOpen = false }) {
@@ -680,6 +680,7 @@ fun HomeScreen(vm: HomeViewModel) {
                 CompositionLocalProvider(LocalLabelBackdrop provides backdrop) {
                 // #79: a title bar in the file replaces the §1.3 page label on pages where it's enabled.
                 val titleBar = TitleBarModel.forPage(ui.load.config, pages.getOrNull(pager.settledPage)?.id)
+                homeTab.labelStop = titleBar == null && PageList.tappable(pages)
                 // §6.1 notice row (#173 L1): the collapsed chips (the §17.4 count chip; the B-banner ▲ chip once built) at the
                 // end, the page label centred in the same row. A title bar keeps its own row, so the chips get one above it.
                 val chips: @Composable RowScope.() -> Unit = { ReviewCountChip(reviewCount, { reviewOpen = true }) }
@@ -734,7 +735,7 @@ fun HomeScreen(vm: HomeViewModel) {
                             hostedAll.firstOrNull { t -> t.id == id }?.let { t -> widgets.info(t.pkg, t.cls)?.let(widgets::facts) }) },
                         canResize = { id, x, y, w, h -> ElementEdits.fits(vm.store.shownConfig(), it.id, x, y, w, h, ignore = id) },
                         onResizeElement = { id, r -> writeResize(id, elementName(id), r) },
-                        onResizeActive = { a -> resizingElement = a }, reducedMotion = ReducedMotion.on(ctx)) }
+                        onResizeActive = { a -> resizingElement = a }, reducedMotion = ReducedMotion.on(ctx), onPage = index == pager.settledPage) }
                 }
                 } // LocalLabelBackdrop
             } // top part (the top half on a tabletop)
@@ -745,7 +746,13 @@ fun HomeScreen(vm: HomeViewModel) {
                 // ux.md §1.3: page label → page list → jump. Nothing is written.
                 if (pageList) PageListSheet(PageList.rows(pages, pager.settledPage), onPick = { i ->
                     pageList = false
-                    if (i != pager.settledPage) scope.launch { if (ReducedMotion.on(ctx)) pager.scrollToPage(i) else pager.animateScrollToPage(i) }
+                    // #459: focus goes to the page label (a stable stop), not to whatever TalkBack finds first on the new page.
+                    scope.launch {
+                        if (i != pager.settledPage) { if (ReducedMotion.on(ctx)) pager.scrollToPage(i) else pager.animateScrollToPage(i) }
+                        // The label changes its text once the page has settled; ask after that, or it clears the focus.
+                        androidx.compose.runtime.snapshotFlow { pager.settledPage }.first { it == i }
+                        restoreFocusTo(FocusReturn(HomeTab.PAGE, emptyList()))
+                    }
                 }, onDismiss = { pageList = false })
                 }
                 if (!railHead) Box(Modifier.homeTraversalGroup(HOME_DOCK_TRAVERSAL)) {
@@ -821,7 +828,7 @@ fun HomeScreen(vm: HomeViewModel) {
                                 }
                             }
                             Box {
-                                WallpaperTextButton({ menuOpen = true }, backdrop, Modifier.then(homeTab.railMenuStop()).semantics { contentDescription = more }) {
+                                WallpaperTextButton({ menuOpen = true }, backdrop, Modifier.then(homeTab.headLastStop()).semantics { contentDescription = more }) {
                                     BadgedBox(badge = { if (reviewCount > 0) Badge(Modifier.semantics { contentDescription = dotSaid }) }) { Text("⋮", Modifier.clearAndSetSemantics { }) }
                                 }
                                 // Menu items live on the top-row DropdownMenu when !useRail; with a rail the same
@@ -1313,7 +1320,7 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                      onSelectElement: (String) -> Unit = {}, resizeBounds: (String) -> ElementInfo.Limits? = { null },
                      canResize: (String, Int, Int, Int, Int) -> Boolean = { _, _, _, _, _ -> false },
                      onResizeElement: (String, ResizeMath.Rect) -> Unit = { _, _ -> }, onResizeActive: (Boolean) -> Unit = {},
-                     reducedMotion: Boolean = false, tab: HomeTab? = null) {
+                     reducedMotion: Boolean = false, tab: HomeTab? = null, onPage: Boolean = true) {
     val byCell = page.items.associateBy { (it.item.x ?: 0) to (it.item.y ?: 0) }
     // #440: the Tab stops of this page in TalkBack's order (row-major by grid index); bound hosted widgets are Android views
     // and keep the view system's own focus handling, so they are not part of the chain.
@@ -1555,7 +1562,7 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                     actions = elementActions(t.id, ElementKind.APP_WIDGET),
                     entry = Modifier.hostedEntry(stops, hostKey), before = Modifier.hostedEdge(stops, hostKey, forward = false),
                     after = Modifier.hostedEdge(stops, hostKey, forward = true),
-                    onTabFocusable = { stops?.setCanFocus(hostKey, it) })
+                    onTabFocusable = { stops?.setCanFocus(hostKey, it) }, onPage = onPage)
             }
             // #303 §16.7.2: in edit mode a widget or card is dragged by its whole span (on top, so the widget's own
             // touches pause while editing); it lands only on a fully free rectangle, in one write.

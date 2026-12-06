@@ -45,6 +45,10 @@ internal object HomeScreenSeed {
         extraElements: List<JsonObject> = emptyList(), hostedProvider: Boolean = false, boundWidget: Pair<String, Int>? = null,
         page2Items: List<JsonObject> = emptyList(),
         extraElementsFor: ((String) -> List<JsonObject>)? = null,
+        /** Page 1's items by test name, when a test needs a different layout per case; replaces [pageItems]. */
+        pageItemsFor: ((String) -> List<JsonObject>)? = null,
+        /** More bound widgets (id to appWidgetId) beside [boundWidget], each bound to the same provider. */
+        moreBound: List<Pair<String, Int>> = emptyList(),
     ): TestRule = object : TestRule {
         override fun apply(base: Statement, d: Description) = object : Statement() {
             override fun evaluate() {
@@ -53,16 +57,18 @@ internal object HomeScreenSeed {
                 val raw = File(System.getProperty("repoRoot"), "test-fixtures/configs/valid/card-usage.json").readText()
                 val json = Json.parseToJsonElement(raw).jsonObject.toMutableMap()
                 val page = json["pages"]!!.jsonArray[0].jsonObject.toMutableMap()
-                page["items"] = JsonArray(pageItems)
+                page["items"] = JsonArray(pageItemsFor?.invoke(d.methodName) ?: pageItems)
                 json["pages"] = JsonArray(listOf(JsonObject(page)) + (1..extraPages).map { item("id" to "p${it + 1}", "items" to JsonArray(if (it == 1) page2Items else emptyList())) })
                 val el = json["elements"]!!.jsonArray[0].jsonObject.toMutableMap()
                 el["x"] = JsonPrimitive(cx); el["y"] = JsonPrimitive(cy); el["w"] = JsonPrimitive(2); el["h"] = JsonPrimitive(2)
                 if (layouts != null) { el.remove("summary"); el["layouts"] = Json.parseToJsonElement(layouts) }
                 json["elements"] = JsonArray(listOf(JsonObject(el)) + (extraElementsFor?.invoke(d.methodName) ?: extraElements))
-                if (hostedProvider) installProvider(app, boundId = boundWidget?.second)
+                if (hostedProvider) installProvider(app, boundId = boundWidget?.second, moreBoundIds = moreBound.map { it.second })
                 if (boundWidget != null) {
                     val w = File(app.filesDir, "widgets"); w.mkdirs()
-                    File(w, "bindings.json").writeText("""{"version":1,"bindings":{"${boundWidget.first}":{"appWidgetId":${boundWidget.second},"provider":{"package":"com.example.gallery","class":".GalleryWidget"},"profile":"personal","state":"bound"}}}""")
+                    val bindings = (listOf(boundWidget) + moreBound).joinToString(",") { (id, wid) ->
+                        """"$id":{"appWidgetId":$wid,"provider":{"package":"com.example.gallery","class":".GalleryWidget"},"profile":"personal","state":"bound"}""" }
+                    File(w, "bindings.json").writeText("""{"version":1,"bindings":{$bindings}}""")
                 }
                 json["dock"] = JsonArray(dock(d.methodName))
                 val f = File(app.filesDir, "config/source/launcher.json"); f.parentFile!!.mkdirs()
@@ -74,7 +80,7 @@ internal object HomeScreenSeed {
     }
 
     /** A configure-free provider `com.example.gallery/.GalleryWidget`: home binds it silently once it is resumed. */
-    fun installProvider(app: ConfigLauncherApp, minW: Int = 100, minH: Int = 100, maxW: Int = 0, maxH: Int = 0, target: Pair<Int, Int>? = null, boundId: Int? = null) {
+    fun installProvider(app: ConfigLauncherApp, minW: Int = 100, minH: Int = 100, maxW: Int = 0, maxH: Int = 0, target: Pair<Int, Int>? = null, boundId: Int? = null, moreBoundIds: List<Int> = emptyList()) {
         val info = android.appwidget.AppWidgetProviderInfo().apply {
             provider = android.content.ComponentName("com.example.gallery", "com.example.gallery.GalleryWidget")
             minWidth = minW; minHeight = minH; maxResizeWidth = maxW; maxResizeHeight = maxH
@@ -86,7 +92,7 @@ internal object HomeScreenSeed {
             })
         }
         org.robolectric.Shadows.shadowOf(android.appwidget.AppWidgetManager.getInstance(app))
-            .apply { setAllowedToBindAppWidgets(true); addInstalledProvidersForProfile(android.os.Process.myUserHandle(), info); if (boundId != null) putWidgetInfo(boundId, info) }
+            .apply { setAllowedToBindAppWidgets(true); addInstalledProvidersForProfile(android.os.Process.myUserHandle(), info); if (boundId != null) putWidgetInfo(boundId, info); moreBoundIds.forEach { putWidgetInfo(it, info) } }
     }
 
     fun widget(id: String, x: Int, y: Int, w: Int = 2, h: Int = 2) = Json.parseToJsonElement(
