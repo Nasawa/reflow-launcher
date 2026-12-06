@@ -58,12 +58,17 @@ object ConsentUi {
      * Long-press sheet for a widget (§17.3, §16.7.3): `Review` on a consent tile, `Permissions` on a live card, then
      * `Edit layout` and (#303) `Remove from home`.
      */
-    enum class SheetAction { REVIEW, PERMISSIONS, RELOAD, EDIT_LAYOUT, REMOVE }
+    enum class SheetAction { REVIEW, PERMISSIONS, RELOAD, RESIZE, EDIT_LAYOUT, MOVE_TO, REMOVE }
 
-    /** #362 RW-2: a live card that declares `ui.reload` also offers `Reload`, right after `Permissions`. */
-    fun sheetActions(live: Boolean, reload: Boolean = false): List<SheetAction> =
-        listOf(if (live) SheetAction.PERMISSIONS else SheetAction.REVIEW) + listOfNotNull(SheetAction.RELOAD.takeIf { live && reload }) +
-            listOf(SheetAction.EDIT_LAYOUT, SheetAction.REMOVE)
+    /**
+     * #362 RW-2: a live card that declares `ui.reload` also offers `Reload`, right after `Permissions`.
+     * #460 (§16.4, §16.7.3): [resize] puts `Resize` right after the first action (`Permissions` or `Review`). [move] is the
+     * keyboard / TalkBack case only: `Move to…` just before `Remove from home` (a touch sheet keeps Move in `Edit layout`).
+     */
+    fun sheetActions(live: Boolean, reload: Boolean = false, resize: Boolean = false, move: Boolean = false): List<SheetAction> =
+        listOf(if (live) SheetAction.PERMISSIONS else SheetAction.REVIEW) + listOfNotNull(SheetAction.RESIZE.takeIf { resize }) +
+            listOfNotNull(SheetAction.RELOAD.takeIf { live && reload }) +
+            listOfNotNull(SheetAction.EDIT_LAYOUT, SheetAction.MOVE_TO.takeIf { move }, SheetAction.REMOVE)
 
     /** Widgets the badge counts (§17.4): waiting for OK, not turned off. */
     fun count(report: List<Consent.Status>): Int =

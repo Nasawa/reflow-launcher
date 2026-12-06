@@ -208,6 +208,28 @@ class ConsentFollowupsTest {
         }
     }
 
+    @Test fun theMenuKeyOpensTheSheetOnceAndIsNotATap() {
+        // #460: KEYCODE_MENU opens the same sheet as a held Enter, on the first down. The up and later repeats do
+        // nothing more; Shift+F10 and other keys still pass through.
+        var taps = 0; var longs = 0
+        val k = CenterKey({ taps++ }, { longs++ })
+        fun ev(code: Int, action: Int, repeat: Int = 0) = androidx.compose.ui.input.key.KeyEvent(
+            android.view.KeyEvent(0, 0, action, code, repeat))
+        val menu = android.view.KeyEvent.KEYCODE_MENU
+        assertTrue(k.onKey(ev(menu, android.view.KeyEvent.ACTION_DOWN)))
+        assertEquals(1, longs); assertEquals(0, taps)
+        assertTrue(k.onKey(ev(menu, android.view.KeyEvent.ACTION_UP)))
+        assertEquals("up is not a tap and does not open again", 1, longs); assertEquals(0, taps)
+        k.onKey(ev(menu, android.view.KeyEvent.ACTION_DOWN, 1))
+        k.onKey(ev(menu, android.view.KeyEvent.ACTION_UP))
+        assertEquals("repeats do not re-open", 1, longs)
+        k.onKey(ev(menu, android.view.KeyEvent.ACTION_DOWN))
+        k.onKey(ev(menu, android.view.KeyEvent.ACTION_UP))
+        assertEquals(2, longs); assertEquals(0, taps)
+        assertFalse("Shift+F10 is left alone", k.onKey(ev(android.view.KeyEvent.KEYCODE_F10, android.view.KeyEvent.ACTION_DOWN)))
+        assertEquals(2, longs)
+    }
+
     @Test fun liveCardAsHomeScreenWiresItTakesLongEnterNumpadEnterAndTheFlag() {
         // Grace's #174 missing tests: the card exactly as HomeScreen passes it (no onTap). A short Enter or centre
         // does nothing and is consumed (Grace's L1, unchanged); holding Enter, numpad Enter or centre opens the sheet.
