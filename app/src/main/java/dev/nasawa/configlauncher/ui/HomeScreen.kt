@@ -352,7 +352,7 @@ fun HomeScreen(vm: HomeViewModel) {
                 if (back != null) scope.launch { restoreFocusTo(back) }
                 val snack = ElementSnack(removed, name, res.getString(R.string.removed_element, name))
                 elementSnack = snack
-                view.announceForAccessibility(res.getString(R.string.removed_element_a11y, name))
+                // #457: the snackbar's polite live region reads `Removed "…" from home.`, as it does for an icon, a folder or a dock item; no second, different announcement.
                 // The window (10 s or the user's accessibility timeout) ends → release, unless Undo succeeded.
                 snack.job = vm.store.launch {
                     try { kotlinx.coroutines.delay(undoWindowMs) } finally { if (snack.windowEnded()) elementUndo.release(removed) }
@@ -554,7 +554,7 @@ fun HomeScreen(vm: HomeViewModel) {
             // #201: minus the horizontal safeDrawing insets rootMod applies, and blockW = columns × the cell cap.
             val sideInsetsDp = with(density) {
                 val ld = androidx.compose.ui.platform.LocalLayoutDirection.current
-                (WindowInsets.safeDrawing.getLeft(this, ld) + WindowInsets.safeDrawing.getRight(this, ld)).toDp().value
+                (homeDrawingInsets.getLeft(this, ld) + homeDrawingInsets.getRight(this, ld)).toDp().value
             }
             val pageAreaW = (winW - sideInsetsDp - railWidthDp).coerceAtLeast(0f)
             val chromeWidth = HomeGeometry.contentWidthDp(
@@ -566,9 +566,9 @@ fun HomeScreen(vm: HomeViewModel) {
 
             // Book: the start half only; the window otherwise. Tabletop splits inside HomeBody.
             val rootMod = (if (book != null) Modifier.fillMaxHeight().width(with(density) { book.startPx.toDp() }) else Modifier.fillMaxSize())
-                .windowInsetsPadding(WindowInsets.safeDrawing).swipeUpToOpen(
+                .windowInsetsPadding(homeDrawingInsets).swipeUpToOpen(
                 // §1.4: off in edit mode and while dragging; the bottom system-gesture strip belongs to the system.
-                // Insets are safeDrawing (§1.5); the gesture strip is still nav-bar-relative.
+                // Insets are safeDrawing without the keyboard (§1.5, #454); the gesture strip is still nav-bar-relative.
                 { !editing && drag.dragged == null && !drawerOpen }, { gestureBottomPx }) { drawerOpen = true }
             // Local body so the rail Row and the bottom-dock Column share the same chrome.
             @Composable
@@ -580,7 +580,7 @@ fun HomeScreen(vm: HomeViewModel) {
             BoxWithConstraints(mod) {
             // Unbounded maxHeight is Dp.Infinity; treat as short so title-bar pad still absorbs.
             // Tabletop: everything down to the grid ends at the hinge (root sits below the safeDrawing top inset).
-            val topInsetPx = WindowInsets.safeDrawing.getTop(density)
+            val topInsetPx = homeDrawingInsets.getTop(density)
             val topHalf = tabletop?.let { with(density) { (it.hingeTopPx - topInsetPx).coerceAtLeast(0).toDp() } }
             val pageColH = topHalf?.value ?: maxHeight.value.let { if (it.isFinite()) it else 0f }
             Column(Modifier.fillMaxSize()) {
@@ -1035,7 +1035,9 @@ fun HomeScreen(vm: HomeViewModel) {
                 }
             }
             WidgetPicker(picks, onPick = { p ->
-                added(dev.nasawa.configlauncher.hosted.WidgetPlacement.place(vm.store.shownConfig(), pages.getOrNull(pager.currentPage)?.id, p.pkg, p.cls, p.w, p.h, p.label))
+                // #454: the size is clamped into the provider's range again at the tap, whatever the list was built from.
+                val (w, h) = widgets.pickCells(p)
+                added(dev.nasawa.configlauncher.hosted.WidgetPlacement.place(vm.store.shownConfig(), pages.getOrNull(pager.currentPage)?.id, p.pkg, p.cls, w, h, p.label))
             }, onAppInfo = { pkg -> vm.apps.appInfo(pkg, null, Profile.PERSONAL) }, onDismiss = { pickerOpen = false },
                 recipes = dev.nasawa.configlauncher.model.RecipeEdits.ALL,
                 onPickRecipe = { r -> added(dev.nasawa.configlauncher.model.RecipeEdits.place(vm.store.shownConfig(), pages.getOrNull(pager.currentPage)?.id, r)) })
@@ -1231,7 +1233,7 @@ private fun MergeSnackbar(n: dev.nasawa.configlauncher.store.MergeNotice, onUndo
     val res = androidx.compose.ui.platform.LocalResources.current
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val copy = remember(ctx) { dev.nasawa.configlauncher.store.MergeCopy(ctx) }
-    val text = copy.text(n); val spoken = copy.spoken(n)
+    val text = copy.displayText(n, androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl); val spoken = copy.spoken(n)
     LaunchedEffect(n) { kotlinx.coroutines.delay(dev.nasawa.configlauncher.store.MergeCopy.durationMs(n)); onDismiss() }
     Snackbar(
         // TalkBack reads the long form (§9.1); Undo stays a separate action button.
@@ -1264,7 +1266,8 @@ internal fun IssueBanner(issue: dev.nasawa.configlauncher.store.Issue, reconnect
         is dev.nasawa.configlauncher.store.Issue.Invalid -> localQuantity(R.plurals.b2_invalid, errors.size)
         is dev.nasawa.configlauncher.store.Issue.AccessLost -> stringResource(R.string.b3_access_lost)
         dev.nasawa.configlauncher.store.Issue.Missing -> stringResource(R.string.b4_missing)
-        is dev.nasawa.configlauncher.store.Issue.SaveFailed -> issue.title.resolve(androidx.compose.ui.platform.LocalContext.current)
+        is dev.nasawa.configlauncher.store.Issue.SaveFailed -> issue.title.resolveBidi(androidx.compose.ui.platform.LocalContext.current,
+            androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl)
         is dev.nasawa.configlauncher.store.Issue.TooNew -> stringResource(R.string.b7_too_new)
     }
     val c = HomeTheme.errorBanner(currentHomeDark())

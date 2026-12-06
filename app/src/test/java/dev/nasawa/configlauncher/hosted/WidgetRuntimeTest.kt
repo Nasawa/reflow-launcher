@@ -401,4 +401,32 @@ class WidgetRuntimeTest {
         assertEquals("\"required\"", bar["configure"].toString())
         assertEquals(listOf("package", "class", "label", "profile", "size", "minSize", "maxSize", "resize", "configure"), big.keys.toList())
     }
+
+    /**
+     * #454 (Claw's recheck, A51): a picker opened with the keyboard up measured shorter cells, so a 6×2-max widget came
+     * out taller than its maximum. The pick is always clamped into the provider's range at tap time, whatever cell
+     * size the list was built at.
+     */
+    @Test fun aPickBuiltAtShrunkCellsIsClampedIntoTheProvidersRange() {
+        val d = app.resources.displayMetrics.density
+        installed = listOf(AppWidgetProviderInfo().apply {
+            provider = ComponentName("com.c", "com.c.Clock"); minWidth = (200 * d).toInt(); minHeight = (90 * d).toInt()
+            resizeMode = AppWidgetProviderInfo.RESIZE_BOTH; targetCellWidth = 3; targetCellHeight = 4
+            maxResizeWidth = (500 * d).toInt(); maxResizeHeight = (170 * d).toInt()
+        })
+        val r = runtime(WidgetBindings(tmp.newFolder(), FakeHost()))
+        r.refresh(); r.setCell(80f, 100f)                // max 6×1 here
+        val grid = dev.nasawa.configlauncher.model.Grid(5, 6)
+        val stale = r.picks(grid).single().copy(w = 3, h = 4)   // a pick listed while the cells were shorter
+        assertEquals("3x1", r.pickCells(stale).let { "${it.first}x${it.second}" })
+    }
+
+    @Test fun clampToRangeOnlyLowersAndTheMinimumWinsAConflict() {
+        fun f(minW: Int?, minH: Int?, maxW: Int?, maxH: Int?) = HostedWidgets.Facts(null, minW, minH, maxW, maxH)
+        assertEquals(3 to 1, WidgetPlacement.clampToRange(3, 4, f(1, 1, 6, 1)))
+        assertEquals("a size already in range is left alone", 2 to 2, WidgetPlacement.clampToRange(2, 2, f(1, 1, 6, 3)))
+        assertEquals("never raised to the minimum here", 1 to 1, WidgetPlacement.clampToRange(1, 1, f(2, 2, null, null)))
+        assertEquals("min wins over a smaller max (#444)", 3 to 2, WidgetPlacement.clampToRange(5, 5, f(3, 2, 2, 1)))
+        assertEquals("no max, no clamp", 9 to 9, WidgetPlacement.clampToRange(9, 9, f(1, 1, null, null)))
+    }
 }

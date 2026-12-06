@@ -12,6 +12,10 @@ data class Msg(@StringRes val id: Int, val args: List<Any> = emptyList()) {
     constructor(@StringRes id: Int, vararg args: Any) : this(id, args.toList())
     fun resolve(context: Context): String =
         if (args.isEmpty()) context.getString(id) else dev.nasawa.configlauncher.ui.ResourceLocale.string(context, id, *args.toTypedArray())
+
+    /** #456: [resolve] as one LTR run when it is the English fallback in an RTL layout (a trailing period would jump to the start). */
+    fun resolveBidi(context: Context, rtl: Boolean): String =
+        dev.nasawa.configlauncher.ui.ResourceLocale.stringBidi(context, id, rtl, *args.toTypedArray())
 }
 
 /** A reason from an exception for a message argument (never null/blank). */
