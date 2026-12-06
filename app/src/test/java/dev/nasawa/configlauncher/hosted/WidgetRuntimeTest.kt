@@ -298,6 +298,72 @@ class WidgetRuntimeTest {
         assertTrue(w, "above the provider's maximum 6×1" in w && "Shown at 4×3 anyway" in w)
     }
 
+    /** The Grace #444 probe provider: no targetCell*, min 200×90 dp, max 500×170 dp (6×2 at 80×80, 6×1 at 80×100). */
+    private fun clockProvider(): AppWidgetProviderInfo {
+        val d = app.resources.displayMetrics.density
+        return AppWidgetProviderInfo().apply {
+            provider = ComponentName("com.c", "com.c.Clock"); minWidth = (200 * d).toInt(); minHeight = (90 * d).toInt()
+            resizeMode = AppWidgetProviderInfo.RESIZE_BOTH
+            maxResizeWidth = (500 * d).toInt(); maxResizeHeight = (170 * d).toInt()
+        }
+    }
+
+    private fun cfgOf(vararg elements: kotlinx.serialization.json.JsonObject) = (ConfigCodec.decode(
+        """{"schemaVersion":1,"grid":{"columns":5,"rows":6},"pages":[{"id":"home","items":[]},{"id":"two","items":[]}],"elements":[${elements.joinToString(",")}]}"""
+    ) as ParseResult.Ok).config
+
+    @Test fun changingTheSameWidgetsSizeUpdatesTheCue() {
+        installed = listOf(clockProvider())
+        val r = runtime(WidgetBindings(tmp.newFolder(), FakeHost()))
+        r.refresh(); r.setCell(80f, 80f)
+        val c32 = cfgOf(WidgetPlacement.element("w-a", "home", 0, 0, 3, 2, "com.c", "com.c.Clock"))
+        assertNull("3×2 is in range at 80×80", r.tiles(c32).single().range)
+        r.setCell(80f, 100f)
+        assertNull("cell-size change alone does not warn", r.tiles(c32).single().range)
+        val c43 = cfgOf(WidgetPlacement.element("w-a", "home", 0, 0, 4, 3, "com.c", "com.c.Clock"))
+        val over = r.tiles(c43).single()
+        assertNotNull("4×3 at 80×100 is above the 6×1 maximum", over.range)
+        assertFalse(over.range!!.below)
+        assertEquals(6, over.range!!.limitW); assertEquals(1, over.range!!.limitH)
+        val c31 = cfgOf(WidgetPlacement.element("w-a", "home", 0, 0, 3, 1, "com.c", "com.c.Clock"))
+        assertNull("shrinking to 3×1 clears the cue", r.tiles(c31).single().range)
+        assertTrue(r.warnings(c31).isEmpty())
+    }
+
+    @Test fun aRemovedIdIsNotReusedFromTheCache() {
+        installed = listOf(clockProvider())
+        val r = runtime(WidgetBindings(tmp.newFolder(), FakeHost()))
+        r.refresh(); r.setCell(80f, 80f)
+        val a = WidgetPlacement.element("w-a", "home", 0, 0, 3, 2, "com.c", "com.c.Clock")
+        val c = cfgOf(a)
+        assertNull(r.tiles(c).single().range)
+        r.setCell(80f, 100f)
+        assertNull("still cached in-range after the cell-size change", r.tiles(c).single().range)
+        val empty = cfgOf()
+        assertTrue(r.tiles(empty).isEmpty())
+        val again = cfgOf(a)
+        val t = r.tiles(again).single()
+        assertNotNull("re-adding the same id at 3×2 is checked at the current 6×1 maximum, not reused from the cache", t.range)
+        assertFalse(t.range!!.below)
+        assertEquals(6, t.range!!.limitW); assertEquals(1, t.range!!.limitH)
+    }
+
+    @Test fun aPageFilteredTilesCallDoesNotDropAnotherPagesCache() {
+        installed = listOf(clockProvider())
+        val r = runtime(WidgetBindings(tmp.newFolder(), FakeHost()))
+        r.refresh(); r.setCell(80f, 80f)
+        val c = cfgOf(
+            WidgetPlacement.element("w-a", "home", 0, 0, 3, 2, "com.c", "com.c.Clock"),
+            WidgetPlacement.element("w-b", "two", 0, 0, 3, 2, "com.c", "com.c.Clock"),
+        )
+        assertTrue(r.tiles(c).all { it.range == null })
+        r.setCell(80f, 100f)
+        assertTrue("both stay unflagged after the cell-size change", r.tiles(c).all { it.range == null })
+        assertEquals(listOf("w-a"), r.tiles(c, "home").map { it.id })
+        assertNull("a page-filtered read must not evict the other page's cache", r.tiles(c).single { it.id == "w-b" }.range)
+        assertTrue(r.warnings(c).isEmpty())
+    }
+
     // #302: apps.json widgets[] sizes are exactly what the picker places on the same grid; nothing before a cell size.
     @Test fun appsJsonWidgetsMatchThePicker() {
         val d = app.resources.displayMetrics.density
