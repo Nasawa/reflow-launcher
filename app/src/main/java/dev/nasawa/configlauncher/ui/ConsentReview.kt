@@ -381,10 +381,10 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
                     Text(host, modifier = Modifier.weight(1f))
                     TextButton({
                         val undo = onRemoveSite(o)
-                        onSnack(ConsentSnack(res.getString(R.string.site_removed_snack, host), undo, UndoSnack.DURATION_MS, d.id))
+                        onSnack(ConsentSnack(ResourceLocale.stringBidi(ctx, R.string.site_removed_snack, rtl, host), undo, UndoSnack.DURATION_MS, d.id))
                     }, Modifier.clearAndSetSemantics { contentDescription = a11y; role = Role.Button; onClick {
                         val undo = onRemoveSite(o)
-                        onSnack(ConsentSnack(res.getString(R.string.site_removed_snack, host), undo, UndoSnack.DURATION_MS, d.id))
+                        onSnack(ConsentSnack(ResourceLocale.stringBidi(ctx, R.string.site_removed_snack, rtl, host), undo, UndoSnack.DURATION_MS, d.id))
                         true
                     } }) { Text(stringResource(R.string.detail_site_remove)) }
                 }
@@ -416,7 +416,7 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
             restoreIndex = unusedStoredApprovedKeys().indexOf(name to origin)
             rows?.forget(name, origin)
             // No Undo (the value is gone) and no History row (the value is shared across widgets).
-            onSnack(ConsentSnack(res.getString(R.string.secret_forget_snack), null, SHORT_SNACK_MS, d.id))
+            onSnack(ConsentSnack(ResourceLocale.stringBidi(ctx, R.string.secret_forget_snack, rtl), null, SHORT_SNACK_MS, d.id))
             restoreFocus = name to origin
             restoreTick++
         }, onCancel = {

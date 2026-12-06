@@ -222,6 +222,16 @@ class CardHostTest {
         }
     }
 
+    @Test
+    @Config(qualifiers = "ar-ldrtl")
+    fun aRefusedRefetchAtCapWrapsTheHourCapSnackbarInRtl() {
+        val r = rig("https://status.example.com", "https://status.example.com/x")
+        val origin = dev.nasawa.configlauncher.config.Origins.ofUrl("https://status.example.com")!!
+        r.engine.refetch = { RefreshScheduler.Reload.AtCap(setOf(origin)) }
+        r.clock[0] += 2_000; r.host.reload("w-1")
+        assertEquals("\u2066${ctx.getString(R.string.reload_hour_cap)}\u2069", r.host.snack)
+    }
+
     // ---- #364 RW-5: ui.openDrawer
 
     @Test fun openDrawerTapAsksTheHomeScreenForTheDrawerWithItsKeyboardFlagAndNothingElse() {

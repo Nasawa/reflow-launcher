@@ -94,7 +94,9 @@ class ArabicHomeDigitsTest {
         compose.waitForIdle()
         compose.onNodeWithText(ctx.getString(R.string.merge_undo)).performClick()
         compose.waitForIdle()
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Put \"Agent usage\"", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Put \"Agent usage\" back on Page 1.").assertExists()
+        // #456: the English fallback is LRI…PDI-wrapped in an RTL locale; digits in the note stay Latin.
+        val note = "\u2066Put \"Agent usage\" back on Page 1.\u2069"
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(note).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(note).assertExists()
     }
 }
