@@ -13,7 +13,7 @@ import org.robolectric.annotation.Config
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35])
 class MergeCopyTest {
-    private val copy = MergeCopy(ApplicationProvider.getApplicationContext<Application>().resources)
+    private val copy = MergeCopy(ApplicationProvider.getApplicationContext<Application>())
     private fun t(k: Int, s: Int, f: FolderSkip? = null) = copy.text(MergeNotice(k, s, f, undo = k > 0))
 
     @Test fun allKept() {

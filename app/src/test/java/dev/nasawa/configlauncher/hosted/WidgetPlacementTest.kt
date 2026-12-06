@@ -34,6 +34,50 @@ class WidgetPlacementTest {
         assertEquals(1 to 1, WidgetPlacement.defaultCells(Sizes(0f, 0f), 80f, 100f, 4, 5))
     }
 
+    /** #444: the default never exceeds the provider's maximum, and never goes below its minimum. */
+    @Test fun defaultCellsStayWithinTheProvidersBounds() {
+        // Claw's shortcuts widget: target 3×2, a maximum that fits 6 cells wide but one row tall (cells 80×100 dp).
+        val shortcuts = Sizes(40f, 40f, 3, 2, maxResizeWDp = 480f, maxResizeHDp = 100f)
+        assertEquals("the 2-row target is held to the 1-row maximum", 3 to 1, WidgetPlacement.defaultCells(shortcuts, 80f, 100f, 4, 5))
+        // A maximum above the target changes nothing; so does none (0 = unset).
+        assertEquals(3 to 2, WidgetPlacement.defaultCells(Sizes(40f, 40f, 3, 2, 480f, 300f), 80f, 100f, 4, 5))
+        assertEquals(3 to 2, WidgetPlacement.defaultCells(Sizes(40f, 40f, 3, 2), 80f, 100f, 4, 5))
+        // Width held too; the other axis is left alone.
+        assertEquals(2 to 2, WidgetPlacement.defaultCells(Sizes(40f, 40f, 3, 2, maxResizeWDp = 170f), 80f, 100f, 4, 5))
+        // The same without target cells (older Android or none declared): min rounded up, then held to the maximum.
+        assertEquals(2 to 2, WidgetPlacement.defaultCells(Sizes(100f, 110f, 4, 0, maxResizeWDp = 170f, maxResizeHDp = 220f), 80f, 100f, 4, 5))
+        // A target below the provider's minimum size is raised to the minimum (180×110 dp is 3×2 cells).
+        assertEquals(3 to 2, WidgetPlacement.defaultCells(Sizes(180f, 110f, 1, 1), 80f, 100f, 4, 5))
+        // Minimum above what the maximum fits: our cells can't satisfy both, the minimum wins (facts does not raise the max).
+        assertEquals(2 to 2, WidgetPlacement.defaultCells(Sizes(160f, 190f, 0, 0, maxResizeWDp = 79f, maxResizeHDp = 150f), 80f, 100f, 4, 5))
+    }
+
+    @Test fun aPlacedDefaultIsInRangeWhenMinAndMaxDontConflict() {
+        // At the same cell size as the pick: when min and max don't conflict, the placed default is inside facts().
+        // When they do (min > max), the picker still places the minimum, and facts no longer raises the max to it.
+        for (maxH in listOf(0f, 60f, 100f, 150f, 260f, 400f)) for (maxW in listOf(0f, 60f, 170f, 480f)) for (tH in 0..3) for (tW in 0..4) {
+            val s = Sizes(120f, 60f, tW, tH, maxW, maxH)
+            val (w, h) = WidgetPlacement.defaultCells(s, 80f, 100f, 4, 5)
+            val facts = HostedWidgets.facts(null, HostedWidgets.ProviderSize(true, true, s.minWDp, s.minHDp, 0f, 0f, maxW, maxH, tW, tH), 80f, 100f)
+            val conflict = (facts.maxW != null && (facts.minW ?: 0) > facts.maxW!!) ||
+                (facts.maxH != null && (facts.minH ?: 0) > facts.maxH!!)
+            if (conflict) {
+                if (facts.maxW != null && (facts.minW ?: 0) > facts.maxW!!) assertEquals("min wins on width", facts.minW, w)
+                if (facts.maxH != null && (facts.minH ?: 0) > facts.maxH!!) assertEquals("min wins on height", facts.minH, h)
+            } else {
+                assertNull("$s placed at ${w}×$h is outside ${facts}", HostedWidgets.range(w, h, facts))
+            }
+        }
+    }
+
+    @Test fun factsDoesNotRaiseTheMaxToTheDefaultOrTheMin() {
+        // Target 3×2, maxResizeHeight 100 dp, cells 80×100: the max is one row, not raised to the 2-row default.
+        val f = HostedWidgets.facts(null, HostedWidgets.ProviderSize(true, true, 40f, 40f, 0f, 0f, 480f, 100f, 3, 2), 80f, 100f)
+        assertEquals(6, f.maxW)
+        assertEquals(1, f.maxH)
+        assertEquals(3 to 1, WidgetPlacement.defaultCells(Sizes(40f, 40f, 3, 2, 480f, 100f), 80f, 100f, 4, 5))
+    }
+
     @Test fun freeRectSkipsItemsAndElementCellsRowByRow() {
         val c = cfg(doc(4, 5, page("home", app("a", 0, 0), app("b", 3, 0)),
             """{"id":"w-x","type":"appWidget","requires":5,"page":"home","x":0,"y":1,"w":2,"h":2,"content":{"provider":{"package":"a.b","class":".W"}}}"""))

@@ -55,7 +55,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         if (Elements.FEATURE_LEVEL < Elements.FL_FETCH) return
         val allowed = store.engine.consentReport().filter { it.state == Consent.State.Allowed }.map { it.id }.toSet()
         val consent = store.engine.consent
-        refresh.setSources(SourcePlan.sources(store.state.value.config, allowed = { it in allowed }, approved = { id -> consent?.approvedOrigins(id).orEmpty() }))
+        refresh.setSources(SourcePlan.sources(store.state.value.config, allowed = { it in allowed }, approved = { id -> consent?.approvedOrigins(id).orEmpty() },
+            secrets = { name, url -> graph.secrets.getForUrl(name, url) }))
     }
 
     init {
@@ -64,8 +65,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             store.engine.fetched = { refresh.snapshots.value }
             viewModelScope.launch(Dispatchers.IO) { store.state.map { it.config }.distinctUntilChanged().collect { refreshSources() } }
             viewModelScope.launch(Dispatchers.IO) { refresh.warnings.collect { store.engine.setFetchWarnings(it) } }
-            // A secret entered or forgotten, or an OK given: waiting sources look again (the unblock fires once at start, which is harmless: nothing is waiting yet).
-            viewModelScope.launch(Dispatchers.IO) { secretActions.version.collect { refresh.unblock() } }
+            // A secret entered or forgotten, or an OK given: rebuild the sources so the resolved-secret fingerprint is current (a new value
+            // resets the 60 s floor), then waiting sources look again (the first collect at start is harmless: nothing is waiting yet).
+            viewModelScope.launch(Dispatchers.IO) { secretActions.version.collect { refreshSources(); refresh.unblock() } }
             // An approval given, turned off or forgotten changes which cards fetch and which origins they may reach: the scheduler's sources are rebuilt from the ceiling at once.
             store.engine.consent?.let { c -> viewModelScope.launch(Dispatchers.IO) { c.version.drop(1).collect { refreshSources() } } }
         }

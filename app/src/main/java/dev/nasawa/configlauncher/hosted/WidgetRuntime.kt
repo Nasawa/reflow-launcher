@@ -59,7 +59,10 @@ class WidgetRuntime(
         return changed
     }
 
-    /** The grid reports its cell size; true when it changed (status warnings depend on it). */
+    /**
+     * The grid reports its cell size; true when it changed (layout and provider cell math depend on it).
+     * Size warnings are not recomputed from the new cells alone (#444).
+     */
     fun setCell(w: Float, h: Float): Boolean {
         val next = w to h
         if (cellDp == next) return false
@@ -105,12 +108,37 @@ class WidgetRuntime(
             targetW = if (new) i.targetCellWidth else 0, targetH = if (new) i.targetCellHeight else 0), cw, ch)
     }
 
-    fun tiles(c: LauncherConfig, pageId: String? = null): List<HostedWidgets.Tile> =
-        bindings?.all().orEmpty().let { all ->
-            HostedWidgets.tiles(c, all, lookup, failed.filter { (e, id) -> all[e]?.appWidgetId == id }.keys, pageId) { id, pkg, cls ->
-                flow.hint(id) ?: BindFlow.Hint.BINDING.takeIf { flow.silentPending(id, info(pkg, cls)?.let(::target)) }
-            }
+    /**
+     * #444: last size check, keyed per widget by `id` and that widget's own `w`×`h`. Rechecked only when *that*
+     * widget's placement is written (pick, resize, or an agent write), against the cell size at that moment. A later
+     * [setCell] alone keeps the result, and a change to another widget does not recompute this one. A result computed
+     * with no provider facts is not cached, so a later install can still flag an oversize placement.
+     */
+    private class SizeCheck(val cells: String, val range: HostedWidgets.Range?)
+    private val sizeChecks = HashMap<String, SizeCheck>()
+
+    fun tiles(c: LauncherConfig, pageId: String? = null): List<HostedWidgets.Tile> {
+        val all = bindings?.all().orEmpty()
+        val live = HostedWidgets.tiles(c, all, lookup, failed.filter { (e, id) -> all[e]?.appWidgetId == id }.keys, pageId) { id, pkg, cls ->
+            flow.hint(id) ?: BindFlow.Hint.BINDING.takeIf { flow.silentPending(id, info(pkg, cls)?.let(::target)) }
         }
+        if (cellDp == null) return live
+        val ids = HashSet<String>(live.size)
+        val out = ArrayList<HostedWidgets.Tile>(live.size)
+        for (t in live) {
+            ids.add(t.id)
+            val cells = "${t.placement.w}x${t.placement.h}"
+            val cached = sizeChecks[t.id]
+            val range = if (cached != null && cached.cells == cells) cached.range else {
+                val hasFacts = t.state != HostedWidgets.State.NOT_INSTALLED && t.state != HostedWidgets.State.UNSUPPORTED
+                if (hasFacts) sizeChecks[t.id] = SizeCheck(cells, t.range) else sizeChecks.remove(t.id)
+                t.range
+            }
+            out.add(if (t.range == range) t else t.copy(range = range))
+        }
+        sizeChecks.keys.retainAll(ids)
+        return out
+    }
 
     override fun states(c: LauncherConfig) = HostedWidgets.states(tiles(c))
     override fun warnings(c: LauncherConfig) = HostedWidgets.warnings(tiles(c))
@@ -137,7 +165,8 @@ class WidgetRuntime(
     fun sizes(i: AppWidgetProviderInfo): WidgetPlacement.Sizes {
         val d = density
         val (tw, th) = if (Build.VERSION.SDK_INT >= 31) i.targetCellWidth to i.targetCellHeight else 0 to 0
-        return WidgetPlacement.Sizes(i.minWidth / d, i.minHeight / d, tw, th)
+        val (mw, mh) = if (Build.VERSION.SDK_INT >= 31) i.maxResizeWidth / d to i.maxResizeHeight / d else 0f to 0f
+        return WidgetPlacement.Sizes(i.minWidth / d, i.minHeight / d, tw, th, mw, mh)
     }
 
     /** #302: [i]'s default cells on [grid] (picker and apps.json); null before the grid has a cell size. */

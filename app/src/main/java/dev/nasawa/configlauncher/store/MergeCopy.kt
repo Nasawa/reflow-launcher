@@ -1,6 +1,6 @@
 package dev.nasawa.configlauncher.store
 
-import android.content.res.Resources
+import android.content.Context
 import dev.nasawa.configlauncher.R
 import dev.nasawa.configlauncher.model.FolderSkip
 
@@ -11,9 +11,13 @@ data class MergeNotice(val kept: Int, val skipped: Int, val folder: FolderSkip? 
     val silent get() = !undo && skipped == 0
 }
 
-/** docs/ux.md §9.1 strings. Counts are passed as both plurals quantity and format argument. */
-class MergeCopy(private val r: Resources) {
-    private fun plural(id: Int, n: Int) = r.getQuantityString(id, n, n)
+/**
+ * docs/ux.md §9.1 strings. Counts are passed as both plurals quantity and format argument, and are written in the
+ * digits of the resource that was used, not the device locale (#431): an English fallback under Arabic keeps `2`, not `٢`.
+ */
+class MergeCopy(private val context: Context) {
+    private val r get() = context.resources
+    private fun plural(id: Int, n: Int) = dev.nasawa.configlauncher.ui.ResourceLocale.quantity(context, id, n)
     private fun keptPart(k: Int) = plural(R.plurals.merge_kept_part, k)
 
     fun text(n: MergeNotice): String = when {

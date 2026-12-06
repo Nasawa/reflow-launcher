@@ -72,29 +72,74 @@ private fun BoxScope.SizeCue() {
 fun HostedWidgetCell(tile: HostedWidgets.Tile, runtime: WidgetRuntime?, hostWDp: Float, hostHDp: Float,
                      onLong: () -> Unit, onTap: (() -> Unit)?, modifier: Modifier = Modifier,
                      actions: List<CustomAccessibilityAction> = emptyList(),
-                     makeView: ((android.content.Context, Int) -> LongPressHostView?)? = runtime?.let { r -> { c, i -> r.host.createView(c, i) } }) {
+                     /** #442: a bound widget's Tab stop: [entry] on the view, [before] / [after] the zero-size targets either side of it. */
+                     entry: Modifier = Modifier, before: Modifier = Modifier, after: Modifier = Modifier,
+                     makeView: ((android.content.Context, Int) -> LongPressHostView?)? = runtime?.let { r -> { c, i -> r.host.createView(c, i) } },
+                     /** #442 S1: true once the host has a descendant the keyboard can land on; false for a control-less widget. */
+                     onTabFocusable: (Boolean) -> Unit = {}) {
     val id = tile.appWidgetId
     if (tile.state == State.BOUND && id != null && makeView != null) {
         val cue = if (tile.range != null) stringResource(R.string.hosted_size_cue_a11y) else null
         val long by rememberUpdatedState(onLong)
+        val reportFocusable by rememberUpdatedState(onTabFocusable)
+        val watch = remember { HostFocusWatch() }
         Box(modifier.fillMaxSize()) {
+            Box(Modifier.size(0.dp).then(before))
             key(id) {
                 AndroidView(
                     factory = { ctx ->
-                        makeView(ctx, id)?.also { v -> v.onLongPress = { long() } }
-                            ?: android.widget.FrameLayout(ctx).also { runtime?.viewMissing(tile.id, id) }
+                        (makeView(ctx, id)?.also { v -> v.onLongPress = { long() } }
+                            ?: android.widget.FrameLayout(ctx).also { runtime?.viewMissing(tile.id, id) }).also { v ->
+                                watch.attach(v) { reportFocusable(hasKeyboardFocusableDescendant(it)) }
+                            }
                     },
-                    modifier = Modifier.matchParentSize(),
-                    update = { v -> (v as? LongPressHostView)?.let {
-                        it.sizeCue = cue
-                        it.a11yActions = actions.map { a -> a.label to { a.action(); Unit } }
-                        reportSize(it, hostWDp, hostHDp)
-                    } },
+                    modifier = Modifier.matchParentSize().then(entry),
+                    update = { v ->
+                        (v as? LongPressHostView)?.let {
+                            it.sizeCue = cue
+                            it.a11yActions = actions.map { a -> a.label to { a.action(); Unit } }
+                            reportSize(it, hostWDp, hostHDp)
+                        }
+                        watch.attach(v) { reportFocusable(hasKeyboardFocusableDescendant(it)) }
+                    },
+                    onRelease = { watch.detach() },
                 )
             }
+            Box(Modifier.size(0.dp).then(after))
             if (tile.range != null) SizeCue()
         }
     } else HostedPlaceholder(tile, onLong, onTap, modifier, actions)
+}
+
+/**
+ * Watches a bound host for a keyboard-focusable descendant, without writing Compose state during `factory`/`update`.
+ * [attach] posts the first report and listens for later layout (a test, or RemoteViews, adding a button).
+ */
+private class HostFocusWatch {
+    private var view: android.view.View? = null
+    private var listener: android.view.ViewTreeObserver.OnGlobalLayoutListener? = null
+    fun attach(v: android.view.View, report: (android.view.View) -> Unit) {
+        if (view !== v) detach()
+        view = v
+        if (listener == null) {
+            val l = android.view.ViewTreeObserver.OnGlobalLayoutListener { view?.let(report) }
+            listener = l
+            v.viewTreeObserver.addOnGlobalLayoutListener(l)
+        }
+        v.post { report(v) }
+    }
+    fun detach() {
+        val v = view; val l = listener
+        if (v != null && l != null) v.viewTreeObserver.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(l)
+        view = null; listener = null
+    }
+}
+
+/** True when some descendant, not the host itself, can take keyboard focus (a button in the RemoteViews). */
+internal fun hasKeyboardFocusableDescendant(v: android.view.View): Boolean {
+    val g = v as? android.view.ViewGroup ?: return false
+    for (i in 0 until g.childCount) if (g.getChildAt(i).hasFocusable()) return true
+    return false
 }
 
 private val reported = java.util.WeakHashMap<LongPressHostView, Pair<Float, Float>>()

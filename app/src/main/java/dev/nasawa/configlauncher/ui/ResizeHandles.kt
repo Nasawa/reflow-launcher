@@ -45,12 +45,17 @@ object ResizeMath {
      * Handles offered for [b] (§16.4): edge handles for each axis that can change size, corners when both can.
      * An axis whose min equals its max (a provider that doesn't resize it, or a fixed size) has none.
      */
-    fun handles(b: ElementInfo.Limits): List<Handle> {
-        val h = b.minW < b.maxW; val v = b.minH < b.maxH
+    /**
+     * Handles for [b]. [w]×[h] is the current size: an oversize placement (#444) still gets a shrink handle even
+     * when min == max (the provider max), and [resize] will not grow past that max or force the size down.
+     */
+    fun handles(b: ElementInfo.Limits, w: Int = b.maxW, h: Int = b.maxH): List<Handle> {
+        val hor = b.minW < b.maxW || w > b.minW
+        val vert = b.minH < b.maxH || h > b.minH
         return buildList {
-            if (h) { add(Handle.START); add(Handle.END) }
-            if (v) { add(Handle.TOP); add(Handle.BOTTOM) }
-            if (h && v) addAll(listOf(Handle.TOP_START, Handle.TOP_END, Handle.BOTTOM_START, Handle.BOTTOM_END))
+            if (hor) { add(Handle.START); add(Handle.END) }
+            if (vert) { add(Handle.TOP); add(Handle.BOTTOM) }
+            if (hor && vert) addAll(listOf(Handle.TOP_START, Handle.TOP_END, Handle.BOTTOM_START, Handle.BOTTOM_END))
         }
     }
 
@@ -153,7 +158,7 @@ fun BoxScope.ResizeFrame(
             .size(cellW * r.w, 4.dp).background(red).clearAndSetSemantics { })
     }
     val active by rememberUpdatedState(onActive); val commit by rememberUpdatedState(onResize); val fits by rememberUpdatedState(free)
-    ResizeMath.handles(bounds).forEach { h ->
+    ResizeMath.handles(bounds, p.w, p.h).forEach { h ->
         // The handle point on the (resting) frame, in dp from the page area's top-start.
         val cx = (baseX + cellW * (if (h.start) p.x else if (h.end) p.x + p.w else p.x)).value + if (h.horizontal) 0f else (cellW * p.w).value / 2
         val cy = (baseY + cellH * (if (h.top) p.y else if (h.bottom) p.y + p.h else p.y)).value + if (h.vertical) 0f else (cellH * p.h).value / 2

@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
+import java.security.MessageDigest
 
 /**
  * One source's fetch, end to end (#368 RW-8): the approval check, the secrets the source's `auth` needs (missing, rejected, or
@@ -34,12 +35,17 @@ class SourceFetcher(
     /**
      * What to fetch. [elementIndex] is N in `elements[N]`; [widget] is the card's title, else its id. [url], [headers] and [auth]
      * are the source's, already validated and not skipped ([dev.nasawa.configlauncher.config.Card.usableSources]).
-     * [approvedOrigins] are canonical origins.
+     * [approvedOrigins] are canonical origins. [secretFingerprint] is an in-memory digest of the resolved secret values
+     * (see [SecretFingerprint]); it is compared only in memory and is never part of [toString], a log line or a printed key.
      */
     class SourceRequest(
         val elementIndex: Int, val elementId: String, val widget: String, val sourceIndex: Int,
         val url: String, val headers: Map<String, String>, val auth: List<AuthPlacement.Auth>, val approvedOrigins: Set<String>,
+        val secretFingerprint: ByteArray = ByteArray(0),
     ) {
+        /** url, headers, auth, approved origins and the resolved-secret fingerprint. Not elementIndex, sourceIndex, widget or a path. */
+        fun sameRequestIdentity(o: SourceRequest) = url == o.url && headers == o.headers && auth == o.auth &&
+            approvedOrigins == o.approvedOrigins && MessageDigest.isEqual(secretFingerprint, o.secretFingerprint)
         override fun toString() = "SourceRequest($elementId[$sourceIndex])"
     }
 

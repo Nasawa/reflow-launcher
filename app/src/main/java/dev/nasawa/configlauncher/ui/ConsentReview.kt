@@ -69,7 +69,7 @@ fun B9Banner(count: Int, onReview: () -> Unit, onDismiss: () -> Unit) {
     ) {
         Shield(Color.White, 18.dp)
         Spacer(Modifier.width(8.dp))
-        Text(localQuantity(R.plurals.b9_widgets_review, count), color = Color.White, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+        Text(localQuantityBidi(R.plurals.b9_widgets_review, count), color = Color.White, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
         TextButton(onReview, colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = B9Colors.review)) { Text(stringResource(R.string.b9_review)) }
         val dismiss = stringResource(R.string.b9_dismiss_a11y)
         TextButton(onDismiss, Modifier.semantics { contentDescription = dismiss }) { Text("×", color = Color.White) }
@@ -136,17 +136,17 @@ fun ReviewScreen(review: ConsentUi.Review, onNeeds: (String) -> Unit, onOpen: (S
                  notice: String? = null, snack: ConsentSnack? = null, onUndo: () -> Unit = {}) {
     // [snack]: a detail page's Undo, still live after that page closed (§17.6).
     FullScreen(stringResource(R.string.review_title), onDismiss, snack = { snack?.let { ConsentSnackbar(it, onUndo) } ?: notice?.let { NoticeSnack(it) } }) {
-        if (review.empty) Text(stringResource(R.string.review_empty), color = secondary(), modifier = Modifier.padding(top = 24.dp))
+        if (review.empty) Text(localStringBidi(R.string.review_empty), color = secondary(), modifier = Modifier.padding(top = 24.dp))
         if (review.needs.isNotEmpty()) {
-            Section(localString(R.string.review_section_needs, review.needs.size))
+            Section(localStringBidi(R.string.review_section_needs, review.needs.size))
             review.needs.forEach { r -> ReviewRow(r) { onNeeds(r.id) } }
         }
         if (review.allowed.isNotEmpty()) {
-            Section(localString(R.string.review_section_allowed, review.allowed.size))
+            Section(localStringBidi(R.string.review_section_allowed, review.allowed.size))
             review.allowed.forEach { r -> ReviewRow(r) { onOpen(r.id) } }
         }
         if (review.off.isNotEmpty()) {
-            Section(localString(R.string.review_section_off, review.off.size))
+            Section(localStringBidi(R.string.review_section_off, review.off.size))
             review.off.forEach { r -> ReviewRow(r) { onOpen(r.id) } }
         }
     }

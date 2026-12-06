@@ -109,9 +109,9 @@ class ArabicDigitsTest {
         assertTrue("needs, allowed and off each have a row: ${review.needs.size}/${review.allowed.size}/${review.off.size}",
             review.needs.size == 1 && review.allowed.size == 1 && review.off.size == 1)
         rule.setContent { MaterialTheme { ReviewScreen(review, {}, {}, {}) } }
-        rule.onNodeWithText("Needs your OK (1)").assertExists()     // review_section_needs
-        rule.onNodeWithText("Allowed (1)").assertExists()           // review_section_allowed
-        rule.onNodeWithText("Turned off (1)").assertExists()        // review_section_off
+        rule.onNodeWithText("\u2066Needs your OK (1)\u2069").assertExists()     // review_section_needs
+        rule.onNodeWithText("\u2066Allowed (1)\u2069").assertExists()           // review_section_allowed
+        rule.onNodeWithText("\u2066Turned off (1)\u2069").assertExists()        // review_section_off
         rule.onAllNodesWithText("Page 1 · 2 × 2", substring = true).assertCountEquals(2)   // review_row_where (ConsentReview)
         rule.onAllNodesWithText("Page 2 · 4 × 2", substring = true).assertCountEquals(1)
     }

@@ -30,6 +30,18 @@ internal object ResourceLocale {
         return String.format(digitsLocale(resolved, english, locale(res)), resolved, *formatArgs)
     }
 
+    /** [string] as one LTR run when it is the English fallback in an RTL layout (#446): `.widget needs your OK 1` otherwise. */
+    fun stringBidi(context: Context, @StringRes id: Int, rtl: Boolean, vararg args: Any): String {
+        val res = context.resources
+        return wrapEnglishFallback(string(context, id, *args), res.getString(id), englishResources(context).getString(id), rtl)
+    }
+
+    /** [quantity] as one LTR run under the same rule as [stringBidi]. */
+    fun quantityBidi(context: Context, @PluralsRes id: Int, count: Int, rtl: Boolean, vararg args: Any): String {
+        val res = context.resources
+        return wrapEnglishFallback(quantity(context, id, count, *args), res.getQuantityString(id, count), englishResources(context).getQuantityString(id, count), rtl)
+    }
+
     fun wrapEnglishCardMore(context: Context, formatted: String, rtl: Boolean): String {
         val resolved = context.resources.getString(dev.nasawa.configlauncher.R.string.card_more)
         val english = englishResources(context).getString(dev.nasawa.configlauncher.R.string.card_more)
@@ -64,3 +76,17 @@ internal fun localString(@StringRes id: Int, vararg args: Any): String =
 @androidx.compose.runtime.Composable
 internal fun localQuantity(@PluralsRes id: Int, count: Int, vararg args: Any): String =
     ResourceLocale.quantity(androidx.compose.ui.platform.LocalContext.current, id, count, *args)
+
+/**
+ * #446: [localString] for a sentence or heading whose first or last character is a digit, a period or a bracket, which an
+ * RTL paragraph reorders (`.widget needs your OK 1`). The English fallback is isolated as one LTR run; a translation is left alone.
+ */
+@androidx.compose.runtime.Composable
+internal fun localStringBidi(@StringRes id: Int, vararg args: Any): String =
+    ResourceLocale.stringBidi(androidx.compose.ui.platform.LocalContext.current, id,
+        androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl, *args)
+
+@androidx.compose.runtime.Composable
+internal fun localQuantityBidi(@PluralsRes id: Int, count: Int, vararg args: Any): String =
+    ResourceLocale.quantityBidi(androidx.compose.ui.platform.LocalContext.current, id, count,
+        androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl, *args)
