@@ -64,4 +64,77 @@ class LongPressHostViewTest {
         assertTrue(v.dispatchKeyEvent(android.view.KeyEvent(t, t + 80, android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MENU, 1)))
         assertEquals("repeats do not re-open", 1, n)
     }
+
+    private fun key(v: android.view.View, action: Int, repeat: Int, t: Long, code: Int = android.view.KeyEvent.KEYCODE_ENTER, flags: Int = 0) =
+        v.dispatchKeyEvent(android.view.KeyEvent(0L, t, action, code, repeat, 0, 0, 0, flags))
+
+    /** A widget whose own view records the key events it is given (a clickable clock root, say). */
+    private fun hostWithChild(onLong: (() -> Unit)?, got: MutableList<String>): LongPressHostView {
+        val v = LongPressHostView(ctx).apply { onLongPress = onLong }
+        v.addView(object : android.view.View(ctx) {
+            override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean { got += "${event.action}/${event.repeatCount}"; return true }
+        }.apply { isFocusable = true; isFocusableInTouchMode = true }, android.view.ViewGroup.LayoutParams(10, 10))
+        val exactly = android.view.View.MeasureSpec.makeMeasureSpec(10, android.view.View.MeasureSpec.EXACTLY)
+        v.measure(exactly, exactly); v.layout(0, 0, 10, 10)   // key events reach the focused child only through a laid-out parent
+        v.getChildAt(0).requestFocus()
+        assertTrue("the child has focus", v.getChildAt(0).hasFocus())
+        return v
+    }
+
+    @Test fun aHeldEnterOpensTheSheetOnceOnTheFirstRepeatAndTheWidgetNeverSeesIt() {
+        // #190: the widget's own click or long-click never runs for a held Enter; the key up is swallowed.
+        var n = 0
+        val got = mutableListOf<String>()
+        lateinit var v: LongPressHostView
+        v = hostWithChild({ n++; assertTrue("keyboard open", v.assistedLong) }, got)
+        assertTrue(key(v, android.view.KeyEvent.ACTION_DOWN, 0, 0L))
+        assertEquals("nothing opens on the first down", 0, n)
+        assertTrue(key(v, android.view.KeyEvent.ACTION_DOWN, 1, 500L))
+        assertEquals(1, n)
+        assertTrue(key(v, android.view.KeyEvent.ACTION_DOWN, 2, 550L))
+        assertTrue(key(v, android.view.KeyEvent.ACTION_UP, 0, 900L))
+        assertEquals("one sheet for one hold", 1, n)
+        assertEquals("the widget saw none of it", emptyList<String>(), got)
+    }
+
+    @Test fun aShortEnterIsReplayedToTheWidgetOnReleaseAndOpensNothing() {
+        var n = 0
+        val got = mutableListOf<String>()
+        val v = hostWithChild({ n++ }, got)
+        key(v, android.view.KeyEvent.ACTION_DOWN, 0, 0L)
+        assertEquals("held back until the release", emptyList<String>(), got)
+        key(v, android.view.KeyEvent.ACTION_UP, 0, 80L)
+        assertEquals(listOf("${android.view.KeyEvent.ACTION_DOWN}/0", "${android.view.KeyEvent.ACTION_UP}/0"), got)
+        assertEquals(0, n)
+    }
+
+    @Test fun aKeyDownWithTheLongPressFlagOpensTheSheetForKeyboardsThatDoNotRepeat() {
+        for (code in listOf(android.view.KeyEvent.KEYCODE_ENTER, android.view.KeyEvent.KEYCODE_NUMPAD_ENTER, android.view.KeyEvent.KEYCODE_DPAD_CENTER)) {
+            var n = 0
+            val got = mutableListOf<String>()
+            val v = hostWithChild({ n++ }, got)
+            key(v, android.view.KeyEvent.ACTION_DOWN, 0, 0L, code)
+            key(v, android.view.KeyEvent.ACTION_DOWN, 0, 500L, code, android.view.KeyEvent.FLAG_LONG_PRESS)
+            key(v, android.view.KeyEvent.ACTION_UP, 0, 600L, code)
+            assertEquals("code $code", 1, n)
+            assertEquals(emptyList<String>(), got)
+        }
+    }
+
+    @Test fun aBareRepeatWithNoDownBeforeItDoesNotOpenTheSheet() {
+        // Focus arrived mid-hold: the repeats and the up belong to no press here.
+        var n = 0
+        val v = hostWithChild({ n++ }, mutableListOf())
+        key(v, android.view.KeyEvent.ACTION_DOWN, 3, 500L)
+        key(v, android.view.KeyEvent.ACTION_UP, 0, 600L)
+        assertEquals(0, n)
+    }
+
+    @Test fun withNoLongPressHandlerEnterGoesStraightToTheWidget() {
+        val got = mutableListOf<String>()
+        val v = hostWithChild(null, got)
+        key(v, android.view.KeyEvent.ACTION_DOWN, 0, 0L)
+        key(v, android.view.KeyEvent.ACTION_UP, 0, 40L)
+        assertEquals(listOf("${android.view.KeyEvent.ACTION_DOWN}/0", "${android.view.KeyEvent.ACTION_UP}/0"), got)
+    }
 }
