@@ -821,11 +821,14 @@ fun HomeScreen(vm: HomeViewModel) {
                         UndoSnackbar(u, onUndo = {
                             undoSnack = null
                             // Restore only fails when home has no room left; say so instead of doing nothing (Grace, #70).
+                            // #469 item 4: Undo reads the file as it is now (after a reload too). Already-back is the
+                            // existing path and changes nothing; otherwise Restore applies to this file, never rewriting others.
                             val cfg = vm.store.shownConfig()
                             val undo = u.undo
                             when {
                                 undo !is Edit.Restore || Edits.apply(cfg, undo).applied -> vm.store.edit(undo)
                                 cfg.allItems().none { it.id == undo.item.id } -> toast(res.getString(R.string.undo_no_room, u.label))
+                                else -> note(bidi(R.string.undo_element_back, u.label))
                             }
                         }, onDismiss = { if (undoSnack == u) undoSnack = null })
                     }

@@ -81,6 +81,9 @@ class ElementUndo(
         return Removed(id, el, i)
     }
 
+    /** Undo at tap time against the file as it is now (#469 item 4): a reload does not close the snackbar, and this
+     *  checks the reloaded model. An id already present is [Undone.Back] and writes nothing; otherwise the normal restore
+     *  path (same cells, else a free rectangle, else no room) runs into that model and never rewrites other items. */
     suspend fun undo(r: Removed): Undone {
         val plan = ElementEdits.restorePlan(config(), r.element)
         if (!(plan is ElementEdits.Plan.Same || plan is ElementEdits.Plan.Moved)) return outcome(plan)
