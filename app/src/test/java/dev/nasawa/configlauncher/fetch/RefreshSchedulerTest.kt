@@ -799,6 +799,78 @@ class RefreshSchedulerTest {
         assertFalse(a.toString().contains("1") && a.toString().contains("2") && a.toString().contains("3"))
     }
 
+    @Test fun cuttingEveryTakesEffectAtLastFetchPlusTheNewEvery() {
+        val w = World(); w.sched.setSources(listOf(source(every = 15 * min))); w.open(); w.ok(0)
+        w.advance(5 * min)
+        w.sched.setSources(listOf(source(every = min)))
+        assertEquals("already past last fetch + 1 min and the 60 s floor: fetch now", 2, w.calls.size)
+
+        val z = World(); z.sched.setSources(listOf(source(every = 15 * min))); z.open(); z.ok(0)
+        z.advance(10_000)
+        z.sched.setSources(listOf(source(every = min)))
+        assertEquals("still inside the new interval: no fetch yet", 1, z.calls.size)
+        z.advance(min - 10_000 - 1); assertEquals(1, z.calls.size)
+        z.advance(1); assertEquals("due at last fetch + the new every", 2, z.calls.size)
+    }
+
+    @Test fun aLongerEveryTakesEffectFromTheLastFetchStraightAway() {
+        val w = World(); w.sched.setSources(listOf(source(every = min))); w.open(); w.ok(0)
+        w.advance(10_000)
+        w.sched.setSources(listOf(source(every = 15 * min)))
+        assertEquals("a longer every does not fetch early", 1, w.calls.size)
+        w.advance(15 * min - 10_000 - 1); assertEquals(1, w.calls.size)
+        w.advance(1); assertEquals("due at last fetch + the new every", 2, w.calls.size)
+    }
+
+    @Test fun anEveryChangeIsNeverDueInsideTheSixtySecondFloor() {
+        val w = World(); w.sched.setSources(listOf(source(every = 15 * min))); w.open(); w.ok(0)
+        w.advance(5_000)
+        w.sched.setSources(listOf(source(every = 5_000)))
+        assertEquals("5 s every is raised to the 60 s floor", 1, w.calls.size)
+        w.advance(min - 5_000 - 1); assertEquals(1, w.calls.size)
+        w.advance(1); assertEquals("due at last fetch + 60 s", 2, w.calls.size)
+    }
+
+    @Test fun headerOrderIsNotRequestIdentity() {
+        val a = linkedMapOf("X-A" to "1", "X-B" to "2")
+        val b = linkedMapOf("X-B" to "2", "X-A" to "1")
+        val w = floorWorld(source(headers = a))
+        val snaps = w.sched.snapshots.value
+        w.sched.setSources(listOf(source(headers = b)))
+        assertEquals("header map order is not significant", 1, w.calls.size)
+        assertSame(snaps, w.sched.snapshots.value)
+    }
+
+    @Test fun headerNamesAreComparedCaseInsensitively() {
+        val w = floorWorld(source(headers = mapOf("X-Api" to "1")))
+        val snaps = w.sched.snapshots.value
+        w.sched.setSources(listOf(source(headers = mapOf("x-api" to "1"))))
+        assertEquals("X-Api and x-api are the same identity: no early fetch", 1, w.calls.size)
+        assertSame("and the last good answer is kept", snaps, w.sched.snapshots.value)
+        w.sched.setSources(listOf(source(headers = mapOf("x-api" to "2"))))
+        assertEquals("a different value is a new identity", 2, w.calls.size)
+        assertTrue(w.sched.snapshots.value.isEmpty())
+    }
+
+    @Test fun twoCardsWithTheSameRequestKeepIndependentFloors() {
+        val a = source("usage", id = "w1", n = 0)
+        val b = source("usage", id = "w2", n = 1)
+        assertEquals(a.request.url, b.request.url)
+        val w = World(); w.sched.setSources(listOf(a, b)); w.open()
+        assertEquals("the 5 s per-origin gap holds the second card", 1, w.calls.size)
+        w.ok(0); w.advance(5_000)
+        assertEquals(2, w.calls.size); w.ok(1)
+        w.advance(10_000)
+        w.sched.setSources(listOf(a))
+        assertEquals("removing one card does not refetch the other", 2, w.calls.size)
+        assertTrue(w.sched.snapshots.value.containsKey("w1"))
+        assertFalse(w.sched.snapshots.value.containsKey("w2"))
+        w.sched.setSources(listOf(a, b))
+        assertEquals("re-adding the removed card starts a new state and fetches", 3, w.calls.size)
+        w.advance(5 * min)
+        assertEquals("the remaining card keeps its timer", 3, w.calls.size)
+    }
+
     // ---- no background execution ----
 
     @Test fun noMainSourceFileSchedulesAnAlarmJobWorkServiceOrWakeLock() {
