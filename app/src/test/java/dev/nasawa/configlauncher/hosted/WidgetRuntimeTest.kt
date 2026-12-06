@@ -176,6 +176,128 @@ class WidgetRuntimeTest {
         assertEquals(State.NEEDS_SETUP, r.state())
     }
 
+    // #444 (Claw's recheck 4): a shortcuts widget with a 3×2 target but a maximum one row tall is listed, placed and
+    // written to apps.json at 3×1, and a widget placed at that size is not flagged.
+    @Test fun pickerAndAppsJsonHoldTheDefaultSizeToTheProvidersMaximum() {
+        val d = app.resources.displayMetrics.density
+        installed = listOf(AppWidgetProviderInfo().apply {
+            provider = ComponentName("com.c", "com.c.Shortcuts"); minWidth = (40 * d).toInt(); minHeight = (40 * d).toInt()
+            resizeMode = AppWidgetProviderInfo.RESIZE_BOTH; targetCellWidth = 3; targetCellHeight = 2
+            maxResizeWidth = (480 * d).toInt(); maxResizeHeight = (100 * d).toInt()
+        })
+        val r = runtime(WidgetBindings(tmp.newFolder(), FakeHost()))
+        r.refresh(); r.setCell(80f, 100f)
+        val grid = dev.nasawa.configlauncher.model.Grid(4, 5)
+        val pick = r.picks(grid).single()
+        assertEquals("3x1", "${pick.w}x${pick.h}")
+        assertEquals("""{"w":3,"h":1}""", r.appsEntries(grid)!!.single()["size"].toString())
+        val placed = dev.nasawa.configlauncher.hosted.WidgetPlacement.element("w-c", "home", 0, 0, pick.w, pick.h, "com.c", "com.c.Shortcuts")
+        val c = (dev.nasawa.configlauncher.config.ConfigCodec.decode("""{"schemaVersion":1,"grid":{"columns":4,"rows":5},"pages":[{"id":"home","items":[]}],"elements":[$placed]}""")
+            as dev.nasawa.configlauncher.config.ParseResult.Ok).config
+        assertNull("no size cue on a freshly placed widget", r.tiles(c).single().range)
+    }
+
+    /**
+     * #444 (Grace's reproduction): no targetCell*, min 200×90 dp, max 500×170 dp, picked at 80×80 cells (3×2, in
+     * range of a 6×2 max) and later checked at 80×100 (max 6×1). The placement stays 3×2 and status does not warn.
+     */
+    @Test fun aCellSizeChangeAfterPickLeavesThePlacementAndDoesNotWarn() {
+        val d = app.resources.displayMetrics.density
+        installed = listOf(AppWidgetProviderInfo().apply {
+            provider = ComponentName("com.c", "com.c.Clock"); minWidth = (200 * d).toInt(); minHeight = (90 * d).toInt()
+            resizeMode = AppWidgetProviderInfo.RESIZE_BOTH
+            maxResizeWidth = (500 * d).toInt(); maxResizeHeight = (170 * d).toInt()
+        })
+        val r = runtime(WidgetBindings(tmp.newFolder(), FakeHost()))
+        r.refresh(); r.setCell(80f, 80f)
+        val grid = dev.nasawa.configlauncher.model.Grid(5, 6)
+        val pick = r.picks(grid).single()
+        assertEquals("3x2", "${pick.w}x${pick.h}")
+        val placed = WidgetPlacement.element("w-c", "home", 0, 0, pick.w, pick.h, "com.c", "com.c.Clock")
+        val c = (ConfigCodec.decode("""{"schemaVersion":1,"grid":{"columns":5,"rows":6},"pages":[{"id":"home","items":[]}],"elements":[$placed]}""")
+            as ParseResult.Ok).config
+        assertNull("in range at the pick cell size", r.tiles(c).single().range)
+        assertEquals(3, r.tiles(c).single().placement.w)
+        assertEquals(2, r.tiles(c).single().placement.h)
+        r.setCell(80f, 100f)
+        val t = r.tiles(c).single()
+        assertEquals("placement is never rewritten", 3, t.placement.w)
+        assertEquals(2, t.placement.h)
+        assertNull("no §16.5 warning just because the cell size changed", t.range)
+        assertTrue(r.warnings(c).isEmpty())
+        // The live facts at the new cell would have flagged it; we must not use that for status.
+        val later = HostedWidgets.facts(null, HostedWidgets.ProviderSize(true, true, 200f, 90f, 0f, 0f, 500f, 170f), 80f, 100f)
+        assertEquals(6, later.maxW); assertEquals(1, later.maxH)
+        assertNotNull(HostedWidgets.range(3, 2, later))
+    }
+
+    /**
+     * #444 S2 (Grace): same A as [aCellSizeChangeAfterPickLeavesThePlacementAndDoesNotWarn], plus unrelated B at 1×1.
+     * After the cells change to 80×100, A still has no warning; resizing B to 2×1 must not recompute A at the new cells.
+     */
+    @Test fun aSecondWidgetChangeAfterACellSizeChangeDoesNotReWarnTheFirst() {
+        val d = app.resources.displayMetrics.density
+        installed = listOf(
+            AppWidgetProviderInfo().apply {
+                provider = ComponentName("com.c", "com.c.Clock"); minWidth = (200 * d).toInt(); minHeight = (90 * d).toInt()
+                resizeMode = AppWidgetProviderInfo.RESIZE_BOTH
+                maxResizeWidth = (500 * d).toInt(); maxResizeHeight = (170 * d).toInt()
+            },
+            AppWidgetProviderInfo().apply {
+                provider = ComponentName("com.b", "com.b.Bar"); minWidth = (40 * d).toInt(); minHeight = (40 * d).toInt()
+                resizeMode = AppWidgetProviderInfo.RESIZE_BOTH
+            },
+        )
+        val r = runtime(WidgetBindings(tmp.newFolder(), FakeHost()))
+        r.refresh(); r.setCell(80f, 80f)
+        val grid = dev.nasawa.configlauncher.model.Grid(5, 6)
+        val pickA = r.picks(grid).single { it.pkg == "com.c" }
+        assertEquals("3x2", "${pickA.w}x${pickA.h}")
+        val a = WidgetPlacement.element("w-a", "home", 0, 0, pickA.w, pickA.h, "com.c", "com.c.Clock")
+        fun cfg(bw: Int, bh: Int) = (ConfigCodec.decode(
+            """{"schemaVersion":1,"grid":{"columns":5,"rows":6},"pages":[{"id":"home","items":[]}],"elements":[$a,${WidgetPlacement.element("w-b", "home", 0, 3, bw, bh, "com.b", "com.b.Bar")}]}"""
+        ) as ParseResult.Ok).config
+        val c = cfg(1, 1)
+        assertNull("in range at the pick cell size", r.tiles(c).single { it.id == "w-a" }.range)
+        r.setCell(80f, 100f)
+        assertNull("no warning after the cell-size change", r.tiles(c).single { it.id == "w-a" }.range)
+        val after = r.tiles(cfg(2, 1))
+        assertNull("resizing an unrelated widget does not re-flag A at the new cell size", after.single { it.id == "w-a" }.range)
+        assertTrue("no §16.5 sentence for A", r.warnings(cfg(2, 1)).none { "3×2" in it })
+        val later = HostedWidgets.facts(null, HostedWidgets.ProviderSize(true, true, 200f, 90f, 0f, 0f, 500f, 170f), 80f, 100f)
+        assertEquals(6, later.maxW); assertEquals(1, later.maxH)
+        assertNotNull(HostedWidgets.range(3, 2, later))
+    }
+
+    /**
+     * #444 nit: a check with no provider facts must not cache `range = null`, or a later-installed provider's
+     * oversize placement stays unflagged until the size changes.
+     */
+    @Test fun aRangeComputedWithNoFactsIsNotCachedSoALaterInstallCanFlagOversize() {
+        val d = app.resources.displayMetrics.density
+        installed = emptyList()
+        val r = runtime(WidgetBindings(tmp.newFolder(), FakeHost()))
+        r.refresh(); r.setCell(80f, 100f)
+        val placed = WidgetPlacement.element("w-c", "home", 0, 0, 4, 3, "com.c", "com.c.Clock")
+        val c = (ConfigCodec.decode("""{"schemaVersion":1,"grid":{"columns":5,"rows":6},"pages":[{"id":"home","items":[]}],"elements":[$placed]}""")
+            as ParseResult.Ok).config
+        assertEquals(State.NOT_INSTALLED, r.tiles(c).single().state)
+        assertNull("no facts: no range cue", r.tiles(c).single().range)
+        installed = listOf(AppWidgetProviderInfo().apply {
+            provider = ComponentName("com.c", "com.c.Clock"); minWidth = (200 * d).toInt(); minHeight = (90 * d).toInt()
+            resizeMode = AppWidgetProviderInfo.RESIZE_BOTH
+            maxResizeWidth = (500 * d).toInt(); maxResizeHeight = (170 * d).toInt()
+        })
+        r.refresh()
+        val t = r.tiles(c).single()
+        assertNotNull("once facts exist, 4×3 is above the 6×1 maximum", t.range)
+        assertFalse(t.range!!.below)
+        assertEquals(6, t.range!!.limitW)
+        assertEquals(1, t.range!!.limitH)
+        val w = r.warnings(c).single()
+        assertTrue(w, "above the provider's maximum 6×1" in w && "Shown at 4×3 anyway" in w)
+    }
+
     // #302: apps.json widgets[] sizes are exactly what the picker places on the same grid; nothing before a cell size.
     @Test fun appsJsonWidgetsMatchThePicker() {
         val d = app.resources.displayMetrics.density

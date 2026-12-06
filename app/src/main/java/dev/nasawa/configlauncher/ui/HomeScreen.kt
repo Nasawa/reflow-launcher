@@ -249,10 +249,19 @@ fun HomeScreen(vm: HomeViewModel) {
     }
     // Merge results use the in-app snackbar (ux.md §9.1); other one-shot notices are toasts.
     val res = androidx.compose.ui.platform.LocalResources.current
+    // #440: Tab order links the page's stops (icons, cards) in TalkBack's order and then the dock.
+    val homeTab = remember { HomeTab() }
+    var focusReturn by remember { mutableStateOf<FocusReturn?>(null) }
+    var focusWasOpen by remember { mutableStateOf(false) }
+    val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
+    val restoreFocusTo: suspend (FocusReturn) -> Unit = { fr ->
+        val am = ctx.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager
+        homeTab.restoreFocus(fr, accessibility = am.isEnabled, inputFocus = am.isEnabled || inputMode.inputMode == androidx.compose.ui.input.InputMode.Keyboard)
+    }
     // §1.4: the part of the system-gesture inset not already covered by safeDrawing padding.
     val density = androidx.compose.ui.platform.LocalDensity.current
     val gestureBottomPx = (WindowInsets.systemGestures.getBottom(density) - WindowInsets.navigationBars.getBottom(density)).coerceAtLeast(0).toFloat()
-    LaunchedEffect(ui.load.notice) { ui.load.notice?.let { Toast.makeText(ctx, it.resolve(res), Toast.LENGTH_LONG).show(); vm.store.engine.consumeNotice() } }
+    LaunchedEffect(ui.load.notice) { ui.load.notice?.let { Toast.makeText(ctx, it.resolve(ctx), Toast.LENGTH_LONG).show(); vm.store.engine.consumeNotice() } }
     val toast = { msg: String -> Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show() }
     LaunchedEffect(menuOpen) { if (menuOpen) agentAction = withContext(Dispatchers.IO) { vm.store.agentDocsMenuAction() } }
     val runAgentUpdate = { confirmed: Boolean ->
@@ -263,7 +272,7 @@ fun HomeScreen(vm: HomeViewModel) {
                 AgentDocs.Update.ADDED -> Unit
                 // #262: Replace used to swallow FAILED; the toast says why and (for a hidden folder) how to fix it.
                 AgentDocs.Update.FAILED, AgentDocs.Update.FAILED_HIDDEN ->
-                    Toast.makeText(ctx, o.message()!!.resolve(res), Toast.LENGTH_LONG).show()
+                    Toast.makeText(ctx, o.message()!!.resolve(ctx), Toast.LENGTH_LONG).show()
             }
         }
         Unit
@@ -290,10 +299,16 @@ fun HomeScreen(vm: HomeViewModel) {
     val leaveEdit = { if (editing) { editing = false; vm.store.leaveEditMode() } }
     androidx.activity.compose.BackHandler(editing) { leaveEdit() }
     // §14 R3: a folder goes with one write and an Undo snackbar, no confirm dialog (sheet and TalkBack action alike).
+    // #445: an icon gets the same `Removed "…" from home.` and Undo as a folder or a card (existing strings).
+    // #443: focus goes to the next stop on the page once the icon is gone (see [FocusReturn.order]).
     val removeItem = { r: ResolvedItem ->
-        val undo = (r.item as? FolderItem)?.let { Edits.undoRemove(vm.store.shownConfig(), it.id) }
+        val key = "i:" + r.item.id
+        val back = if (homeTab.has(key)) homeTab.focusReturnFor(key).removing() else null
+        val undo = Edits.undoRemove(vm.store.shownConfig(), r.item.id)
         vm.store.edit(Edit.Remove(r.item.id))
-        if (undo != null) undoSnack = UndoSnack(res.getString(R.string.removed_folder, Labels.clean(r.title)), undo, Labels.clean(r.title))
+        val name = Labels.clean(r.title)
+        if (undo != null) undoSnack = UndoSnack(res.getString(if (r.item is FolderItem) R.string.removed_folder else R.string.removed_element, name), undo, name)
+        if (back != null) scope.launch { restoreFocusTo(back) }
     }
     // §14 R8: Hide gets an Undo snackbar.
     val hideApp = { pkg: String, label: String ->
@@ -327,11 +342,14 @@ fun HomeScreen(vm: HomeViewModel) {
         val i = ui.layout.pages.indexOfFirst { it.id == pageId }
         return ui.layout.pages.getOrNull(i)?.let(PageList::title) ?: ResourceLocale.string(ctx, R.string.page_untitled, i + 1)
     }
-    fun removeElement(id: String) {
+    /** [key]: the stop to move focus away from when Remove came from a custom action on it (a sheet's own close restores focus). */
+    fun removeElement(id: String, key: String? = null) {
         val name = elementName(id)
+        val back = key?.takeIf { homeTab.has(it) }?.let { homeTab.focusReturnFor(it).removing() }
         vm.store.launch {
             val removed = elementUndo.remove(id) ?: return@launch
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                if (back != null) scope.launch { restoreFocusTo(back) }
                 val snack = ElementSnack(removed, name, res.getString(R.string.removed_element, name))
                 elementSnack = snack
                 view.announceForAccessibility(res.getString(R.string.removed_element_a11y, name))
@@ -366,9 +384,14 @@ fun HomeScreen(vm: HomeViewModel) {
             }
         }
     }
-    fun moveElement(id: String) {
+    /** The page (id) holding grid item or element [id] now, or null (the dock, or gone). */
+    fun homePageOf(id: String): String? = vm.store.shownConfig().let { c ->
+        c.pages.firstOrNull { p -> p.items.any { it.id == id } }?.id
+            ?: ElementEdits.element(c, id)?.let(dev.nasawa.configlauncher.config.Elements::placement)?.page
+    }
+    fun moveElement(id: String, key: String? = null) {
         if (ElementInfo.pagesWithRoom(vm.store.shownConfig(), id).isEmpty()) note(res.getString(R.string.move_element_no_room_any))
-        else elementMove = id to elementName(id)
+        else { key?.let { focusReturn = homeTab.focusReturnFor(it) }; elementMove = id to elementName(id) }
     }
     fun writeMove(id: String, name: String, pageId: String, x: Int, y: Int) {
         vm.store.launch {
@@ -385,11 +408,12 @@ fun HomeScreen(vm: HomeViewModel) {
     }
     val elementActions: (String, ElementKind) -> List<CustomAccessibilityAction> = { id, kind ->
         val noRoom = ElementInfo.pagesWithRoom(ui.load.config, id).isEmpty()
+        val key = when (kind) { ElementKind.LIVE_CARD -> "l:$id"; ElementKind.APP_WIDGET -> "h:$id"; ElementKind.CONSENT_TILE -> "t:$id" }
         ElementActionList.of(kind).map { a ->
             when (a) {
-                ElementAction.RESIZE -> CustomAccessibilityAction(res.getString(R.string.action_resize)) { elementResize = id to elementName(id); true }
-                ElementAction.MOVE_TO -> CustomAccessibilityAction(res.getString(if (noRoom) R.string.a11y_move_to_no_room else R.string.a11y_move_to)) { moveElement(id); true }
-                ElementAction.REMOVE -> CustomAccessibilityAction(res.getString(R.string.action_remove_home)) { removeElement(id); true }
+                ElementAction.RESIZE -> CustomAccessibilityAction(res.getString(R.string.action_resize)) { focusReturn = homeTab.focusReturnFor(key); elementResize = id to elementName(id); true }
+                ElementAction.MOVE_TO -> CustomAccessibilityAction(res.getString(if (noRoom) R.string.a11y_move_to_no_room else R.string.a11y_move_to)) { moveElement(id, key); true }
+                ElementAction.REMOVE -> CustomAccessibilityAction(res.getString(R.string.action_remove_home)) { removeElement(id, key); true }
             }
         }
     }
@@ -406,7 +430,7 @@ fun HomeScreen(vm: HomeViewModel) {
         val pkg = (r.item as? AppItem)?.packageName
         TileActions.of(place, dockFull = ui.layout.dock.size >= Edits.MAX_DOCK, canHide = pkg != null).map { a ->
             when (a) {
-                TileAction.MOVE_TO -> CustomAccessibilityAction(res.getString(R.string.a11y_move_to)) { moveFor = r; true }
+                TileAction.MOVE_TO -> CustomAccessibilityAction(res.getString(R.string.a11y_move_to)) { if (homeTab.has("i:" + r.item.id)) focusReturn = homeTab.focusReturnFor("i:" + r.item.id); moveFor = r; true }
                 TileAction.MOVE_TO_DOCK -> CustomAccessibilityAction(res.getString(R.string.a11y_move_to_dock)) { vm.store.edit(Edit.MoveToDock(r.item.id, Int.MAX_VALUE)); true }
                 TileAction.REMOVE -> CustomAccessibilityAction(res.getString(R.string.action_remove_home)) { removeItem(r); true }
                 TileAction.HIDE -> CustomAccessibilityAction(res.getString(R.string.action_hide)) { hideApp(pkg!!, Labels.clean(r.app?.label ?: r.title)); true }
@@ -434,22 +458,17 @@ fun HomeScreen(vm: HomeViewModel) {
     // #214: remembered here, above the rail / bottom-dock branch. HomeBody has two call sites, and saved state is
     // keyed by composition position, so a pager remembered inside it lost its page whenever useRail flipped.
     val pager = rememberPagerById(pages.map { it.id })
-    // #440: Tab order links the page's stops (icons, cards) in TalkBack's order and then the dock.
-    val homeTab = remember { HomeTab() }
     homeTab.currentPage = { pages.getOrNull(pager.currentPage)?.id }
-    // #439: a card's sheet, detail page or prompt closing returns focus to the card (or, once it is removed, a neighbour).
-    var focusReturn by remember { mutableStateOf<FocusReturn?>(null) }
-    var focusWasOpen by remember { mutableStateOf(false) }
-    val focusOpen = focusReturn != null && (widgetSheet != null || detailFor != null || consentOpen != null)
-    val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
+    // #439/#443: a sheet, detail page, prompt, or Move/Resize dialog closing returns focus to the stop that opened it.
+    val focusOpen = focusReturn != null && (widgetSheet != null || detailFor != null || consentOpen != null ||
+        elementMove != null || elementResize != null || moveFor != null)
     LaunchedEffect(focusOpen) {
         val was = focusWasOpen
         focusWasOpen = focusOpen
         val fr = focusReturn
         if (!was || focusOpen || fr == null) return@LaunchedEffect
         focusReturn = null
-        val am = ctx.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager
-        homeTab.restoreFocus(fr, accessibility = am.isEnabled, inputFocus = am.isEnabled || inputMode.inputMode == androidx.compose.ui.input.InputMode.Keyboard)
+        restoreFocusTo(fr)
     }
     // #302: show the page the picker placed the widget on, once that page is in the pager.
     LaunchedEffect(pages, pickedPage) {
@@ -573,7 +592,7 @@ fun HomeScreen(vm: HomeViewModel) {
                 if (editing) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     // #182: on the wallpaper like Done, so white with the label shadow (and the scrim with Label backdrop on).
                     Box(Modifier.weight(1f)) { WallpaperText(stringResource(R.string.editing_layout), backdrop) }
-                    WallpaperTextButton({ pickerOpen = true }, backdrop, Modifier.focusRequester(homeTab.top)) { Text(stringResource(R.string.action_add_widget)) }
+                    WallpaperTextButton({ pickerOpen = true }, backdrop, homeTab.topStop()) { Text(stringResource(R.string.action_add_widget)) }
                     WallpaperTextButton(addPage, backdrop, Modifier.semantics { contentDescription = addPageSaid }) { Text(stringResource(R.string.edit_add_page)) }
                     WallpaperTextButton(leaveEdit, backdrop) { Text(stringResource(R.string.done)) }
                 } else Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -583,7 +602,7 @@ fun HomeScreen(vm: HomeViewModel) {
                     else Spacer(Modifier.weight(1f))
                     // §1.4: the Apps button is the tap path (hint "open app list"); hidden in edit mode.
                     val hint = stringResource(R.string.a11y_open_drawer_hint)
-                    WallpaperTextButton({ drawerOpen = true }, backdrop, Modifier.focusRequester(homeTab.top).semantics { onClick(label = hint) { drawerOpen = true; true } }) { Text(stringResource(R.string.apps)) }
+                    WallpaperTextButton({ drawerOpen = true }, backdrop, homeTab.topStop().semantics { onClick(label = hint) { drawerOpen = true; true } }) { Text(stringResource(R.string.apps)) }
                     Box {
                         // §17.4: a ⋮ icon by itself only gets a dot, never a number.
                         val dotSaid = stringResource(R.string.menu_dot_a11y)
@@ -670,8 +689,8 @@ fun HomeScreen(vm: HomeViewModel) {
                         TitleBarRow(titleBar, pages, pager.settledPage, enabled = drag.dragged == null, labelBackdrop = backdrop, pageColumnHeightDp = pageColH, onFit = { titleFit = it }) { pageList = true }
                     } else {
                         LaunchedEffect(Unit) { titleFit = null }
-                        if (countChip) NoticeRow(if (PageList.showLabel(pages)) { { PageLabelButton(pages, pager.settledPage, enabled = drag.dragged == null, backdrop = backdrop) { pageList = true } } } else null, chips = chips)
-                        else PageLabel(pages, pager.settledPage, enabled = drag.dragged == null, backdrop = backdrop) { pageList = true }
+                        if (countChip) NoticeRow(if (PageList.showLabel(pages)) { { PageLabelButton(pages, pager.settledPage, enabled = drag.dragged == null, backdrop = backdrop, modifier = homeTab.pageStop()) { pageList = true } } } else null, chips = chips)
+                        else PageLabel(pages, pager.settledPage, enabled = drag.dragged == null, backdrop = backdrop, stop = homeTab.pageStop()) { pageList = true }
                     }
                 }
                 val listPages = stringResource(R.string.pages_action)
@@ -722,7 +741,7 @@ fun HomeScreen(vm: HomeViewModel) {
                 // Tabletop: skip the hinge; dots and dock sit at the bottom of the bottom half.
                 Spacer(if (topHalf != null) Modifier.weight(1f) else Modifier)
                 CompositionLocalProvider(LocalLabelBackdrop provides backdrop) {
-                if (pages.size > 1) ContentWidthBox(chromeContent, Modifier.homeTraversalGroup(HOME_PAGE_DOTS_TRAVERSAL)) { PageDots(pages.size, pager.settledPage) }
+                if (pages.size > 1) ContentWidthBox(chromeContent, Modifier.homeTraversalGroup(HOME_PAGE_DOTS_TRAVERSAL)) { PageDots(pages.size, pager.settledPage, Modifier.semanticsId(homeTab.holder(HomeTab.DOTS))) }
                 // ux.md §1.3: page label → page list → jump. Nothing is written.
                 if (pageList) PageListSheet(PageList.rows(pages, pager.settledPage), onPick = { i ->
                     pageList = false
@@ -793,11 +812,11 @@ fun HomeScreen(vm: HomeViewModel) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             if (editing) {
                                 // Never clip/ellipsize/hide Apps/Done — the rail grows to fit (§1.5).
-                                WallpaperTextButton(leaveEdit, backdrop, Modifier.focusRequester(homeTab.top)) {
+                                WallpaperTextButton(leaveEdit, backdrop, homeTab.topStop()) {
                                     Text(stringResource(R.string.done), maxLines = 1, softWrap = false, overflow = TextOverflow.Visible)
                                 }
                             } else {
-                                WallpaperTextButton({ drawerOpen = true }, backdrop, Modifier.focusRequester(homeTab.top).semantics { onClick(label = hint) { drawerOpen = true; true } }) {
+                                WallpaperTextButton({ drawerOpen = true }, backdrop, homeTab.topStop().semantics { onClick(label = hint) { drawerOpen = true; true } }) {
                                     Text(stringResource(R.string.apps), maxLines = 1, softWrap = false, overflow = TextOverflow.Visible)
                                 }
                             }
@@ -923,7 +942,10 @@ fun HomeScreen(vm: HomeViewModel) {
         if (agentConfirm) AgentDocsReplaceDialog(onReplace = { agentConfirm = false; runAgentUpdate(true) }, onCancel = { agentConfirm = false })
 
         elementMove?.let { (id, name) ->
-            ElementMoveDialog(name, ui.load.config, id, onMove = { pageId, x, y -> elementMove = null; writeMove(id, name, pageId, x, y) },
+            ElementMoveDialog(name, ui.load.config, id, onMove = { pageId, x, y ->
+                // #443: moved to another page, the stop is gone from this one: focus goes to a neighbour. Same page: it stays.
+                if (pageId != homePageOf(id)) focusReturn = focusReturn?.removing()
+                elementMove = null; writeMove(id, name, pageId, x, y) },
                 onDismiss = { elementMove = null })
         }
         elementResize?.let { (id, name) ->
@@ -940,7 +962,9 @@ fun HomeScreen(vm: HomeViewModel) {
             }, onDismiss = { elementResize = null })
         }
         moveFor?.let { r ->
-            MoveToDialog(r, ui.layout.pages.map { it.id }, ui.layout.grid, onMove = { pageId, x, y -> moveFor = null; vm.store.edit(Edit.MoveToCell(r.item.id, pageId, x, y)) }, onDismiss = { moveFor = null })
+            MoveToDialog(r, ui.layout.pages.map { it.id }, ui.layout.grid, onMove = { pageId, x, y ->
+                if (pageId != homePageOf(r.item.id)) focusReturn = focusReturn?.removing()
+                moveFor = null; vm.store.edit(Edit.MoveToCell(r.item.id, pageId, x, y)) }, onDismiss = { moveFor = null })
         }
 
         sheetFor?.let { r ->
@@ -1205,7 +1229,8 @@ fun HomeScreen(vm: HomeViewModel) {
 @Composable
 private fun MergeSnackbar(n: dev.nasawa.configlauncher.store.MergeNotice, onUndo: (() -> Unit)?, onDismiss: () -> Unit) {
     val res = androidx.compose.ui.platform.LocalResources.current
-    val copy = remember(res) { dev.nasawa.configlauncher.store.MergeCopy(res) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val copy = remember(ctx) { dev.nasawa.configlauncher.store.MergeCopy(ctx) }
     val text = copy.text(n); val spoken = copy.spoken(n)
     LaunchedEffect(n) { kotlinx.coroutines.delay(dev.nasawa.configlauncher.store.MergeCopy.durationMs(n)); onDismiss() }
     Snackbar(
@@ -1239,7 +1264,7 @@ internal fun IssueBanner(issue: dev.nasawa.configlauncher.store.Issue, reconnect
         is dev.nasawa.configlauncher.store.Issue.Invalid -> localQuantity(R.plurals.b2_invalid, errors.size)
         is dev.nasawa.configlauncher.store.Issue.AccessLost -> stringResource(R.string.b3_access_lost)
         dev.nasawa.configlauncher.store.Issue.Missing -> stringResource(R.string.b4_missing)
-        is dev.nasawa.configlauncher.store.Issue.SaveFailed -> issue.title.resolve(androidx.compose.ui.platform.LocalResources.current)
+        is dev.nasawa.configlauncher.store.Issue.SaveFailed -> issue.title.resolve(androidx.compose.ui.platform.LocalContext.current)
         is dev.nasawa.configlauncher.store.Issue.TooNew -> stringResource(R.string.b7_too_new)
     }
     val c = HomeTheme.errorBanner(currentHomeDark())
@@ -1292,17 +1317,18 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
     val byCell = page.items.associateBy { (it.item.x ?: 0) to (it.item.y ?: 0) }
     // #440: the Tab stops of this page in TalkBack's order (row-major by grid index); bound hosted widgets are Android views
     // and keep the view system's own focus handling, so they are not part of the chain.
-    val stopKeys = remember(page.items, tiles, live, hosted, grid.columns, runtime == null) {
+    val stopKeys = remember(page.items, tiles, live, hosted, grid.columns) {
         buildList {
             page.items.forEach { add(gridTraversalIndex(it.item.x ?: 0, it.item.y ?: 0, grid.columns) to "i:" + it.item.id) }
             tiles.forEach { add(gridTraversalIndex(it.placement.x, it.placement.y, grid.columns) to "t:" + (it.id ?: "${it.placement.x},${it.placement.y}")) }
             live.forEach { add(gridTraversalIndex(it.placement.x, it.placement.y, grid.columns) to "l:" + it.id) }
-            hosted.filter { it.state != dev.nasawa.configlauncher.hosted.HostedWidgets.State.BOUND || it.appWidgetId == null || runtime == null }
-                .forEach { add(gridTraversalIndex(it.placement.x, it.placement.y, grid.columns) to "h:" + it.id) }
+            hosted.forEach { add(gridTraversalIndex(it.placement.x, it.placement.y, grid.columns) to "h:" + it.id) }
         }.sortedBy { it.first }.map { it.second }
     }
     val chain = remember(stopKeys) { TabChain(stopKeys) }
     val stops = if (tab != null) chain else null
+    // Recompose tab stops when a bound widget gains or loses a focusable control (#442 S1).
+    stops?.canFocusTick
     if (tab != null) DisposableEffect(tab, page.id, chain) { tab.register(page.id, chain); onDispose { tab.unregister(page.id, chain) } }
     val rows = grid.rows
     val occupied by rememberUpdatedState(byCell.keys + tiles.flatMap { it.placement.cells() } + live.flatMap { it.placement.cells() } + hosted.flatMap { it.placement.cells() })
@@ -1496,7 +1522,7 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                         view, minOf(cellWDp.value, cellHDp.value),
                         modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp)
                             .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) },
-                        tabStop = Modifier.tabStop(stops, "l:" + l.id, card = true).stopId(tab, "l:" + l.id), tabTail = Modifier.tabTail(stops, "l:" + l.id),
+                        tabStop = Modifier.tabStop(stops, "l:" + l.id, card = true).stopId(tab, "l:" + l.id), tabTail = Modifier.tabTail(stops, "l:" + l.id), tabRev = Modifier.tabRev(stops, "l:" + l.id),
                         pictures = cards.pictures,
                         onLongPress = { onWidgetLong(WidgetSheetFor(null, l)) }, onPermissions = { onPermissions(l.id) },
                         onReload = { cards.reload(l.id) }, onTap = { t, path -> cards.tap(l.id, t, path) }, appIcon = cards::appIcon,
@@ -1515,13 +1541,21 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
             LaunchedEffect(cellWDp, cellHDp) { cellReport(cellWDp.value, cellHDp.value) }
             hosted.forEach { t ->
                 val p = t.placement
+                // #442: a bound widget is a Tab stop too: the chain enters its view (see hostedEntry), not the cell.
+                val bound = t.state == dev.nasawa.configlauncher.hosted.HostedWidgets.State.BOUND && t.appWidgetId != null && runtime != null
+                val hostKey = "h:" + t.id
+                // A placeholder is a Compose tab stop and can take focus; a bound view starts unfocusable until it reports a control.
+                if (!bound) stops?.setCanFocus(hostKey, true)
                 val (hostW, hostH) = HomeGeometry.widgetHostSizeDp(p.w, p.h, cellWDp.value, cellHDp.value)
                 val (offX, offY) = HomeGeometry.widgetHostOffsetDp(p.w, p.h, cellWDp.value, cellHDp.value)
                 HostedWidgetCell(t, runtime, hostW, hostH, onLong = { onHostedLong(t) }, onTap = onHostedTap(t),
                     modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp)
                         .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) }
-                        .tabStop(stops, "h:" + t.id).stopId(tab, "h:" + t.id),
-                    actions = elementActions(t.id, ElementKind.APP_WIDGET))
+                        .then(if (bound) Modifier else Modifier.tabStop(stops, hostKey)).stopId(tab, hostKey),
+                    actions = elementActions(t.id, ElementKind.APP_WIDGET),
+                    entry = Modifier.hostedEntry(stops, hostKey), before = Modifier.hostedEdge(stops, hostKey, forward = false),
+                    after = Modifier.hostedEdge(stops, hostKey, forward = true),
+                    onTabFocusable = { stops?.setCanFocus(hostKey, it) })
             }
             // #303 §16.7.2: in edit mode a widget or card is dragged by its whole span (on top, so the widget's own
             // touches pause while editing); it lands only on a fully free rectangle, in one write.
@@ -1553,11 +1587,11 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
 }
 
 @Composable
-internal fun PageDots(count: Int, current: Int) {
+internal fun PageDots(count: Int, current: Int, modifier: Modifier = Modifier) {
     // §1.3: not tappable. §12 "Page 2 of 3", announced politely after a jump.
     // #436: digits follow the resolved resource (#431), not the device locale.
     val desc = ResourceLocale.string(LocalContext.current, R.string.page_of, current + 1, count)
-    Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = desc; liveRegion = LiveRegionMode.Polite }.padding(4.dp),
+    Row(modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = desc; liveRegion = LiveRegionMode.Polite }.padding(4.dp),
         horizontalArrangement = Arrangement.Center) {
         repeat(count) { i ->
             Box(Modifier.padding(3.dp).size(6.dp).background(if (i == current) Color.White else Color.DarkGray, RoundedCornerShape(3.dp)))

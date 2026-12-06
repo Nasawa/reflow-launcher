@@ -18,16 +18,33 @@ internal class FocusReturn(val key: String, val neighbours: List<String>, val re
 internal fun HomeTab.focusReturnFor(key: String) = FocusReturn(key, neighbours(key))
 
 /**
- * Wait (for a removed card) until its node has left the tree, then ask for focus on the card, or on the first of its
- * neighbours that is still attached, or last on the top of the page, for [frames] frames. Accessibility focus is only
- * asked for while an accessibility service is on; input focus (Tab, D-pad) while a keyboard or a service is in use.
+ * Where focus goes back to (#439, #443). One rule for every way a stop leaves or is left: the stop itself while it is
+ * there (a closed sheet, a cancelled Move or Resize); once it is gone, the next stop on its page, else the one before
+ * it, else the page itself (its label, then its dots), else the top bar. Next-first matches the Tab and TalkBack order.
+ */
+internal fun FocusReturn.order(): List<String> =
+    (if (removed) neighbours else listOf(key) + neighbours) + listOf(HomeTab.PAGE, HomeTab.DOTS)
+
+/**
+ * Wait (for a removed stop) until its node has left the tree, then ask for focus on the stop, or on the first of its
+ * neighbours (see [order]) that is still attached, for [frames] frames. Accessibility focus is only asked for while an
+ * accessibility service is on; input focus (Tab, D-pad) while a keyboard or a service is in use.
  */
 internal suspend fun HomeTab.restoreFocus(fr: FocusReturn, accessibility: Boolean, inputFocus: Boolean, frames: Int = FOCUS_RESTORE_FRAMES) {
     if (fr.removed) { var n = 0; while (holder(fr.key).id >= 0 && n++ < GONE_WAIT_FRAMES) withFrameNanos { } }
     repeat(frames) {
         withFrameNanos { }
-        val target = (if (fr.removed) fr.neighbours else listOf(fr.key) + fr.neighbours).firstOrNull { holder(it).id >= 0 }
-        if (inputFocus) runCatching { (target?.let { entry(it) } ?: top).requestFocus() }
+        val order = fr.order()
+        val target = order.firstOrNull { holder(it).id >= 0 }
+        if (inputFocus) {
+            // Try each still-attached stop that can take input focus; a bound widget with no control fails
+            // `requestFocus` and must not be the only attempt. The dots are not keyboard-focusable and the
+            // label only with two pages: the top bar is the last resort.
+            val ok = order.any { k ->
+                holder(k).id >= 0 && inputEntry(k)?.let { r -> runCatching { r.requestFocus() }.getOrDefault(false) } == true
+            }
+            if (!ok) runCatching { top.requestFocus() }
+        }
         val h = target?.let { holder(it) }
         val v = h?.view
         if (accessibility && h != null && v != null) requestAccessibilityFocus(v, h.id)

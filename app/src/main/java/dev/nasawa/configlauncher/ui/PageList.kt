@@ -60,11 +60,11 @@ object ReducedMotion {
  * Label backdrop). Tappable with ≥ 2 pages (≥ 48 dp tall, ≥ 96 dp wide, trailing ▾); inert while dragging ([enabled]).
  */
 @Composable
-fun PageLabel(pages: List<ResolvedPage>, current: Int, enabled: Boolean, backdrop: Boolean, onOpen: () -> Unit) {
+fun PageLabel(pages: List<ResolvedPage>, current: Int, enabled: Boolean, backdrop: Boolean, stop: Modifier = Modifier, onOpen: () -> Unit) {
     if (!PageList.showLabel(pages)) return
     val maxW = (LocalConfiguration.current.screenWidthDp - 32).coerceAtLeast(96).dp
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        PageLabelButton(pages, current, enabled, backdrop, Modifier.widthIn(max = maxW), onOpen)
+        PageLabelButton(pages, current, enabled, backdrop, Modifier.widthIn(max = maxW).then(stop), onOpen)
     }
 }
 

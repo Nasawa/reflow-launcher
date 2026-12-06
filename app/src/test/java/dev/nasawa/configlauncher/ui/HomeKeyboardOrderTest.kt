@@ -77,9 +77,9 @@ class HomeKeyboardOrderTest {
     @Test fun shiftTabWalksTheSameOrderBackwards() {
         walk(6)
         assertEquals("tabbed to the dock", listOf("DockApp, dock"), focused())
-        val back = List(6) { tab(shift = true); focused().single() }
-        // Shift+Tab enters a card at its own stop, so its inner Reload data button is only reached going forward.
-        assertEquals(listOf("AppC", "AppA", "Agent usage, widget", "AppB", "Folder", "More options"), back)
+        val back = List(7) { tab(shift = true); focused().single() }
+        // #442: Shift+Tab enters a card at its last focusable (Reload data), then its own stop: the forward order reversed.
+        assertEquals(listOf("AppC", "AppA", "Reload data", "Agent usage, widget", "AppB", "Folder", "More options"), back)
     }
 
     @Test fun enterActivatesTheFocusedIconAndTheFocusedDockItem() {

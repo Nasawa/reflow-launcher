@@ -14,17 +14,29 @@ import kotlinx.serialization.json.put
  * it. Pure, so `apps.json` `widgets[].size` and the picker always agree on the same grid.
  */
 object WidgetPlacement {
-    /** Provider sizes as Android reports them: dp, and `targetCell*` (API 31+, 0 = unset). */
-    data class Sizes(val minWDp: Float, val minHDp: Float, val targetW: Int = 0, val targetH: Int = 0)
+    /**
+     * Provider sizes as Android reports them: dp, and `targetCell*` (API 31+, 0 = unset). [maxResizeWDp] and
+     * [maxResizeHDp] are `maxResizeWidth/Height` in dp (0 = unset; API 31+).
+     */
+    data class Sizes(val minWDp: Float, val minHDp: Float, val targetW: Int = 0, val targetH: Int = 0,
+                     val maxResizeWDp: Float = 0f, val maxResizeHDp: Float = 0f)
 
     /**
      * Default size: `targetCellWidth/Height` when set, else `minWidth/minHeight` rounded up to cells of this phone's
-     * main grid ([cellW] × [cellH] dp). Clamped to the grid ([columns] × [rows]) and at least 1×1.
+     * main grid ([cellW] × [cellH] dp). #444: then held to the provider's own bounds, so a freshly placed widget never
+     * shows the size warning: at least `minWidth/minHeight` in cells, and at most the cells that fit in
+     * `maxResizeWidth/maxResizeHeight` ([HostedWidgets.cellsFit]). A provider whose minimum is above its maximum (our
+     * cells can't satisfy both) gets its minimum; [HostedWidgets.facts] does not raise the maximum to match.
+     * Last, clamped to the grid ([columns] × [rows]) and at least 1×1.
      */
     fun defaultCells(s: Sizes, cellW: Float, cellH: Float, columns: Int, rows: Int): Pair<Int, Int> {
-        val w = if (s.targetW > 0) s.targetW else HostedWidgets.cells(s.minWDp, cellW)
-        val h = if (s.targetH > 0) s.targetH else HostedWidgets.cells(s.minHDp, cellH)
-        return w.coerceIn(1, maxOf(1, columns)) to h.coerceIn(1, maxOf(1, rows))
+        fun axis(target: Int, minDp: Float, maxDp: Float, cell: Float, limit: Int): Int {
+            val lo = HostedWidgets.cells(minDp, cell)
+            var n = (if (target > 0) target else lo).coerceAtLeast(lo)
+            if (maxDp > 0f) n = n.coerceAtMost(maxOf(HostedWidgets.cellsFit(maxDp, cell), lo))
+            return n.coerceIn(1, maxOf(1, limit))
+        }
+        return axis(s.targetW, s.minWDp, s.maxResizeWDp, cellW, columns) to axis(s.targetH, s.minHDp, s.maxResizeHDp, cellH, rows)
     }
 
     /** True when the [w]×[h] rectangle at ([x], [y]) is inside the grid and touches no item or element cell. */

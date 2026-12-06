@@ -15,24 +15,25 @@ import java.io.IOException
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35])
 class UserStringsTest {
-    private val res = ApplicationProvider.getApplicationContext<Application>().resources
+    private val app: Application = ApplicationProvider.getApplicationContext()
+    private val res = app.resources
 
     @Test fun noticesResolveToTheSameCopy() {
-        assertEquals("File changed again, Undo cancelled.", Msg(R.string.undo_cancelled).resolve(res))
-        assertEquals("Couldn't update the backup copy (phone storage full).", Msg(R.string.backup_failed).resolve(res))
-        assertEquals("Couldn't back up the folder's launcher.json: read-only", Msg(R.string.folder_backup_failed, "read-only").resolve(res))
-        assertEquals("Couldn't read that folder: gone", Msg(R.string.folder_read_failed, "gone").resolve(res))
-        assertEquals("launcher.json in that folder has problems, so it wasn't used.", Msg(R.string.folder_invalid).resolve(res))
-        assertEquals("Couldn't move your layout: x", Msg(R.string.move_failed, "x").resolve(res))
+        assertEquals("File changed again, Undo cancelled.", Msg(R.string.undo_cancelled).resolve(app))
+        assertEquals("Couldn't update the backup copy (phone storage full).", Msg(R.string.backup_failed).resolve(app))
+        assertEquals("Couldn't back up the folder's launcher.json: read-only", Msg(R.string.folder_backup_failed, "read-only").resolve(app))
+        assertEquals("Couldn't read that folder: gone", Msg(R.string.folder_read_failed, "gone").resolve(app))
+        assertEquals("launcher.json in that folder has problems, so it wasn't used.", Msg(R.string.folder_invalid).resolve(app))
+        assertEquals("Couldn't move your layout: x", Msg(R.string.move_failed, "x").resolve(app))
         assertEquals("Backups can't be kept here because the storage app hides .configlauncher. To fix it, choose the folder again from internal storage.",
-            Msg(R.string.folder_hidden_notice).resolve(res)) // #251
+            Msg(R.string.folder_hidden_notice).resolve(app)) // #251
         assertEquals("Can't save AGENTS.md: the storage app hides the one already in this folder. To fix it, choose the folder again from internal storage.",
-            Msg(R.string.folder_hidden_notice_file, "AGENTS.md").resolve(res))
+            Msg(R.string.folder_hidden_notice_file, "AGENTS.md").resolve(app))
         assertEquals("Can't replace AGENTS.md because the storage app hides .configlauncher. To fix it, choose the folder again from internal storage.",
-            Msg(R.string.agent_docs_replace_hidden).resolve(res)) // #262
+            Msg(R.string.agent_docs_replace_hidden).resolve(app)) // #262
         assertEquals("Can't replace AGENTS.md because a backup of your edits couldn't be saved. Your file wasn't changed.",
-            Msg(R.string.agent_docs_replace_failed).resolve(res))
-        assertEquals("Your broken launcher.json was saved to .configlauncher/broken/.", Msg(R.string.broken_saved_folder).resolve(res))
+            Msg(R.string.agent_docs_replace_failed).resolve(app))
+        assertEquals("Your broken launcher.json was saved to .configlauncher/broken/.", Msg(R.string.broken_saved_folder).resolve(app))
         assertEquals("Turn on \"Include work apps in config\" to use this.", res.getString(R.string.work_disabled))
         assertEquals("No apps match \"cal\".", res.getString(R.string.search_no_match, "cal"))
     }
@@ -54,9 +55,9 @@ class UserStringsTest {
     }
 
     @Test fun b5TitlesIncludingWriterRefusal() {   // HC-8b exact copy
-        assertEquals("Couldn't save your change.", Issue.SaveFailed.of(IOException("disk")).title.resolve(res))
-        assertEquals("Couldn't save your change: launcher.json would be over 2 MB.", Issue.SaveFailed.of(TooLargeException(2)).title.resolve(res))
-        assertEquals("Couldn't undo.", Issue.SaveFailed.of(IOException("x"), R.string.b5_undo_failed).title.resolve(res))
+        assertEquals("Couldn't save your change.", Issue.SaveFailed.of(IOException("disk")).title.resolve(app))
+        assertEquals("Couldn't save your change: launcher.json would be over 2 MB.", Issue.SaveFailed.of(TooLargeException(2)).title.resolve(app))
+        assertEquals("Couldn't undo.", Issue.SaveFailed.of(IOException("x"), R.string.b5_undo_failed).title.resolve(app))
         assertEquals("disk", Issue.SaveFailed.of(IOException("disk")).details.single())
     }
 
