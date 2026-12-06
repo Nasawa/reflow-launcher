@@ -88,7 +88,7 @@ fun HostedWidgetCell(tile: HostedWidgets.Tile, runtime: WidgetRuntime?, hostWDp:
             key(id) {
                 AndroidView(
                     factory = { ctx ->
-                        (makeView(ctx, id)?.also { v -> v.onLongPress = { long() } }
+                        (makeView(ctx, id)?.also { v -> v.onLongPress = { if (v.assistedLong) LongSource.fromKeyboard { long() } else long() } }
                             ?: android.widget.FrameLayout(ctx).also { runtime?.viewMissing(tile.id, id) }).also { v ->
                                 watch.attach(v) { reportFocusable(hasKeyboardFocusableDescendant(it)) }
                             }
@@ -212,7 +212,9 @@ fun HostedPlaceholder(tile: HostedWidgets.Tile, onLong: () -> Unit, onTap: (() -
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HostedWidgetSheet(tile: HostedWidgets.Tile, installed: Boolean, onEditLayout: () -> Unit, onAppInfo: () -> Unit,
-                      onRetry: () -> Unit, onDismiss: () -> Unit, onReconfigure: (() -> Unit)? = null, onRemove: (() -> Unit)? = null) {
+                      onRetry: () -> Unit, onDismiss: () -> Unit, onReconfigure: (() -> Unit)? = null, onRemove: (() -> Unit)? = null,
+                      /** #460: `Resize` right after `Edit layout`; [onMove] (`Move to…`, before `Remove from home`) only for a keyboard / TalkBack open. */
+                      onResize: (() -> Unit)? = null, onMove: (() -> Unit)? = null) {
 
     MenuOpenHaptic()
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -226,7 +228,9 @@ fun HostedWidgetSheet(tile: HostedWidgets.Tile, installed: Boolean, onEditLayout
             if (tile.state == State.FAILED) TextButton(onRetry, Modifier.fillMaxWidth()) { Text(stringResource(R.string.hosted_retry), Modifier.fillMaxWidth()) }
             onReconfigure?.let { TextButton(it, Modifier.fillMaxWidth()) { Text(stringResource(R.string.hosted_reconfigure), Modifier.fillMaxWidth()) } }
             TextButton(onEditLayout, Modifier.fillMaxWidth()) { Text(stringResource(R.string.action_edit_layout), Modifier.fillMaxWidth()) }
+            onResize?.let { TextButton(it, Modifier.fillMaxWidth()) { Text(stringResource(R.string.menu_resize), Modifier.fillMaxWidth()) } }
             if (installed) TextButton(onAppInfo, Modifier.fillMaxWidth()) { Text(stringResource(R.string.action_app_info), Modifier.fillMaxWidth()) }
+            onMove?.let { TextButton(it, Modifier.fillMaxWidth()) { Text(stringResource(R.string.a11y_move_to), Modifier.fillMaxWidth()) } }
             onRemove?.let { TextButton(it, Modifier.fillMaxWidth()) { Text(stringResource(R.string.action_remove_home), Modifier.fillMaxWidth()) } }
         }
     }

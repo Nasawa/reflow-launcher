@@ -51,4 +51,17 @@ class LongPressHostViewTest {
         v.sizeCue = ", size may be wrong"
         assertEquals("Search, size may be wrong", v.createAccessibilityNodeInfo().contentDescription.toString())
     }
+
+    @Test fun theMenuKeyOpensTheSheetOnceAndIsAssisted() {
+        // #460: KEYCODE_MENU opens the same sheet as a held Enter, marked as a keyboard open.
+        var n = 0
+        val v = LongPressHostView(ctx).apply { onLongPress = { n++; assertTrue("keyboard / a11y open", assistedLong) } }
+        val t = SystemClock.uptimeMillis()
+        assertTrue(v.dispatchKeyEvent(android.view.KeyEvent(t, t, android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MENU, 0)))
+        assertEquals(1, n)
+        assertTrue(v.dispatchKeyEvent(android.view.KeyEvent(t, t + 40, android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MENU, 0)))
+        assertEquals("up does not open again", 1, n)
+        assertTrue(v.dispatchKeyEvent(android.view.KeyEvent(t, t + 80, android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MENU, 1)))
+        assertEquals("repeats do not re-open", 1, n)
+    }
 }
