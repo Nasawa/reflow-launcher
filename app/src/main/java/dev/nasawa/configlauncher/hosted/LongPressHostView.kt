@@ -82,6 +82,18 @@ open class LongPressHostView(context: Context) : AppWidgetHostView(context) {
         WidgetCorners.enforce(this)
     }
 
+    /** #460: the menu key opens the same sheet as a held Enter, even when a child of the widget has focus. */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.keyCode == android.view.KeyEvent.KEYCODE_MENU) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                assistedLong = true
+                onLongPress?.invoke()
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun cancelLongPress() { super.cancelLongPress(); handler.removeCallbacks(check) }
 
     override fun onDetachedFromWindow() { super.onDetachedFromWindow(); reset() }

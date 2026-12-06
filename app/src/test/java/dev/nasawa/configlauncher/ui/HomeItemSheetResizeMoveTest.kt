@@ -210,4 +210,70 @@ class HomeItemSheetResizeMoveTest {
     }
 
     private fun <T : Any> assertNotNull_(v: T?): T { assertNotNull("the widget host view is on screen", v); return v!! }
+
+    private fun consentNode() = compose.onNode(SemanticsMatcher("consent tile") { n ->
+        n.config.getOrNull(SemanticsProperties.ContentDescription)?.any { "Needs OK" in it } == true
+    }, useUnmergedTree = true)
+
+    private fun focusConsent() {
+        val n = consentNode()
+        compose.runOnIdle { n.fetchSemanticsNode().config[SemanticsActions.RequestFocus].action!!.invoke() }
+    }
+
+    private fun reviewPromptUp() = compose.onAllNodesWithText(s(R.string.consent_keep_off)).fetchSemanticsNodes().isNotEmpty() ||
+        compose.onAllNodesWithText(s(R.string.consent_allow)).fetchSemanticsNodes().isNotEmpty()
+
+    /** #460: a short Enter on a consent tile opens Review on key-up, not on key-down, so a hold can open the sheet instead. */
+    @Test fun aShortEnterOnAConsentTileOpensReviewOnKeyUp() {
+        focusConsent()
+        val root = compose.activity.window.decorView
+        val t = android.os.SystemClock.uptimeMillis()
+        compose.runOnUiThread { root.dispatchKeyEvent(android.view.KeyEvent(t, t, android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_ENTER, 0)) }
+        compose.waitForIdle()
+        assertTrue("Review is not opened on key-down", !reviewPromptUp())
+        assertAbsent(s(R.string.menu_resize))
+        compose.runOnUiThread { root.dispatchKeyEvent(android.view.KeyEvent(t, t + 40, android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_ENTER, 0)) }
+        compose.waitForIdle()
+        assertTrue("Review opened on key-up", reviewPromptUp())
+        assertAbsent(s(R.string.menu_resize))
+    }
+
+    @Test fun aHeldEnterOnAConsentTileOpensTheItemSheetNotReview() {
+        focusConsent()
+        consentNode().performKeyInput { keyDown(Key.Enter); advanceEventTime(1_000); keyUp(Key.Enter) }
+        compose.waitForIdle()
+        assertTrue("the Review prompt is not showing", !reviewPromptUp())
+        assertOrder(s(R.string.widget_action_review), s(R.string.menu_resize), s(R.string.action_edit_layout),
+            s(R.string.a11y_move_to), s(R.string.action_remove_home))
+    }
+
+    @Test fun theMenuKeyOpensTheSheetOnAConsentTile() {
+        focusConsent()
+        consentNode().performKeyInput { keyDown(Key.Menu); keyUp(Key.Menu) }
+        compose.waitForIdle()
+        assertTrue("the Review prompt is not showing", !reviewPromptUp())
+        assertOrder(s(R.string.widget_action_review), s(R.string.menu_resize), s(R.string.action_edit_layout),
+            s(R.string.a11y_move_to), s(R.string.action_remove_home))
+    }
+
+    @Test fun theMenuKeyOpensTheSheetOnACard() {
+        val n = compose.onNodeWithContentDescription(card, useUnmergedTree = true)
+        compose.runOnIdle { n.fetchSemanticsNode().config[SemanticsActions.RequestFocus].action!!.invoke() }
+        n.performKeyInput { keyDown(Key.Menu); keyUp(Key.Menu) }
+        compose.waitForIdle()
+        assertOrder(s(R.string.widget_action_permissions), s(R.string.menu_resize), s(R.string.widget_action_reload), s(R.string.action_edit_layout),
+            s(R.string.a11y_move_to), s(R.string.action_remove_home))
+    }
+
+    @Test fun theMenuKeyOpensTheSheetOnAnAppWidget() {
+        compose.waitForIdle()
+        val host = assertNotNull_(hostView())
+        val t = android.os.SystemClock.uptimeMillis()
+        compose.runOnUiThread {
+            host.dispatchKeyEvent(android.view.KeyEvent(t, t, android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MENU, 0))
+            host.dispatchKeyEvent(android.view.KeyEvent(t, t + 40, android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MENU, 0))
+        }
+        compose.waitForIdle()
+        assertOrder(s(R.string.action_edit_layout), s(R.string.menu_resize), s(R.string.a11y_move_to), s(R.string.action_remove_home))
+    }
 }
