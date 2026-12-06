@@ -70,4 +70,31 @@ class CardStopKeysTest {
         rule.waitForIdle()
         assertEquals(1, longs)
     }
+
+    /** #468: a card with a Reload data control: Menu on the focused control opens the card's sheet, the same as on the card's stop. */
+    @Test fun theMenuKeyOnAReloadControlOpensTheCardsSheetOnce() {
+        val el = CardFixtures.spec(
+            """{"id":"w-x","type":"card","requires":6,"page":"home","x":0,"y":0,"w":4,"h":2,"title":"Q","header":false,
+               "capabilities":[{"kind":"data.file"},{"kind":"ui.reload"}],
+               "layouts":{"4x2":[{"type":"button","label":"Reload","icon":"refresh","tap":{"kind":"ui.reload"}}]}}""")
+        rule.setContent {
+            HomeThemed(false) {
+                Box(Modifier.size(304.dp, 152.dp)) {
+                    CardTile(CardView(el, CardFixtures.env("""{"queue":["alpha"]}"""), false), 76f, Modifier.size(304.dp, 152.dp), onLongPress = { longs++ })
+                }
+            }
+        }
+        rule.waitForIdle()
+        val button = rule.onNode(SemanticsMatcher("the Reload data control") { n ->
+            n.config.getOrNull(SemanticsProperties.Role) == androidx.compose.ui.semantics.Role.Button && SemanticsActions.RequestFocus in n.config
+        }, useUnmergedTree = true)
+        button.performSemanticsAction(SemanticsActions.RequestFocus)
+        rule.waitForIdle()
+        button.assertIsFocused()
+        val view = button.fetchSemanticsNode().root as View
+        fun send(action: Int, repeat: Int = 0) = view.dispatchKeyEvent(KeyEvent(0L, 0L, action, KeyEvent.KEYCODE_MENU, repeat))
+        send(KeyEvent.ACTION_DOWN); send(KeyEvent.ACTION_DOWN, 1); send(KeyEvent.ACTION_UP)
+        rule.waitForIdle()
+        assertEquals("opens once, on the first down", 1, longs)
+    }
 }

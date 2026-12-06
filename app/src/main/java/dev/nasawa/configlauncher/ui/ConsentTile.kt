@@ -206,16 +206,24 @@ internal object FocusRing {
  * A short press is consumed even when there is no tap action (Grace's #174 L1, left as is): nothing above the card
  * listens for Enter or centre today, and #140 gives cards their tap actions.
  */
+/**
+ * #460/#468: [KEYCODE_MENU] opens the item sheet once, on the first down; the up and later repeats do nothing more. True when
+ * [e] is the Menu key (consumed), so a control inside a card can share it with the card's own stop.
+ */
+internal fun menuKeyOpens(e: androidx.compose.ui.input.key.KeyEvent, onLong: () -> Unit): Boolean {
+    val n = e.nativeKeyEvent
+    if (n.keyCode != android.view.KeyEvent.KEYCODE_MENU) return false
+    if (n.action == android.view.KeyEvent.ACTION_DOWN && n.repeatCount == 0) LongSource.fromKeyboard(onLong)
+    return true
+}
+
 internal class CenterKey(private val onTap: () -> Unit, private val onLong: () -> Unit) {
     private var down = false
     private var longDone = false
 
     fun onKey(e: androidx.compose.ui.input.key.KeyEvent): Boolean {
         val n = e.nativeKeyEvent
-        if (n.keyCode == android.view.KeyEvent.KEYCODE_MENU) {
-            if (n.action == android.view.KeyEvent.ACTION_DOWN && n.repeatCount == 0) LongSource.fromKeyboard(onLong)
-            return true
-        }
+        if (menuKeyOpens(e, onLong)) return true
         if (n.keyCode != android.view.KeyEvent.KEYCODE_ENTER && n.keyCode != android.view.KeyEvent.KEYCODE_DPAD_CENTER &&
             n.keyCode != android.view.KeyEvent.KEYCODE_NUMPAD_ENTER) return false
         when (n.action) {
@@ -326,13 +334,14 @@ fun ConsentSheet(prompt: ConsentUi.Prompt, appLabel: (String) -> String, onAllow
         // #417: IME insets shrink the scroll viewport so Allow stays reachable while the secret field is focused.
         Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
             // §17.7: focus starts on the title (focusable so the request lands), never on Allow.
-            Text(heading, style = MaterialTheme.typography.titleLarge,
+            // #467: the question mark / closing quote stay at the end in an RTL layout; the spoken pane title stays plain.
+            Text(localStringBidi(if (prompt.broadened) R.string.consent_title_more else R.string.consent_title, title), style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.focusRequester(titleFocus).focusable().semantics { heading() })
             prompt.seen?.let { t ->
-                val time = android.text.format.DateUtils.formatSameDayTime(t, System.currentTimeMillis(), java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).toString()
-                Text(stringResource(R.string.consent_source_file, time), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // #467: one LTR run with Latin digits when it is the English fallback in an RTL layout (as the review sheet's source line).
+                Text(sourceLine(R.string.consent_source_file, t, null), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            consentText(prompt.author)?.let { Text(stringResource(R.string.consent_author, it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            consentText(prompt.author)?.let { Text(localStringBidi(R.string.consent_author, it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             Spacer(Modifier.height(16.dp))
             if (prompt.broadened) {
                 LineList(stringResource(R.string.consent_new_header), prompt.newLines, appLabel, isNew = true)
