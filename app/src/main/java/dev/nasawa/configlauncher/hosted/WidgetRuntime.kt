@@ -59,7 +59,10 @@ class WidgetRuntime(
         return changed
     }
 
-    /** The grid reports its cell size; true when it changed (status warnings depend on it). */
+    /**
+     * The grid reports its cell size; true when it changed (layout and provider cell math depend on it).
+     * Size warnings are not recomputed from the new cells alone (#444).
+     */
     fun setCell(w: Float, h: Float): Boolean {
         val next = w to h
         if (cellDp == next) return false
@@ -105,12 +108,26 @@ class WidgetRuntime(
             targetW = if (new) i.targetCellWidth else 0, targetH = if (new) i.targetCellHeight else 0), cw, ch)
     }
 
-    fun tiles(c: LauncherConfig, pageId: String? = null): List<HostedWidgets.Tile> =
-        bindings?.all().orEmpty().let { all ->
-            HostedWidgets.tiles(c, all, lookup, failed.filter { (e, id) -> all[e]?.appWidgetId == id }.keys, pageId) { id, pkg, cls ->
-                flow.hint(id) ?: BindFlow.Hint.BINDING.takeIf { flow.silentPending(id, info(pkg, cls)?.let(::target)) }
-            }
+    /**
+     * #444: last size check, keyed by each widget's id and `w`×`h`. Rechecked when a placement is written (pick,
+     * resize, or an agent write), against the cell size at that moment; a later [setCell] alone keeps the result.
+     */
+    private var sizeCheckSig: String? = null
+    private var sizeRanges: Map<String, HostedWidgets.Range?> = emptyMap()
+
+    fun tiles(c: LauncherConfig, pageId: String? = null): List<HostedWidgets.Tile> {
+        val all = bindings?.all().orEmpty()
+        val live = HostedWidgets.tiles(c, all, lookup, failed.filter { (e, id) -> all[e]?.appWidgetId == id }.keys, pageId) { id, pkg, cls ->
+            flow.hint(id) ?: BindFlow.Hint.BINDING.takeIf { flow.silentPending(id, info(pkg, cls)?.let(::target)) }
         }
+        if (cellDp == null) return live
+        val sig = live.joinToString { "${it.id}:${it.placement.w}x${it.placement.h}" }
+        if (sig != sizeCheckSig) {
+            sizeRanges = live.associate { it.id to it.range }
+            sizeCheckSig = sig
+        }
+        return live.map { t -> val r = sizeRanges[t.id]; if (t.range == r) t else t.copy(range = r) }
+    }
 
     override fun states(c: LauncherConfig) = HostedWidgets.states(tiles(c))
     override fun warnings(c: LauncherConfig) = HostedWidgets.warnings(tiles(c))

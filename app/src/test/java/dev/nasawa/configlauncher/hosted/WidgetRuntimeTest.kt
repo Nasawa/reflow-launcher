@@ -197,6 +197,40 @@ class WidgetRuntimeTest {
         assertNull("no size cue on a freshly placed widget", r.tiles(c).single().range)
     }
 
+    /**
+     * #444 (Grace's reproduction): no targetCell*, min 200×90 dp, max 500×170 dp, picked at 80×80 cells (3×2, in
+     * range of a 6×2 max) and later checked at 80×100 (max 6×1). The placement stays 3×2 and status does not warn.
+     */
+    @Test fun aCellSizeChangeAfterPickLeavesThePlacementAndDoesNotWarn() {
+        val d = app.resources.displayMetrics.density
+        installed = listOf(AppWidgetProviderInfo().apply {
+            provider = ComponentName("com.c", "com.c.Clock"); minWidth = (200 * d).toInt(); minHeight = (90 * d).toInt()
+            resizeMode = AppWidgetProviderInfo.RESIZE_BOTH
+            maxResizeWidth = (500 * d).toInt(); maxResizeHeight = (170 * d).toInt()
+        })
+        val r = runtime(WidgetBindings(tmp.newFolder(), FakeHost()))
+        r.refresh(); r.setCell(80f, 80f)
+        val grid = dev.nasawa.configlauncher.model.Grid(5, 6)
+        val pick = r.picks(grid).single()
+        assertEquals("3x2", "${pick.w}x${pick.h}")
+        val placed = WidgetPlacement.element("w-c", "home", 0, 0, pick.w, pick.h, "com.c", "com.c.Clock")
+        val c = (ConfigCodec.decode("""{"schemaVersion":1,"grid":{"columns":5,"rows":6},"pages":[{"id":"home","items":[]}],"elements":[$placed]}""")
+            as ParseResult.Ok).config
+        assertNull("in range at the pick cell size", r.tiles(c).single().range)
+        assertEquals(3, r.tiles(c).single().placement.w)
+        assertEquals(2, r.tiles(c).single().placement.h)
+        r.setCell(80f, 100f)
+        val t = r.tiles(c).single()
+        assertEquals("placement is never rewritten", 3, t.placement.w)
+        assertEquals(2, t.placement.h)
+        assertNull("no §16.5 warning just because the cell size changed", t.range)
+        assertTrue(r.warnings(c).isEmpty())
+        // The live facts at the new cell would have flagged it; we must not use that for status.
+        val later = HostedWidgets.facts(null, HostedWidgets.ProviderSize(true, true, 200f, 90f, 0f, 0f, 500f, 170f), 80f, 100f)
+        assertEquals(6, later.maxW); assertEquals(1, later.maxH)
+        assertNotNull(HostedWidgets.range(3, 2, later))
+    }
+
     // #302: apps.json widgets[] sizes are exactly what the picker places on the same grid; nothing before a cell size.
     @Test fun appsJsonWidgetsMatchThePicker() {
         val d = app.resources.displayMetrics.density

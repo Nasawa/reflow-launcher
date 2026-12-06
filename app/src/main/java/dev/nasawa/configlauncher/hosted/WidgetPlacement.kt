@@ -26,7 +26,7 @@ object WidgetPlacement {
      * main grid ([cellW] × [cellH] dp). #444: then held to the provider's own bounds, so a freshly placed widget never
      * shows the size warning: at least `minWidth/minHeight` in cells, and at most the cells that fit in
      * `maxResizeWidth/maxResizeHeight` ([HostedWidgets.cellsFit]). A provider whose minimum is above its maximum (our
-     * cells can't satisfy both) gets its minimum, as [HostedWidgets.facts] already raises the maximum to it.
+     * cells can't satisfy both) gets its minimum; [HostedWidgets.facts] does not raise the maximum to match.
      * Last, clamped to the grid ([columns] × [rows]) and at least 1×1.
      */
     fun defaultCells(s: Sizes, cellW: Float, cellH: Float, columns: Int, rows: Int): Pair<Int, Int> {
