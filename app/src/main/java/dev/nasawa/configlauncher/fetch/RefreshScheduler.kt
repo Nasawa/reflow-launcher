@@ -67,8 +67,8 @@ class RefreshScheduler(
          * so a moved card or a reshuffled layout keeps the timer.
          */
         internal fun sameRequestIdentity(o: Source) = request.sameRequestIdentity(o.request)
-        /** The last-good answer's identity: url, headers, the auth declaration and approved origins. `every`, the paths and the resolved secret values aren't part of it. */
-        internal fun sameIdentity(o: Source) = request.url == o.request.url && request.headers == o.request.headers && request.auth == o.request.auth && request.approvedOrigins == o.request.approvedOrigins
+        /** The last-good answer's identity: url, headers (names case-insensitively), the auth declaration and approved origins. `every`, the paths and the resolved secret values aren't part of it. */
+        internal fun sameIdentity(o: Source) = request.url == o.request.url && SourceRequest.sameHeaders(request.headers, o.request.headers) && request.auth == o.request.auth && request.approvedOrigins == o.request.approvedOrigins
         override fun toString() = "Source($key)"
     }
 
@@ -92,6 +92,8 @@ class RefreshScheduler(
         var waiting = false
         var running: Run? = null
         var lastBody: ByteArray? = null
+        /** When the last counted fetch ended ([clock]); [Long.MIN_VALUE] if none has. Used to recompute [due] when `every` changes. */
+        var lastEnd = Long.MIN_VALUE
         var manual = false
         /** The last outcome's sentences (a waiting or rejected secret, a failed fetch); empty after a good answer. */
         var warnings: List<String> = emptyList()
@@ -134,8 +136,10 @@ class RefreshScheduler(
     /**
      * Replace the sources (a new file loaded, or a secret entered or forgotten). A source whose request identity is unchanged
      * (url, headers, auth, approved origins and resolved secret values) keeps its timer, backoff and last answer. elementIndex
-     * and sourcePath are not part of that identity, so an index shift or a reshuffled layout never refetches early. A new url
-     * or a new secret value starts the 60 s floor over; only a declaration change (url, headers, auth, origins) drops the last good answer.
+     * and sourcePath are not part of that identity, so an index shift or a reshuffled layout never refetches early. A change to
+     * `every` with the same identity sets next due to last fetch + the new `every`, never earlier than now and never inside the
+     * 60 s floor. A new url or a new secret value starts the 60 s floor over; only a declaration change (url, headers, auth, origins)
+     * drops the last good answer.
      */
     fun setSources(list: List<Source>) {
         if (featureLevel < Elements.FL_FETCH) return
@@ -145,7 +149,13 @@ class RefreshScheduler(
                 val old = states[s.key]
                 val st = when {
                     old == null -> State(s)
-                    old.source.sameRequestIdentity(s) -> old.also { it.source = s }
+                    old.source.sameRequestIdentity(s) -> old.also { st ->
+                        val everyChanged = st.source.everyMs != s.everyMs
+                        st.source = s
+                        if (everyChanged && st.lastEnd != Long.MIN_VALUE && st.running == null) {
+                            st.due = maxOf(clock(), st.lastEnd + maxOf(s.everyMs, MIN_EVERY_MS))
+                        }
+                    }
                     else -> State(s).also { neu ->
                         // A new secret value (same declaration) resets the floor but the last good answer still belongs to this address.
                         if (old.source.sameIdentity(s)) {
@@ -289,6 +299,7 @@ class RefreshScheduler(
                     if (src.name in _neverGood.value[src.elementId].orEmpty()) setNeverGood(src, false)
                     if (!same) _snapshots.value = _snapshots.value + (src.elementId to (_snapshots.value[src.elementId].orEmpty() + (src.name to outcome.json)))
                     _fetchedAt.value = _fetchedAt.value + (src.elementId to (_fetchedAt.value[src.elementId].orEmpty() + (src.name to wall())))
+                    st.lastEnd = now
                     st.due = now + jitter(base)
                 }
                 is Outcome.Wait -> { refund(src.origin, r.startedAt); st.waiting = true; st.warnings = listOf(outcome.warning) }
@@ -297,10 +308,11 @@ class RefreshScheduler(
                     attemptFailed(src)
                     st.failures++; st.warnings = listOf(FetchWarnings.withLastGood(outcome.warning, hasAnswer(src)))
                     val mult = 1L shl minOf(st.failures, MAX_DOUBLINGS)
+                    st.lastEnd = now
                     st.due = now + minOf(jitter(base * mult), maxOf(base, HOUR_MS))
                 }
-                Outcome.Cancelled, Outcome.Inert -> { refund(src.origin, r.startedAt); st.due = now + jitter(base) }
-                null -> { attemptFailed(src); st.failures++; st.due = now + minOf(jitter(base * (1L shl minOf(st.failures, MAX_DOUBLINGS))), maxOf(base, HOUR_MS)) }
+                Outcome.Cancelled, Outcome.Inert -> { refund(src.origin, r.startedAt); st.lastEnd = now; st.due = now + jitter(base) }
+                null -> { attemptFailed(src); st.failures++; st.lastEnd = now; st.due = now + minOf(jitter(base * (1L shl minOf(st.failures, MAX_DOUBLINGS))), maxOf(base, HOUR_MS)) }
             }
             publishWarnings()
             pumpLocked()

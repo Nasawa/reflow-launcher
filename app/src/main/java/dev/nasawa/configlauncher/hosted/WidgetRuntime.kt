@@ -136,7 +136,8 @@ class WidgetRuntime(
             }
             out.add(if (t.range == range) t else t.copy(range = range))
         }
-        sizeChecks.keys.retainAll(ids)
+        // A page-filtered call must not drop other pages' cache entries.
+        if (pageId == null) sizeChecks.keys.retainAll(ids)
         return out
     }
 

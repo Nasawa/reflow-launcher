@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonObject
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
+import java.util.Locale
 
 /**
  * One source's fetch, end to end (#368 RW-8): the approval check, the secrets the source's `auth` needs (missing, rejected, or
@@ -44,9 +45,27 @@ class SourceFetcher(
         val secretFingerprint: ByteArray = ByteArray(0),
     ) {
         /** url, headers, auth, approved origins and the resolved-secret fingerprint. Not elementIndex, sourceIndex, widget or a path. */
-        fun sameRequestIdentity(o: SourceRequest) = url == o.url && headers == o.headers && auth == o.auth &&
+        fun sameRequestIdentity(o: SourceRequest) = url == o.url && sameHeaders(headers, o.headers) && auth == o.auth &&
             approvedOrigins == o.approvedOrigins && MessageDigest.isEqual(secretFingerprint, o.secretFingerprint)
         override fun toString() = "SourceRequest($elementId[$sourceIndex])"
+
+        companion object {
+            /**
+             * HTTP header names are case-insensitive (the file already rejects a name set twice case-insensitively).
+             * Order is not part of identity: these are maps, and the wire order is not significant.
+             * Values are compared as written.
+             */
+            fun sameHeaders(a: Map<String, String>, b: Map<String, String>): Boolean {
+                if (a === b) return true
+                return fold(a) == fold(b)
+            }
+
+            private fun fold(h: Map<String, String>): Map<String, String> {
+                val out = HashMap<String, String>(h.size)
+                for ((k, v) in h) out[k.lowercase(Locale.ROOT)] = v
+                return out
+            }
+        }
     }
 
     enum class Waiting { SecretMissing, SecretRejected, NeedsOk }
