@@ -51,6 +51,16 @@ class CardSheetsTest {
         assertFalse("a card still waiting for OK has nothing to reload", ConsentUi.SheetAction.RELOAD in ConsentUi.sheetActions(live = false, reload = true))
     }
 
+    /** #460: `Resize` right after the first action; `Move to…` only for the keyboard / TalkBack sheet, just before `Remove from home`. */
+    @Test fun sheetActionOrderGainsResizeAfterTheFirstActionAndMoveBeforeRemove() {
+        val a = ConsentUi.SheetAction.values().associateBy { it.name }
+        fun l(vararg n: String) = n.map { a.getValue(it) }
+        assertEquals(l("PERMISSIONS", "RESIZE", "RELOAD", "EDIT_LAYOUT", "REMOVE"), ConsentUi.sheetActions(live = true, reload = true, resize = true))
+        assertEquals(l("PERMISSIONS", "RESIZE", "RELOAD", "EDIT_LAYOUT", "MOVE_TO", "REMOVE"), ConsentUi.sheetActions(live = true, reload = true, resize = true, move = true))
+        assertEquals(l("REVIEW", "RESIZE", "EDIT_LAYOUT", "REMOVE"), ConsentUi.sheetActions(live = false, resize = true))
+        assertEquals(l("REVIEW", "RESIZE", "EDIT_LAYOUT", "MOVE_TO", "REMOVE"), ConsentUi.sheetActions(live = false, resize = true, move = true))
+    }
+
     // ---- link confirm sheet
 
     @Test fun confirmSheetNamesTheHostTheCardAndTheAddressAndCancelHasFocus() {

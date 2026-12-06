@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -17,6 +18,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.Alignment
@@ -88,6 +90,13 @@ fun ConsentTile(tile: ConsentUi.Tile, onReview: () -> Unit, modifier: Modifier =
     val said = stringResource(R.string.tile_a11y, title ?: "", lower)
     val review = stringResource(R.string.widget_action_review)
     val outline = Color(0x66FFFFFF)
+    // #460: the same short/long split as every other home item (CenterKey). A short Enter opens Review on
+    // key-up; a held Enter or the menu key opens the item sheet, so keyboard Resize and Move to… work without TalkBack.
+    val focus = remember { MutableInteractionSource() }
+    val focused by focus.collectIsFocusedAsState()
+    val reviewClick by rememberUpdatedState(onReview)
+    val long by rememberUpdatedState(onLongPress)
+    val keys = remember { CenterKey(onTap = { reviewClick() }, onLong = { long() }) }
     Box(
         modifier.fillMaxSize().padding(2.dp)
             .background(Color(0x1FFFFFFF), RoundedCornerShape(12.dp))
@@ -96,10 +105,14 @@ fun ConsentTile(tile: ConsentUi.Tile, onReview: () -> Unit, modifier: Modifier =
                 drawRoundRect(outline, cornerRadius = CornerRadius(r, r),
                     style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))))
             }
-            .combinedClickable(onClickLabel = review, onClick = onReview, onLongClick = onLongPress)
+            .pointerInput(Unit) { detectTapGestures(onTap = { reviewClick() }, onLongPress = { long() }) }
+            .then(if (focused) Modifier.focusRing() else Modifier)
+            .onKeyEvent(keys::onKey)
+            .focusable(interactionSource = focus)
             .clearAndSetSemantics {
                 contentDescription = said
                 onClick(label = review) { onReview(); true }
+                onLongClick { onLongPress(); true }
                 // #303 §16.7.3: Review, then Move to…, Remove from home.
                 customActions = listOf(CustomAccessibilityAction(review) { onReview(); true }) + actions
             }
@@ -187,6 +200,9 @@ internal object FocusRing {
  * down with it) and no repeats (#173, Grace's #174 device check). Later repeats or flags in the same hold, and that
  * key up, do nothing more. Other keys pass through, so arrows still move focus.
  *
+ * #460: [KEYCODE_MENU] opens the same sheet as a held Enter, once, on the first down. The up and later repeats do
+ * nothing more. Shift+F10 and other context-menu keys are left alone.
+ *
  * A short press is consumed even when there is no tap action (Grace's #174 L1, left as is): nothing above the card
  * listens for Enter or centre today, and #140 gives cards their tap actions.
  */
@@ -196,6 +212,10 @@ internal class CenterKey(private val onTap: () -> Unit, private val onLong: () -
 
     fun onKey(e: androidx.compose.ui.input.key.KeyEvent): Boolean {
         val n = e.nativeKeyEvent
+        if (n.keyCode == android.view.KeyEvent.KEYCODE_MENU) {
+            if (n.action == android.view.KeyEvent.ACTION_DOWN && n.repeatCount == 0) LongSource.fromKeyboard(onLong)
+            return true
+        }
         if (n.keyCode != android.view.KeyEvent.KEYCODE_ENTER && n.keyCode != android.view.KeyEvent.KEYCODE_DPAD_CENTER &&
             n.keyCode != android.view.KeyEvent.KEYCODE_NUMPAD_ENTER) return false
         when (n.action) {
@@ -204,7 +224,7 @@ internal class CenterKey(private val onTap: () -> Unit, private val onLong: () -
                 if (!long) { down = true; longDone = false }
                 // A flagged first down (no earlier down seen) still counts; a bare repeat with no down before it
                 // (focus arrived mid-hold) doesn't.
-                else if (!longDone && (down || n.repeatCount == 0)) { down = true; longDone = true; onLong() }
+                else if (!longDone && (down || n.repeatCount == 0)) { down = true; longDone = true; LongSource.fromKeyboard(onLong) }
             }
             android.view.KeyEvent.ACTION_UP -> { if (down && !longDone) onTap(); down = false; longDone = false }
         }
@@ -218,7 +238,7 @@ internal class CenterKey(private val onTap: () -> Unit, private val onLong: () -
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WidgetItemSheet(name: String, live: Boolean, reason: ConsentUi.Reason? = null, caption: String? = null, reload: Boolean = false, onAction: (ConsentUi.SheetAction) -> Unit, onDismiss: () -> Unit) {
+fun WidgetItemSheet(name: String, live: Boolean, reason: ConsentUi.Reason? = null, caption: String? = null, reload: Boolean = false, resize: Boolean = false, move: Boolean = false, onAction: (ConsentUi.SheetAction) -> Unit, onDismiss: () -> Unit) {
 
     MenuOpenHaptic()
     // #201 F3: same short-window rule as ItemSheet / #181 — full expand + scroll so every action is reachable.
@@ -231,13 +251,15 @@ fun WidgetItemSheet(name: String, live: Boolean, reason: ConsentUi.Reason? = nul
             Text(stringResource(R.string.widget_sheet_source_file), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             reason?.let { Text(reasonText(it), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp)) }
             Spacer(Modifier.height(12.dp))
-            ConsentUi.sheetActions(live, reload).forEach { a ->
+            ConsentUi.sheetActions(live, reload, resize, move).forEach { a ->
                 TextButton({ onAction(a) }, Modifier.fillMaxWidth()) {
                     Text(stringResource(when (a) {
                         ConsentUi.SheetAction.REVIEW -> R.string.widget_action_review
                         ConsentUi.SheetAction.PERMISSIONS -> R.string.widget_action_permissions
                         ConsentUi.SheetAction.RELOAD -> R.string.widget_action_reload
+                        ConsentUi.SheetAction.RESIZE -> R.string.menu_resize
                         ConsentUi.SheetAction.EDIT_LAYOUT -> R.string.action_edit_layout
+                        ConsentUi.SheetAction.MOVE_TO -> R.string.a11y_move_to
                         ConsentUi.SheetAction.REMOVE -> R.string.action_remove_home
                     }), Modifier.fillMaxWidth())
                 }

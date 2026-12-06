@@ -221,6 +221,7 @@
     <string name="move_element_no_room_any">No room on any page.</string>
     <string name="a11y_move_to_no_room">Move to…, No room</string>
     <string name="action_resize">Resize…</string>
+    <string name="menu_resize">Resize</string>
     <string name="resize_title">Resize %1$s</string>
     <string name="resize_width">Width, %1$d of %2$d</string>
     <string name="resize_height">Height, %1$d of %2$d</string>
