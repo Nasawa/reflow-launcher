@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -702,7 +703,9 @@ fun HomeScreen(vm: HomeViewModel) {
                         if (countChip) NoticeRow(null, chips = chips)
                         TitleBarRow(titleBar, pages, pager.settledPage, enabled = drag.dragged == null, labelBackdrop = backdrop, pageColumnHeightDp = pageColH,
                             // #459 / #443: the first `{page}` button is the PAGE stop when there is no page label.
-                            pageFocus = Modifier.focusRequester(homeTab.pageLabel).semanticsId(homeTab.holder(HomeTab.PAGE)),
+                            // #461: its previous is `⋮`/`Done`, so a rail (head after the pager) still Shift+Tabs to the head.
+                            pageFocus = Modifier.focusProperties { previous = homeTab.headLast }
+                                .focusRequester(homeTab.pageLabel).semanticsId(homeTab.holder(HomeTab.PAGE)),
                             onFit = { titleFit = it }) { pageList = true }
                     } else {
                         LaunchedEffect(Unit) { titleFit = null }
@@ -765,8 +768,7 @@ fun HomeScreen(vm: HomeViewModel) {
                     // #459: focus goes to the page label (or the title bar's first `{page}` button, the same PAGE stop),
                     // not to whatever TalkBack finds first on the new page. A newer pick cancels this wait; a timeout
                     // drops it so an interrupted turn cannot jump focus later.
-                    pageListRestore?.cancel()
-                    pageListRestore = scope.launch {
+                    pageListRestore = PageListFocus.start(scope, pageListRestore) {
                         if (i != pager.settledPage) { if (ReducedMotion.on(ctx)) pager.scrollToPage(i) else pager.animateScrollToPage(i) }
                         // The label changes its text once the page has settled; ask after that, or it clears the focus.
                         if (PageListFocus.awaitSettled({ pager.settledPage }, i)) restoreFocusTo(FocusReturn(HomeTab.PAGE, emptyList()))

@@ -2,7 +2,10 @@ package dev.nasawa.configlauncher.ui
 
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -66,4 +69,10 @@ internal object PageListFocus {
     var settleTimeoutMs: Long = 2_000L
     suspend fun awaitSettled(settled: () -> Int, want: Int): Boolean =
         withTimeoutOrNull(settleTimeoutMs) { snapshotFlow { settled() }.first { it == want } } != null
+
+    /** A newer page-list pick cancels the previous settle-and-restore job so it cannot move focus later. */
+    fun start(scope: CoroutineScope, previous: Job?, block: suspend CoroutineScope.() -> Unit): Job {
+        previous?.cancel()
+        return scope.launch(block = block)
+    }
 }
