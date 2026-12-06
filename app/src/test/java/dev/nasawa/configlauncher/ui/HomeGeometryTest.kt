@@ -1,5 +1,7 @@
 package dev.nasawa.configlauncher.ui
 
+import dev.nasawa.configlauncher.hosted.HostedWidgets
+
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -134,5 +136,32 @@ class HomeGeometryTest {
         val (ox, oy) = HomeGeometry.widgetHostOffsetDp(2, 2, 80f, 80f)
         assertEquals(0f, ox, 0.01f)
         assertEquals(0f, oy, 0.01f)
+    }
+
+    /** #466: only an IME-resized window (current shorter than max) is added back; insets-only IME is 0. */
+    @Test fun pagerAvailHAddsBackAnImeResizedWindowOnly() {
+        assertEquals(362f, HomeGeometry.pagerAvailH(362f, 411f, 411f), 0.01f)
+        assertEquals(362f, HomeGeometry.pagerAvailH(202f, 251f, 411f), 0.01f)
+        assertEquals(362f, HomeGeometry.pagerAvailH(362f, 411f, 400f), 0.01f)
+    }
+
+    /**
+     * #466: a shortcuts-style 250 × 56 dp provider is 3 × 1 in the un-shrunk A51-ish landscape page,
+     * and 5 × 2 in the same page after an IME shrink of the window. Adding the lost height back
+     * keeps the 3 × 1 minimum.
+     */
+    @Test fun pagerAvailHKeepsAShortcutsProviderAt3x1WhenTheWindowShrinks() {
+        fun minCells(availW: Float, availH: Float): Pair<Int, Int> {
+            val p = HomeGeometry.pitch(availW, availH, 4, 5, HomeGeometry.WidthClass.Expanded, 2.625f)
+            return HostedWidgets.cells(250f, p.pitchW) to HostedWidgets.cells(56f, p.pitchH)
+        }
+        val pageW = 834.3f
+        val pageH = 387.4f
+        assertEquals(3 to 1, minCells(pageW, pageH))
+        val shrunkH = 217f
+        assertEquals("the IME-shrunk slot is the 5 × 2 source", 5 to 2, minCells(pageW, shrunkH))
+        val restored = HomeGeometry.pagerAvailH(shrunkH, 411f - (pageH - shrunkH), 411f)
+        assertEquals(pageH, restored, 0.01f)
+        assertEquals(3 to 1, minCells(pageW, restored))
     }
 }

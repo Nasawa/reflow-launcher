@@ -1393,8 +1393,24 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
     val labelLineDp = TileLabel.height(measurer, "Ag", labelStyle, backdrop).value
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val availW = maxWidth.value
-        val availH = maxHeight.value
         val densityScale = androidx.compose.ui.platform.LocalDensity.current.density
+        // #466: an IME-resized activity window shrinks BoxWithConstraints even when homeDrawingInsets
+        // ignore the IME as an inset. Add the lost height back so cell metrics (and the drawn pitch)
+        // stay those of the un-shrunk landscape window.
+        val availH = run {
+            val activity = androidx.activity.compose.LocalActivity.current
+            if (activity == null) maxHeight.value
+            else {
+                val calc = androidx.window.layout.WindowMetricsCalculator.getOrCreate()
+                val maxHpx = calc.computeMaximumWindowMetrics(activity).bounds.height()
+                val metricsHpx = calc.computeCurrentWindowMetrics(activity).bounds.height()
+                // The decor height follows `ADJUST_RESIZE` even when current WindowMetrics have not
+                // (Robolectric, and some API 29 devices). Never use an unlaid-out 0 as current.
+                val decorHpx = activity.window.decorView.height
+                val currentHpx = if (decorHpx > 0) kotlin.math.min(metricsHpx, decorHpx) else metricsHpx
+                HomeGeometry.pagerAvailH(maxHeight.value, currentHpx / densityScale, maxHpx / densityScale)
+            }
+        }
         val pitch = HomeGeometry.pitch(availW, availH, grid.columns, rows, widthClass, densityScale)
         val (originX, originY) = HomeGeometry.blockOrigin(availW, availH, pitch)
         // Compact still has the 8.dp grid pad inside the block; ladder uses the cell the tile actually gets.

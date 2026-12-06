@@ -202,6 +202,19 @@ object HomeGeometry {
         ((availW - pitch.blockW) / 2f).coerceAtLeast(0f) to ((availH - pitch.blockH) / 2f).coerceAtLeast(0f)
 
     /**
+     * #466: the pager slot's height for cell metrics, in the same unit as the three arguments (dp).
+     * [measuredH] is what `BoxWithConstraints` saw. When the activity window has been shrink-wrapped
+     * by the IME (`SOFT_INPUT_ADJUST_RESIZE`), [currentWindowH] is shorter than [maxWindowH] (the
+     * un-shrunk window from `WindowMetricsCalculator.computeMaximumWindowMetrics`). Adding the
+     * difference back keeps cells at the size of the real landscape window, so a 250 × 56 dp
+     * provider stays 3 × 1 instead of a 5 × 2 minimum from the short slot. When the window was not
+     * resized (the IME is only an inset, which [homeDrawingInsets] already ignores), the difference
+     * is 0 and [measuredH] is used as-is.
+     */
+    fun pagerAvailH(measuredH: Float, currentWindowH: Float, maxWindowH: Float): Float =
+        measuredH + (maxWindowH - currentWindowH).coerceAtLeast(0f)
+
+    /**
      * Expected t7-land (960 × 600) row pitch once the rail and the top-row reclaim land (§1.5 / L4).
      * [chromeAboveBelowDp] defaults to [T7_LAND_CHROME_ESTIMATE_DP] — harness / advisory only.
      * Does not write `warn_titlebar_fit`; runtime layout measures the real page-column height.

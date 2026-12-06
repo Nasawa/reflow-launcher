@@ -2,6 +2,7 @@ package dev.nasawa.configlauncher.ui
 
 import android.appwidget.AppWidgetProviderInfo
 import android.os.Build
+import android.view.WindowManager
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -21,6 +22,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -29,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.graphics.drawable.toBitmap
 import dev.nasawa.configlauncher.R
 import dev.nasawa.configlauncher.hosted.WidgetRuntime
@@ -76,6 +79,15 @@ fun WidgetPicker(
     // #466: not decorFitsSystemWindows (the default): before Android 15 the dialog's decor then swallows the insets, so the
     // keyboard (and the bars) never reach `safeDrawing` below and the list ran under the keyboard.
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val view = LocalView.current
+        SideEffect {
+            // #466: on API 26–29 the dialog often gets no IME insets (dumpsys mImeHeight=0), so
+            // safeDrawing alone cannot lift the list. ADJUST_RESIZE shrinks the dialog window itself
+            // and works on API 26–34 dialogs; later APIs already pad from the insets.
+            (view.parent as? DialogWindowProvider)?.window?.setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            )
+        }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
