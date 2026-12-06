@@ -4,6 +4,7 @@ import dev.nasawa.configlauncher.config.Card
 import dev.nasawa.configlauncher.config.Elements
 import dev.nasawa.configlauncher.model.LauncherConfig
 import dev.nasawa.configlauncher.secrets.AuthPlacement
+import dev.nasawa.configlauncher.secrets.SecretValue
 import dev.nasawa.configlauncher.widgetdata.WidgetData
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -21,6 +22,7 @@ object SourcePlan {
     private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
     fun sources(config: LauncherConfig, featureLevel: Int = Elements.FEATURE_LEVEL, approved: (elementId: String) -> Set<String> = { emptySet() },
+                secrets: ((name: String, url: String) -> SecretValue?)? = null,
                 allowed: (elementId: String) -> Boolean = { true }): List<RefreshScheduler.Source> {
         if (featureLevel < Elements.FL_FETCH) return emptyList()
         val out = ArrayList<RefreshScheduler.Source>()
@@ -42,7 +44,8 @@ object SourcePlan {
                 val auth = (so["auth"] as? JsonArray).orEmpty().mapNotNull { a ->
                     (a as? JsonObject)?.let { AuthPlacement.Auth(it.str("secret") ?: return@mapNotNull null, it.str("as") ?: return@mapNotNull null, it.str("name")) }
                 }
-                val req = SourceFetcher.SourceRequest(n, id, e.str("title")?.takeIf { it.isNotBlank() } ?: id, i, url, headers, auth, origins)
+                val req = SourceFetcher.SourceRequest(n, id, e.str("title")?.takeIf { it.isNotBlank() } ?: id, i, url, headers, auth, origins,
+                    SecretFingerprint.of(auth, url, secrets))
                 out += RefreshScheduler.Source(name, page, every, "elements[$n].data.sources[$i]", req)
             }
         }

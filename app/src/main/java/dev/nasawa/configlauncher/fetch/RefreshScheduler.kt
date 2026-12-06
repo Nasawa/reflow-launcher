@@ -61,10 +61,13 @@ class RefreshScheduler(
         val elementId: String get() = request.elementId
         val origin: String = dev.nasawa.configlauncher.config.Origins.ofUrl(request.url).orEmpty()
         internal val key: String get() = "$elementId/$name"
-        internal fun sameAs(o: Source) = page == o.page && everyMs == o.everyMs && sourcePath == o.sourcePath && request.url == o.request.url &&
-            request.headers == o.request.headers && request.auth == o.request.auth && request.approvedOrigins == o.request.approvedOrigins &&
-            request.elementIndex == o.request.elementIndex && request.sourceIndex == o.request.sourceIndex && request.widget == o.request.widget
-        /** The answer's identity: card, source name (the key) and the canonical request: url, headers, auth names and approved origins. `every` and the paths aren't part of it. */
+        /**
+         * The 60 s floor's identity: url, headers, auth, approved origins and the resolved-secret fingerprint.
+         * [elementIndex], [SourceRequest.sourceIndex], [sourcePath], [page], [everyMs] and [SourceRequest.widget] are not part of it,
+         * so a moved card or a reshuffled layout keeps the timer.
+         */
+        internal fun sameRequestIdentity(o: Source) = request.sameRequestIdentity(o.request)
+        /** The last-good answer's identity: url, headers, the auth declaration and approved origins. `every`, the paths and the resolved secret values aren't part of it. */
         internal fun sameIdentity(o: Source) = request.url == o.request.url && request.headers == o.request.headers && request.auth == o.request.auth && request.approvedOrigins == o.request.approvedOrigins
         override fun toString() = "Source($key)"
     }
@@ -128,14 +131,30 @@ class RefreshScheduler(
     /** The sentences for status.json `warnings`: a waiting or rejected secret, a failed fetch, a source held by the hourly cap. Empty once they clear. (The `every` clamp is a load warning from the validator, not from here.) */
     val warnings: StateFlow<List<String>> = _warnings
 
-    /** Replace the sources (a new file loaded). A source whose definition is unchanged keeps its timer, backoff and last answer. */
+    /**
+     * Replace the sources (a new file loaded, or a secret entered or forgotten). A source whose request identity is unchanged
+     * (url, headers, auth, approved origins and resolved secret values) keeps its timer, backoff and last answer. elementIndex
+     * and sourcePath are not part of that identity, so an index shift or a reshuffled layout never refetches early. A new url
+     * or a new secret value starts the 60 s floor over; only a declaration change (url, headers, auth, origins) drops the last good answer.
+     */
     fun setSources(list: List<Source>) {
         if (featureLevel < Elements.FL_FETCH) return
         val toStart = synchronized(lock) {
             val keep = LinkedHashMap<String, State>()
             for (s in list) {
                 val old = states[s.key]
-                val st = if (old != null && old.source.sameAs(s)) old.also { it.source = s } else State(s)
+                val st = when {
+                    old == null -> State(s)
+                    old.source.sameRequestIdentity(s) -> old.also { it.source = s }
+                    else -> State(s).also { neu ->
+                        // A new secret value (same declaration) resets the floor but the last good answer still belongs to this address.
+                        if (old.source.sameIdentity(s)) {
+                            neu.lastBody = old.lastBody
+                            neu.warnings = old.warnings
+                            old.running?.dropped = true
+                        }
+                    }
+                }
                 // A last good answer belongs to the address and the credentials it came from: a new url, headers, auth or approved origins drops it (and its time) now, so the
                 // card shows `—` until the new source answers, never the old site's data under the new name (RW-9b, Archimedes ruling 2).
                 if (old != null && !old.source.sameIdentity(s)) forget(s)

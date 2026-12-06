@@ -62,8 +62,11 @@ class RefreshSchedulerTest {
 
     companion object {
         val OPEN = Gates(started = true, screenOn = true, keyguardUp = false, covered = false, online = true, dataSaver = false, page = "home")
-        fun source(name: String = "usage", id: String = "w1", origin: String = "https://ha.example", every: Long = 15 * 60_000L, page: String = "home", n: Int = 0, i: Int = 0) =
-            Source(name, page, every, "elements[$n].data.sources[$i]", SourceRequest(n, id, id, i, "$origin/$name", emptyMap(), emptyList(), setOf(origin)))
+        fun source(name: String = "usage", id: String = "w1", origin: String = "https://ha.example", every: Long = 15 * 60_000L, page: String = "home", n: Int = 0, i: Int = 0,
+                   headers: Map<String, String> = emptyMap(), auth: List<dev.nasawa.configlauncher.secrets.AuthPlacement.Auth> = emptyList(),
+                   approved: Set<String>? = null, secrets: ByteArray = ByteArray(0), path: String? = null) =
+            Source(name, page, every, path ?: "elements[$n].data.sources[$i]",
+                SourceRequest(n, id, id, i, "$origin/$name", headers, auth, approved ?: setOf(origin), secrets))
     }
 
     // ---- inert and closed ----
@@ -579,7 +582,9 @@ class RefreshSchedulerTest {
         w.sched.setSources(listOf(source("a"), source("b", id = "w2", n = 1, origin = "https://other.example")))
         assertEquals("unchanged: no new fetch, still the last answer", 2, w.calls.size); assertEquals(setOf("w1", "w2"), w.sched.snapshots.value.keys)
         w.sched.setSources(listOf(source("a", every = 30 * min)))
-        assertEquals("an edited source is fetched again at once", 3, w.calls.size); assertEquals("a removed source's answer goes", setOf("w1"), w.sched.snapshots.value.keys)
+        assertEquals("every is not request identity: no early fetch", 2, w.calls.size); assertEquals("a removed source's answer goes", setOf("w1"), w.sched.snapshots.value.keys)
+        w.sched.setSources(listOf(source("a", every = 30 * min, origin = "https://third.example")))
+        assertEquals("a new url is fetched again at once", 3, w.calls.size)
     }
 
     @Test fun aRemovedSourcesLateAnswerIsDropped() {
@@ -641,8 +646,9 @@ class RefreshSchedulerTest {
     // ---- #369 RW-9b ruling 2: the last good answer belongs to the address and credentials it came from ----
 
     private fun edited(s: Source, url: String = s.request.url, headers: Map<String, String> = s.request.headers,
-                       auth: List<dev.nasawa.configlauncher.secrets.AuthPlacement.Auth> = s.request.auth, approved: Set<String> = s.request.approvedOrigins): Source =
-        Source(s.name, s.page, s.everyMs, s.sourcePath, SourceRequest(s.request.elementIndex, s.request.elementId, s.request.widget, s.request.sourceIndex, url, headers, auth, approved))
+                       auth: List<dev.nasawa.configlauncher.secrets.AuthPlacement.Auth> = s.request.auth, approved: Set<String> = s.request.approvedOrigins,
+                       secrets: ByteArray = s.request.secretFingerprint): Source =
+        Source(s.name, s.page, s.everyMs, s.sourcePath, SourceRequest(s.request.elementIndex, s.request.elementId, s.request.widget, s.request.sourceIndex, url, headers, auth, approved, secrets))
 
     @Test fun aNewUrlHeadersAuthOrApprovedOriginDropsTheLastGoodAnswerAndItsTimeAtOnce() {
         val base = source(every = 15 * min)
@@ -683,7 +689,7 @@ class RefreshSchedulerTest {
     }
 
     @Test fun reEnteringASecretKeepsTheLastGoodAnswerBecauseOnlyTheDeclarationIsCompared() {
-        // The identity is the auth DECLARATION (secret ref, how, header or query name). A secret's value is never in a SourceRequest, so replacing it can't change the identity.
+        // Last-good identity is the auth DECLARATION (secret ref, how, header or query name). Resolved values are not in that key, so unblock() keeps the last answer.
         val auth = { listOf(dev.nasawa.configlauncher.secrets.AuthPlacement.Auth("ha", "header", "X-Token"), dev.nasawa.configlauncher.secrets.AuthPlacement.Auth("k", "query", "key")) }
         val base = source(every = 15 * min).let { edited(it, auth = auth(), headers = mapOf("Accept" to "application/json")) }
         val w = World(); w.sched.setSources(listOf(base)); w.open(); w.ok(0)
@@ -709,6 +715,88 @@ class RefreshSchedulerTest {
         assertFalse(w.sched.neverGood.value.isEmpty())
         w.sched.setSources(listOf(edited(base, url = "https://b.example/usage", approved = setOf("https://b.example"))))
         assertTrue(w.sched.neverGood.value.isEmpty())
+    }
+
+    // ---- the 60 s floor is keyed on request identity, not Source.sameAs as a whole ----
+
+    /** Past the 5 s origin gap, still well under the 60 s floor and the source's `every`. */
+    private fun floorWorld(s: Source = source()): World {
+        val w = World(); w.sched.setSources(listOf(s)); w.open(); w.ok(0); w.advance(10_000); return w
+    }
+
+    @Test fun aMovedElementKeepsTheFloor() {
+        val w = floorWorld(source(n = 0))
+        w.sched.setSources(listOf(source(n = 5)))
+        assertEquals("elementIndex is not request identity: no early fetch", 1, w.calls.size)
+    }
+
+    @Test fun aReshuffledLayoutKeepsTheFloor() {
+        val a = source("a", id = "w1", n = 0)
+        val b = source("b", id = "w2", n = 1, origin = "https://other.example")
+        val w = World(); w.sched.setSources(listOf(a, b)); w.open(); w.ok(0); w.ok(1); w.advance(10_000)
+        w.sched.setSources(listOf(
+            source("b", id = "w2", n = 0, origin = "https://other.example"),
+            source("a", id = "w1", n = 1),
+        ))
+        assertEquals("a reshuffled layout does not refetch early", 2, w.calls.size)
+    }
+
+    @Test fun aSourcePathChangeWithTheSameRequestKeepsTheFloor() {
+        val w = floorWorld(source())
+        w.sched.setSources(listOf(source(path = "elements[9].data.sources[0]")))
+        assertEquals("sourcePath is not request identity: no early fetch", 1, w.calls.size)
+    }
+
+    @Test fun pageWidgetSourceIndexAndEveryAreNotRequestIdentity() {
+        val w = floorWorld(source(i = 0, every = 15 * min, path = "fixed"))
+        w.sched.setSources(listOf(source(i = 2, every = 30 * min, path = "fixed")))
+        assertEquals("sourceIndex and every are not request identity", 1, w.calls.size)
+        val s = source(i = 2, every = 30 * min, path = "fixed")
+        val renamed = Source(s.name, s.page, s.everyMs, s.sourcePath,
+            SourceRequest(s.request.elementIndex, s.request.elementId, "New title", s.request.sourceIndex, s.request.url, s.request.headers, s.request.auth, s.request.approvedOrigins, s.request.secretFingerprint))
+        w.sched.setSources(listOf(renamed))
+        assertEquals("widget title is not request identity", 1, w.calls.size)
+        w.sched.setSources(listOf(Source(renamed.name, "desk", renamed.everyMs, renamed.sourcePath, renamed.request)))
+        assertEquals("an off-page source is not fetched now", 1, w.calls.size)
+        w.open("desk")
+        assertEquals("page is not request identity: settling the new page does not fetch early", 1, w.calls.size)
+    }
+
+    @Test fun aNewUrlHeaderAuthOriginOrSecretResetsTheFloor() {
+        val auth = listOf(dev.nasawa.configlauncher.secrets.AuthPlacement.Auth("ha", "bearer"))
+        val base = source(headers = mapOf("X-A" to "1"), auth = auth, secrets = byteArrayOf(1, 2, 3))
+        val cases = mapOf(
+            "url" to source(origin = "https://b.example", headers = mapOf("X-A" to "1"), auth = auth, secrets = byteArrayOf(1, 2, 3)),
+            "header" to source(headers = mapOf("X-A" to "2"), auth = auth, secrets = byteArrayOf(1, 2, 3)),
+            "auth" to source(headers = mapOf("X-A" to "1"), auth = listOf(dev.nasawa.configlauncher.secrets.AuthPlacement.Auth("other", "bearer")), secrets = byteArrayOf(1, 2, 3)),
+            "origin" to source(headers = mapOf("X-A" to "1"), auth = auth, approved = setOf("https://ha.example", "https://cdn.example"), secrets = byteArrayOf(1, 2, 3)),
+            "secret" to source(headers = mapOf("X-A" to "1"), auth = auth, secrets = byteArrayOf(4, 5, 6)),
+        )
+        for ((name, next) in cases) {
+            val w = floorWorld(base)
+            val snaps = w.sched.snapshots.value
+            w.sched.setSources(listOf(next))
+            assertEquals("$name: a request-identity change fetches again at once", 2, w.calls.size)
+            if (name == "secret") {
+                assertSame("a new secret value keeps the last good answer until the new fetch ends", snaps, w.sched.snapshots.value)
+                w.ok(1)
+                assertSame("an identical body after a secret change must not republish", snaps, w.sched.snapshots.value)
+            } else assertTrue("$name: a declaration change drops the last good answer", w.sched.snapshots.value.isEmpty())
+        }
+    }
+
+    @Test fun theSameSecretFingerprintAsANewArrayKeepsTheFloor() {
+        val w = floorWorld(source(secrets = byteArrayOf(1, 2, 3)))
+        w.sched.setSources(listOf(source(secrets = byteArrayOf(1, 2, 3))))
+        assertEquals("fingerprint is compared by content, not by reference", 1, w.calls.size)
+    }
+
+    @Test fun sourceRequestToStringDoesNotIncludeTheSecretFingerprint() {
+        val a = SourceRequest(0, "w1", "w1", 0, "https://ha.example/x", emptyMap(), emptyList(), setOf("https://ha.example"), byteArrayOf(1, 2, 3))
+        val b = SourceRequest(0, "w1", "w1", 0, "https://ha.example/x", emptyMap(), emptyList(), setOf("https://ha.example"), byteArrayOf(9, 9, 9))
+        assertEquals("SourceRequest(w1[0])", a.toString())
+        assertEquals("two fingerprints must not appear in toString", a.toString(), b.toString())
+        assertFalse(a.toString().contains("1") && a.toString().contains("2") && a.toString().contains("3"))
     }
 
     // ---- no background execution ----
