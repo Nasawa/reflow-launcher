@@ -109,11 +109,13 @@ class WidgetRuntime(
     }
 
     /**
-     * #444: last size check, keyed by each widget's id and `w`×`h`. Rechecked when a placement is written (pick,
-     * resize, or an agent write), against the cell size at that moment; a later [setCell] alone keeps the result.
+     * #444: last size check, keyed per widget by `id` and that widget's own `w`×`h`. Rechecked only when *that*
+     * widget's placement is written (pick, resize, or an agent write), against the cell size at that moment. A later
+     * [setCell] alone keeps the result, and a change to another widget does not recompute this one. A result computed
+     * with no provider facts is not cached, so a later install can still flag an oversize placement.
      */
-    private var sizeCheckSig: String? = null
-    private var sizeRanges: Map<String, HostedWidgets.Range?> = emptyMap()
+    private class SizeCheck(val cells: String, val range: HostedWidgets.Range?)
+    private val sizeChecks = HashMap<String, SizeCheck>()
 
     fun tiles(c: LauncherConfig, pageId: String? = null): List<HostedWidgets.Tile> {
         val all = bindings?.all().orEmpty()
@@ -121,12 +123,21 @@ class WidgetRuntime(
             flow.hint(id) ?: BindFlow.Hint.BINDING.takeIf { flow.silentPending(id, info(pkg, cls)?.let(::target)) }
         }
         if (cellDp == null) return live
-        val sig = live.joinToString { "${it.id}:${it.placement.w}x${it.placement.h}" }
-        if (sig != sizeCheckSig) {
-            sizeRanges = live.associate { it.id to it.range }
-            sizeCheckSig = sig
+        val ids = HashSet<String>(live.size)
+        val out = ArrayList<HostedWidgets.Tile>(live.size)
+        for (t in live) {
+            ids.add(t.id)
+            val cells = "${t.placement.w}x${t.placement.h}"
+            val cached = sizeChecks[t.id]
+            val range = if (cached != null && cached.cells == cells) cached.range else {
+                val hasFacts = t.state != HostedWidgets.State.NOT_INSTALLED && t.state != HostedWidgets.State.UNSUPPORTED
+                if (hasFacts) sizeChecks[t.id] = SizeCheck(cells, t.range) else sizeChecks.remove(t.id)
+                t.range
+            }
+            out.add(if (t.range == range) t else t.copy(range = range))
         }
-        return live.map { t -> val r = sizeRanges[t.id]; if (t.range == r) t else t.copy(range = r) }
+        sizeChecks.keys.retainAll(ids)
+        return out
     }
 
     override fun states(c: LauncherConfig) = HostedWidgets.states(tiles(c))
