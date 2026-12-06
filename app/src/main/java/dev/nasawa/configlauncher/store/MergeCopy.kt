@@ -27,6 +27,15 @@ class MergeCopy(private val context: Context) {
         else -> r.getString(R.string.merge_mixed, r.getString(R.string.merge_updated), keptPart(n.kept), plural(R.plurals.merge_skipped_part, n.skipped))
     }
 
+    /**
+     * #456: [text] as one LTR run when it is the English fallback in an RTL layout, so the final period stays at the end
+     * of the line. All the merge strings sit in one resource file, so `merge_updated` says whether they were translated.
+     */
+    fun displayText(n: MergeNotice, rtl: Boolean): String {
+        val ui = dev.nasawa.configlauncher.ui.ResourceLocale
+        return ui.wrapEnglishFallback(text(n), r.getString(R.string.merge_updated), ui.englishResources(context).getString(R.string.merge_updated), rtl)
+    }
+
     /** TalkBack: the full sentence for mixed; all-kept and all-skipped announce the visible text. */
     fun spoken(n: MergeNotice): String =
         if (n.kept > 0 && n.skipped > 0)
