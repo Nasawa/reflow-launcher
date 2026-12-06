@@ -1026,7 +1026,7 @@ fun HomeScreen(vm: HomeViewModel) {
                 onDismiss = { hostedSheet = null },
                 onReconfigure = if (t.state == dev.nasawa.configlauncher.hosted.HostedWidgets.State.BOUND &&
                     widgets.info(t.pkg, t.cls)?.let(widgets::target)?.reconfigurable == true) { { hostedSheet = null; widgets.flow.reconfigure(t.id) } } else null,
-                onRemove = { hostedSheet = null; removeElement(t.id) },
+                onRemove = { hostedSheet = null; focusReturn = focusReturn?.removing(); removeElement(t.id) },
                 onResize = { hostedSheet = null; resizeFromSheet(t.id, sheetAssisted) },
                 onMove = if (sheetAssisted) { { hostedSheet = null; moveElement(t.id) } } else null)
         }
