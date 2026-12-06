@@ -137,7 +137,8 @@ class WidgetRuntime(
     fun sizes(i: AppWidgetProviderInfo): WidgetPlacement.Sizes {
         val d = density
         val (tw, th) = if (Build.VERSION.SDK_INT >= 31) i.targetCellWidth to i.targetCellHeight else 0 to 0
-        return WidgetPlacement.Sizes(i.minWidth / d, i.minHeight / d, tw, th)
+        val (mw, mh) = if (Build.VERSION.SDK_INT >= 31) i.maxResizeWidth / d to i.maxResizeHeight / d else 0f to 0f
+        return WidgetPlacement.Sizes(i.minWidth / d, i.minHeight / d, tw, th, mw, mh)
     }
 
     /** #302: [i]'s default cells on [grid] (picker and apps.json); null before the grid has a cell size. */

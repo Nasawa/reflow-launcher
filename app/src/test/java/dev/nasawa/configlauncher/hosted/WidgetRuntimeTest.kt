@@ -176,6 +176,27 @@ class WidgetRuntimeTest {
         assertEquals(State.NEEDS_SETUP, r.state())
     }
 
+    // #444 (Claw's recheck 4): a shortcuts widget with a 3×2 target but a maximum one row tall is listed, placed and
+    // written to apps.json at 3×1, and a widget placed at that size is not flagged.
+    @Test fun pickerAndAppsJsonHoldTheDefaultSizeToTheProvidersMaximum() {
+        val d = app.resources.displayMetrics.density
+        installed = listOf(AppWidgetProviderInfo().apply {
+            provider = ComponentName("com.c", "com.c.Shortcuts"); minWidth = (40 * d).toInt(); minHeight = (40 * d).toInt()
+            resizeMode = AppWidgetProviderInfo.RESIZE_BOTH; targetCellWidth = 3; targetCellHeight = 2
+            maxResizeWidth = (480 * d).toInt(); maxResizeHeight = (100 * d).toInt()
+        })
+        val r = runtime(WidgetBindings(tmp.newFolder(), FakeHost()))
+        r.refresh(); r.setCell(80f, 100f)
+        val grid = dev.nasawa.configlauncher.model.Grid(4, 5)
+        val pick = r.picks(grid).single()
+        assertEquals("3x1", "${pick.w}x${pick.h}")
+        assertEquals("""{"w":3,"h":1}""", r.appsEntries(grid)!!.single()["size"].toString())
+        val placed = dev.nasawa.configlauncher.hosted.WidgetPlacement.element("w-c", "home", 0, 0, pick.w, pick.h, "com.c", "com.c.Shortcuts")
+        val c = (dev.nasawa.configlauncher.config.ConfigCodec.decode("""{"schemaVersion":1,"grid":{"columns":4,"rows":5},"pages":[{"id":"home","items":[]}],"elements":[$placed]}""")
+            as dev.nasawa.configlauncher.config.ParseResult.Ok).config
+        assertNull("no size cue on a freshly placed widget", r.tiles(c).single().range)
+    }
+
     // #302: apps.json widgets[] sizes are exactly what the picker places on the same grid; nothing before a cell size.
     @Test fun appsJsonWidgetsMatchThePicker() {
         val d = app.resources.displayMetrics.density
