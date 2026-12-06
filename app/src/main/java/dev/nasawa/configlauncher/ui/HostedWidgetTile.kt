@@ -72,19 +72,22 @@ private fun BoxScope.SizeCue() {
 fun HostedWidgetCell(tile: HostedWidgets.Tile, runtime: WidgetRuntime?, hostWDp: Float, hostHDp: Float,
                      onLong: () -> Unit, onTap: (() -> Unit)?, modifier: Modifier = Modifier,
                      actions: List<CustomAccessibilityAction> = emptyList(),
+                     /** #442: a bound widget's Tab stop: [entry] on the view, [before] / [after] the zero-size targets either side of it. */
+                     entry: Modifier = Modifier, before: Modifier = Modifier, after: Modifier = Modifier,
                      makeView: ((android.content.Context, Int) -> LongPressHostView?)? = runtime?.let { r -> { c, i -> r.host.createView(c, i) } }) {
     val id = tile.appWidgetId
     if (tile.state == State.BOUND && id != null && makeView != null) {
         val cue = if (tile.range != null) stringResource(R.string.hosted_size_cue_a11y) else null
         val long by rememberUpdatedState(onLong)
         Box(modifier.fillMaxSize()) {
+            Box(Modifier.size(0.dp).then(before))
             key(id) {
                 AndroidView(
                     factory = { ctx ->
                         makeView(ctx, id)?.also { v -> v.onLongPress = { long() } }
                             ?: android.widget.FrameLayout(ctx).also { runtime?.viewMissing(tile.id, id) }
                     },
-                    modifier = Modifier.matchParentSize(),
+                    modifier = Modifier.matchParentSize().then(entry),
                     update = { v -> (v as? LongPressHostView)?.let {
                         it.sizeCue = cue
                         it.a11yActions = actions.map { a -> a.label to { a.action(); Unit } }
@@ -92,6 +95,7 @@ fun HostedWidgetCell(tile: HostedWidgets.Tile, runtime: WidgetRuntime?, hostWDp:
                     } },
                 )
             }
+            Box(Modifier.size(0.dp).then(after))
             if (tile.range != null) SizeCue()
         }
     } else HostedPlaceholder(tile, onLong, onTap, modifier, actions)

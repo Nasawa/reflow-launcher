@@ -142,7 +142,7 @@ fun CardTile(
     appIcon: (String, Int) -> ImageBitmap? = { _, _ -> null },
     actions: List<CustomAccessibilityAction> = emptyList(),
     /** #440: Tab order. [tabStop] on the card's own stop, [tabTail] after its last focusable. */
-    tabStop: Modifier = Modifier, tabTail: Modifier = Modifier,
+    tabStop: Modifier = Modifier, tabTail: Modifier = Modifier, tabRev: Modifier = Modifier,
 ) {
     val spec = view.spec
     val dark = currentHomeDark()
@@ -226,6 +226,8 @@ fun CardTile(
             view.announce?.let { msg -> Box(Modifier.size(1.dp).semantics { liveRegion = LiveRegionMode.Polite; contentDescription = msg }) }
             // #440: last in the card's focus order; Tab arriving here goes on to the stop after the card.
             Box(Modifier.size(0.dp).then(tabTail))
+            // #442: Shift+Tab enters the card here, then goes on to its last focusable.
+            Box(Modifier.size(0.dp).then(tabRev))
         }
     }
 }

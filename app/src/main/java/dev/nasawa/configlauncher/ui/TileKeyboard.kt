@@ -31,16 +31,31 @@ internal class TabChain(val keys: List<String>) {
     /** Where Shift+Tab goes before the first stop (the rail's `⋮`, on a rail posture). */
     var before: () -> FocusRequester? = { null }
 
+    /** #442: a card's tail (its zero-size last target) and `rev` (where Shift+Tab enters it), per card key. */
+    private val tails = mutableMapOf<String, FocusRequester>()
+    private val revs = mutableMapOf<String, FocusRequester>()
+    /** Cards whose tail and rev targets are composed. A card the renderer can't parse has neither. */
+    internal val cardEnds = mutableSetOf<String>()
+    /** Set by `rev` just before it hands focus to the tail, so the tail goes back into the card instead of on. */
+    internal val reversing = mutableSetOf<String>()
+    fun tailOf(key: String) = tails.getOrPut(key) { FocusRequester() }
+    fun revOf(key: String) = revs.getOrPut(key) { FocusRequester() }
+
     fun entry(key: String): FocusRequester? = requesters[key]
+    /**
+     * #442: where Shift+Tab lands on [key]'s stop coming from the stop after it. A card is entered at its last focusable
+     * (its Reload button, say), the reverse of the forward order stop, buttons, next; everything else at its stop.
+     */
+    fun backEntry(key: String): FocusRequester? = if (key in cardEnds) revOf(key) else requesters[key]
     val first: FocusRequester? get() = keys.firstOrNull()?.let(requesters::get)
-    val last: FocusRequester? get() = keys.lastOrNull()?.let(requesters::get)
+    val last: FocusRequester? get() = keys.lastOrNull()?.let(::backEntry)
     fun next(key: String): FocusRequester {
         val i = keys.indexOf(key).takeIf { it >= 0 } ?: return FocusRequester.Default
         return keys.getOrNull(i + 1)?.let(requesters::get) ?: after() ?: FocusRequester.Default
     }
     fun previous(key: String): FocusRequester {
         val i = keys.indexOf(key).takeIf { it >= 0 } ?: return FocusRequester.Default
-        return keys.getOrNull(i - 1)?.let(requesters::get) ?: before() ?: FocusRequester.Default
+        return keys.getOrNull(i - 1)?.let(::backEntry) ?: before() ?: FocusRequester.Default
     }
 }
 
@@ -51,6 +66,8 @@ internal class HomeTab {
     val railMenu = FocusRequester()
     /** The first top-bar button (`Apps`, or the first edit-bar button): where Tab wraps to from the end. */
     val top = FocusRequester()
+    /** The dock's last item (#442): Shift+Tab from [top] wraps back to it. */
+    val dockLast = FocusRequester()
     var rail = false
     /** The dock has an item to land on; an empty dock leaves Tab to the tree. */
     var hasDock = false
@@ -84,9 +101,17 @@ internal class HomeTab {
     fun dockItem(index: Int, count: Int): Modifier {
         var m: Modifier = Modifier
         if (index == 0) m = m.focusProperties { previous = currentPage()?.let { pages[it]?.last } ?: FocusRequester.Default }.focusRequester(dockFirst)
-        if (index == count - 1 && count > 0) m = m.focusProperties { next = top }
+        if (index == count - 1 && count > 0) m = m.focusProperties { next = top }.focusRequester(dockLast)
         return m
     }
+
+    /**
+     * #442: the first top-bar button. Tab wraps to it from the end ([dockItem]); Shift+Tab wraps back the same way,
+     * to the dock's last item (or the page's last stop when there is no dock).
+     */
+    fun topStop(): Modifier = Modifier.focusProperties {
+        previous = if (hasDock) dockLast else currentPage()?.let { pages[it]?.last } ?: FocusRequester.Default
+    }.focusRequester(top)
 }
 
 /**
@@ -112,17 +137,65 @@ internal fun Modifier.stopId(tab: HomeTab?, key: String): Modifier = if (tab == 
  * The end of a card's focus order (a zero-size target, its last child). Compose's Tab visits a card's own stop and its
  * buttons in tree order and would then continue with whatever follows the card in the tree; arriving here instead
  * hands focus to the stop after the card in the chain (or lets the tree continue when the chain ends).
+ * #442: when [tabRev] put focus here, the card is being entered backwards, so focus goes on to the card's last focusable.
  */
 @Composable
 internal fun Modifier.tabTail(chain: TabChain?, key: String): Modifier {
     if (chain?.entry(key) == null) return this
     val manager = androidx.compose.ui.platform.LocalFocusManager.current
     var arrived by remember { mutableStateOf(false) }
+    androidx.compose.runtime.DisposableEffect(chain, key) { chain.cardEnds += key; onDispose { chain.cardEnds -= key } }
     LaunchedEffect(arrived) {
         if (!arrived) return@LaunchedEffect
         arrived = false
+        if (chain.reversing.remove(key)) { manager.moveFocus(FocusDirection.Previous); return@LaunchedEffect }
         val next = chain.next(key)
         if (next === FocusRequester.Default) manager.moveFocus(FocusDirection.Next) else runCatching { next.requestFocus() }
+    }
+    return this.focusRequester(chain.tailOf(key)).onFocusChanged { if (it.isFocused) arrived = true }.focusTarget()
+}
+
+/**
+ * #442: where Shift+Tab enters a card: a zero-size target (the card's last child, after its tail). It is reached only
+ * by [TabChain.previous] of the stop after the card, never by the tree, and hands focus to the tail, which turns back
+ * into the card: Shift+Tab visits the card's last focusable first, the forward order in reverse.
+ */
+@Composable
+internal fun Modifier.tabRev(chain: TabChain?, key: String): Modifier {
+    if (chain?.entry(key) == null) return this
+    var arrived by remember { mutableStateOf(false) }
+    LaunchedEffect(arrived) {
+        if (!arrived) return@LaunchedEffect
+        arrived = false
+        chain.reversing += key
+        if (runCatching { chain.tailOf(key).requestFocus() }.getOrDefault(false).not()) chain.reversing -= key
+    }
+    return this.focusRequester(chain.revOf(key)).onFocusChanged { if (it.isFocused) arrived = true }.focusTarget()
+}
+
+/**
+ * #442: a bound hosted widget's stop. [hostedEntry] goes on the `AndroidView`: Tab from the stop before it lands on
+ * the widget's first control and Shift+Tab from the stop after it on its last (Compose passes the direction on to the
+ * view). Leaving the view by Tab or Shift+Tab reaches [hostedEdge] ([forward] after it, not forward before it), a
+ * zero-size target that sends focus to the stop after or before the widget in the chain; without it Compose would
+ * continue in tree order and flip the pager.
+ */
+internal fun Modifier.hostedEntry(chain: TabChain?, key: String): Modifier {
+    val entry = chain?.entry(key) ?: return this
+    return this.focusProperties { next = chain.next(key); previous = chain.previous(key) }.focusRequester(entry)
+}
+
+@Composable
+internal fun Modifier.hostedEdge(chain: TabChain?, key: String, forward: Boolean): Modifier {
+    if (chain?.entry(key) == null) return this
+    val manager = androidx.compose.ui.platform.LocalFocusManager.current
+    var arrived by remember { mutableStateOf(false) }
+    LaunchedEffect(arrived) {
+        if (!arrived) return@LaunchedEffect
+        arrived = false
+        val to = if (forward) chain.next(key) else chain.previous(key)
+        if (to === FocusRequester.Default) manager.moveFocus(if (forward) FocusDirection.Next else FocusDirection.Previous)
+        else runCatching { to.requestFocus() }
     }
     return this.onFocusChanged { if (it.isFocused) arrived = true }.focusTarget()
 }

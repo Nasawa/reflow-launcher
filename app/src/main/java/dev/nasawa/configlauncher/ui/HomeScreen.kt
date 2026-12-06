@@ -573,7 +573,7 @@ fun HomeScreen(vm: HomeViewModel) {
                 if (editing) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     // #182: on the wallpaper like Done, so white with the label shadow (and the scrim with Label backdrop on).
                     Box(Modifier.weight(1f)) { WallpaperText(stringResource(R.string.editing_layout), backdrop) }
-                    WallpaperTextButton({ pickerOpen = true }, backdrop, Modifier.focusRequester(homeTab.top)) { Text(stringResource(R.string.action_add_widget)) }
+                    WallpaperTextButton({ pickerOpen = true }, backdrop, homeTab.topStop()) { Text(stringResource(R.string.action_add_widget)) }
                     WallpaperTextButton(addPage, backdrop, Modifier.semantics { contentDescription = addPageSaid }) { Text(stringResource(R.string.edit_add_page)) }
                     WallpaperTextButton(leaveEdit, backdrop) { Text(stringResource(R.string.done)) }
                 } else Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -583,7 +583,7 @@ fun HomeScreen(vm: HomeViewModel) {
                     else Spacer(Modifier.weight(1f))
                     // §1.4: the Apps button is the tap path (hint "open app list"); hidden in edit mode.
                     val hint = stringResource(R.string.a11y_open_drawer_hint)
-                    WallpaperTextButton({ drawerOpen = true }, backdrop, Modifier.focusRequester(homeTab.top).semantics { onClick(label = hint) { drawerOpen = true; true } }) { Text(stringResource(R.string.apps)) }
+                    WallpaperTextButton({ drawerOpen = true }, backdrop, homeTab.topStop().semantics { onClick(label = hint) { drawerOpen = true; true } }) { Text(stringResource(R.string.apps)) }
                     Box {
                         // §17.4: a ⋮ icon by itself only gets a dot, never a number.
                         val dotSaid = stringResource(R.string.menu_dot_a11y)
@@ -793,11 +793,11 @@ fun HomeScreen(vm: HomeViewModel) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             if (editing) {
                                 // Never clip/ellipsize/hide Apps/Done — the rail grows to fit (§1.5).
-                                WallpaperTextButton(leaveEdit, backdrop, Modifier.focusRequester(homeTab.top)) {
+                                WallpaperTextButton(leaveEdit, backdrop, homeTab.topStop()) {
                                     Text(stringResource(R.string.done), maxLines = 1, softWrap = false, overflow = TextOverflow.Visible)
                                 }
                             } else {
-                                WallpaperTextButton({ drawerOpen = true }, backdrop, Modifier.focusRequester(homeTab.top).semantics { onClick(label = hint) { drawerOpen = true; true } }) {
+                                WallpaperTextButton({ drawerOpen = true }, backdrop, homeTab.topStop().semantics { onClick(label = hint) { drawerOpen = true; true } }) {
                                     Text(stringResource(R.string.apps), maxLines = 1, softWrap = false, overflow = TextOverflow.Visible)
                                 }
                             }
@@ -1292,13 +1292,12 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
     val byCell = page.items.associateBy { (it.item.x ?: 0) to (it.item.y ?: 0) }
     // #440: the Tab stops of this page in TalkBack's order (row-major by grid index); bound hosted widgets are Android views
     // and keep the view system's own focus handling, so they are not part of the chain.
-    val stopKeys = remember(page.items, tiles, live, hosted, grid.columns, runtime == null) {
+    val stopKeys = remember(page.items, tiles, live, hosted, grid.columns) {
         buildList {
             page.items.forEach { add(gridTraversalIndex(it.item.x ?: 0, it.item.y ?: 0, grid.columns) to "i:" + it.item.id) }
             tiles.forEach { add(gridTraversalIndex(it.placement.x, it.placement.y, grid.columns) to "t:" + (it.id ?: "${it.placement.x},${it.placement.y}")) }
             live.forEach { add(gridTraversalIndex(it.placement.x, it.placement.y, grid.columns) to "l:" + it.id) }
-            hosted.filter { it.state != dev.nasawa.configlauncher.hosted.HostedWidgets.State.BOUND || it.appWidgetId == null || runtime == null }
-                .forEach { add(gridTraversalIndex(it.placement.x, it.placement.y, grid.columns) to "h:" + it.id) }
+            hosted.forEach { add(gridTraversalIndex(it.placement.x, it.placement.y, grid.columns) to "h:" + it.id) }
         }.sortedBy { it.first }.map { it.second }
     }
     val chain = remember(stopKeys) { TabChain(stopKeys) }
@@ -1496,7 +1495,7 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                         view, minOf(cellWDp.value, cellHDp.value),
                         modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp)
                             .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) },
-                        tabStop = Modifier.tabStop(stops, "l:" + l.id, card = true).stopId(tab, "l:" + l.id), tabTail = Modifier.tabTail(stops, "l:" + l.id),
+                        tabStop = Modifier.tabStop(stops, "l:" + l.id, card = true).stopId(tab, "l:" + l.id), tabTail = Modifier.tabTail(stops, "l:" + l.id), tabRev = Modifier.tabRev(stops, "l:" + l.id),
                         pictures = cards.pictures,
                         onLongPress = { onWidgetLong(WidgetSheetFor(null, l)) }, onPermissions = { onPermissions(l.id) },
                         onReload = { cards.reload(l.id) }, onTap = { t, path -> cards.tap(l.id, t, path) }, appIcon = cards::appIcon,
@@ -1515,13 +1514,17 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
             LaunchedEffect(cellWDp, cellHDp) { cellReport(cellWDp.value, cellHDp.value) }
             hosted.forEach { t ->
                 val p = t.placement
+                // #442: a bound widget is a Tab stop too: the chain enters its view (see hostedEntry), not the cell.
+                val bound = t.state == dev.nasawa.configlauncher.hosted.HostedWidgets.State.BOUND && t.appWidgetId != null && runtime != null
                 val (hostW, hostH) = HomeGeometry.widgetHostSizeDp(p.w, p.h, cellWDp.value, cellHDp.value)
                 val (offX, offY) = HomeGeometry.widgetHostOffsetDp(p.w, p.h, cellWDp.value, cellHDp.value)
                 HostedWidgetCell(t, runtime, hostW, hostH, onLong = { onHostedLong(t) }, onTap = onHostedTap(t),
                     modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp)
                         .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) }
-                        .tabStop(stops, "h:" + t.id).stopId(tab, "h:" + t.id),
-                    actions = elementActions(t.id, ElementKind.APP_WIDGET))
+                        .then(if (bound) Modifier else Modifier.tabStop(stops, "h:" + t.id)).stopId(tab, "h:" + t.id),
+                    actions = elementActions(t.id, ElementKind.APP_WIDGET),
+                    entry = Modifier.hostedEntry(stops, "h:" + t.id), before = Modifier.hostedEdge(stops, "h:" + t.id, forward = false),
+                    after = Modifier.hostedEdge(stops, "h:" + t.id, forward = true))
             }
             // #303 §16.7.2: in edit mode a widget or card is dragged by its whole span (on top, so the widget's own
             // touches pause while editing); it lands only on a fully free rectangle, in one write.
