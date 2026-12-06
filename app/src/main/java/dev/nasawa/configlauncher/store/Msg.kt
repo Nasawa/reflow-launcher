@@ -1,15 +1,17 @@
 package dev.nasawa.configlauncher.store
 
-import android.content.res.Resources
+import android.content.Context
 import androidx.annotation.StringRes
 
 /**
  * A user-facing message as a string resource plus format args (docs/ux.md §10: no English in Kotlin).
- * The engine stays resource-free at runtime; the UI resolves it.
+ * The engine stays resource-free at runtime; the UI resolves it. Numbers follow the language of the resource that was
+ * used (#431), so an English fallback keeps Latin digits under an Arabic device locale.
  */
 data class Msg(@StringRes val id: Int, val args: List<Any> = emptyList()) {
     constructor(@StringRes id: Int, vararg args: Any) : this(id, args.toList())
-    fun resolve(r: Resources): String = r.getString(id, *args.toTypedArray())
+    fun resolve(context: Context): String =
+        if (args.isEmpty()) context.getString(id) else dev.nasawa.configlauncher.ui.ResourceLocale.string(context, id, *args.toTypedArray())
 }
 
 /** A reason from an exception for a message argument (never null/blank). */

@@ -261,7 +261,7 @@ fun HomeScreen(vm: HomeViewModel) {
     // §1.4: the part of the system-gesture inset not already covered by safeDrawing padding.
     val density = androidx.compose.ui.platform.LocalDensity.current
     val gestureBottomPx = (WindowInsets.systemGestures.getBottom(density) - WindowInsets.navigationBars.getBottom(density)).coerceAtLeast(0).toFloat()
-    LaunchedEffect(ui.load.notice) { ui.load.notice?.let { Toast.makeText(ctx, it.resolve(res), Toast.LENGTH_LONG).show(); vm.store.engine.consumeNotice() } }
+    LaunchedEffect(ui.load.notice) { ui.load.notice?.let { Toast.makeText(ctx, it.resolve(ctx), Toast.LENGTH_LONG).show(); vm.store.engine.consumeNotice() } }
     val toast = { msg: String -> Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show() }
     LaunchedEffect(menuOpen) { if (menuOpen) agentAction = withContext(Dispatchers.IO) { vm.store.agentDocsMenuAction() } }
     val runAgentUpdate = { confirmed: Boolean ->
@@ -272,7 +272,7 @@ fun HomeScreen(vm: HomeViewModel) {
                 AgentDocs.Update.ADDED -> Unit
                 // #262: Replace used to swallow FAILED; the toast says why and (for a hidden folder) how to fix it.
                 AgentDocs.Update.FAILED, AgentDocs.Update.FAILED_HIDDEN ->
-                    Toast.makeText(ctx, o.message()!!.resolve(res), Toast.LENGTH_LONG).show()
+                    Toast.makeText(ctx, o.message()!!.resolve(ctx), Toast.LENGTH_LONG).show()
             }
         }
         Unit
@@ -1229,7 +1229,8 @@ fun HomeScreen(vm: HomeViewModel) {
 @Composable
 private fun MergeSnackbar(n: dev.nasawa.configlauncher.store.MergeNotice, onUndo: (() -> Unit)?, onDismiss: () -> Unit) {
     val res = androidx.compose.ui.platform.LocalResources.current
-    val copy = remember(res) { dev.nasawa.configlauncher.store.MergeCopy(res) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val copy = remember(ctx) { dev.nasawa.configlauncher.store.MergeCopy(ctx) }
     val text = copy.text(n); val spoken = copy.spoken(n)
     LaunchedEffect(n) { kotlinx.coroutines.delay(dev.nasawa.configlauncher.store.MergeCopy.durationMs(n)); onDismiss() }
     Snackbar(
@@ -1263,7 +1264,7 @@ internal fun IssueBanner(issue: dev.nasawa.configlauncher.store.Issue, reconnect
         is dev.nasawa.configlauncher.store.Issue.Invalid -> localQuantity(R.plurals.b2_invalid, errors.size)
         is dev.nasawa.configlauncher.store.Issue.AccessLost -> stringResource(R.string.b3_access_lost)
         dev.nasawa.configlauncher.store.Issue.Missing -> stringResource(R.string.b4_missing)
-        is dev.nasawa.configlauncher.store.Issue.SaveFailed -> issue.title.resolve(androidx.compose.ui.platform.LocalResources.current)
+        is dev.nasawa.configlauncher.store.Issue.SaveFailed -> issue.title.resolve(androidx.compose.ui.platform.LocalContext.current)
         is dev.nasawa.configlauncher.store.Issue.TooNew -> stringResource(R.string.b7_too_new)
     }
     val c = HomeTheme.errorBanner(currentHomeDark())
