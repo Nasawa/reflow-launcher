@@ -196,7 +196,7 @@ class CardHost internal constructor(
         // #369: the card's `net.fetch` sources too, when the scheduler is live (null below FL_FETCH). A refused one says why, in a plain snackbar.
         when (engine.refetch?.invoke(id)) {
             RefreshScheduler.Reload.TooSoon -> snack = context.getString(R.string.reload_too_soon)
-            is RefreshScheduler.Reload.AtCap -> snack = context.getString(R.string.reload_hour_cap)
+            is RefreshScheduler.Reload.AtCap -> snack = ResourceLocale.stringBidi(context, R.string.reload_hour_cap, context.resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL)
             else -> {}
         }
         scope.launch {

@@ -30,7 +30,11 @@ internal fun FocusReturn.order(): List<String> =
  * neighbours (see [order]) that is still attached, for [frames] frames. Accessibility focus is only asked for while an
  * accessibility service is on; input focus (Tab, D-pad) while a keyboard or a service is in use.
  */
+/** Test hook: the [FocusReturn] a sheet-close or Remove is about to restore with. */
+internal var restoreFocusSeen: ((FocusReturn) -> Unit)? = null
+
 internal suspend fun HomeTab.restoreFocus(fr: FocusReturn, accessibility: Boolean, inputFocus: Boolean, frames: Int = FOCUS_RESTORE_FRAMES) {
+    restoreFocusSeen?.invoke(fr)
     if (fr.removed) { var n = 0; while (holder(fr.key).id >= 0 && n++ < GONE_WAIT_FRAMES) withFrameNanos { } }
     repeat(frames) {
         withFrameNanos { }

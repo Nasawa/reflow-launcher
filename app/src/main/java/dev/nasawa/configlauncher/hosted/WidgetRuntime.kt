@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import dev.nasawa.configlauncher.BuildConfig
+import dev.nasawa.configlauncher.model.Edit
 import dev.nasawa.configlauncher.model.LauncherConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -186,6 +187,19 @@ class WidgetRuntime(
      * A backstop: [defaultCells] already does this when the list is built, so a pick can never be above the maximum.
      */
     fun pickCells(p: Pick): Pair<Int, Int> = WidgetPlacement.clampToRange(p.w, p.h, facts(p.info))
+
+    /**
+     * #454: the picker's tap. The size is clamped into the provider's range in the cells known now, whatever size the
+     * list row was built at, then placed. HomeScreen's onPick goes through this so a test can pin the wiring.
+     */
+    /** Test hook: HomeScreen's picker tap must go through [placeFromPick]. */
+    var placeFromPickSeen: ((Pick) -> Unit)? = null
+
+    fun placeFromPick(c: LauncherConfig, pageId: String?, p: Pick): Edit.AddElement? {
+        placeFromPickSeen?.invoke(p)
+        val (w, h) = pickCells(p)
+        return WidgetPlacement.place(c, pageId, p.pkg, p.cls, w, h, p.label)
+    }
 
     fun picks(grid: dev.nasawa.configlauncher.model.Grid): List<Pick> = providers.mapNotNull { i ->
         val cells = defaultCells(i, grid)
