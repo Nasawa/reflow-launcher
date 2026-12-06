@@ -68,6 +68,8 @@ internal class HomeTab {
     val top = FocusRequester()
     /** The dock's last item (#442): Shift+Tab from [top] wraps back to it. */
     val dockLast = FocusRequester()
+    /** #443: the page label (the page itself, keyboard-focusable with two pages or more); the dots have a semantics id only. */
+    val pageLabel = FocusRequester()
     var rail = false
     /** The dock has an item to land on; an empty dock leaves Tab to the tree. */
     var hasDock = false
@@ -81,11 +83,26 @@ internal class HomeTab {
     /** The input-focus requester of a stop on any page that is on screen. */
     fun entry(key: String): FocusRequester? = pages.values.firstNotNullOfOrNull { it.entry(key) }
 
+    /** [key] is a stop of a page that is on screen. */
+    fun has(key: String): Boolean = pages.values.any { key in it.keys }
+
+    /** The page label, as a focus-return fallback ([PAGE]) and with its semantics id. */
+    fun pageStop(): Modifier = Modifier.focusRequester(pageLabel).semanticsId(holder(PAGE))
+
+    /** What [restoreFocus] asks for input focus for: a stop, or the page label. */
+    fun inputEntry(key: String): FocusRequester? = entry(key) ?: if (key == PAGE) pageLabel else null
+
     /** The stops around [key] on its page, nearest first: those after it, then those before it, going back. */
     fun neighbours(key: String): List<String> {
         val keys = pages.values.firstOrNull { key in it.keys }?.keys ?: return emptyList()
         val i = keys.indexOf(key)
         return keys.drop(i + 1) + keys.take(i).reversed()
+    }
+
+    companion object {
+        /** #443: fallback stops once a page has no stop left: the page label, then its dots (TalkBack only). */
+        const val PAGE = "page"
+        const val DOTS = "dots"
     }
 
     fun register(pageId: String, chain: TabChain) {
