@@ -4,6 +4,7 @@ import dev.nasawa.configlauncher.config.ConfigCodec
 import dev.nasawa.configlauncher.config.Elements
 import dev.nasawa.configlauncher.config.ParseResult
 import dev.nasawa.configlauncher.model.LauncherConfig
+import dev.nasawa.configlauncher.secrets.SecretValue
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -75,5 +76,30 @@ class SourcePlanTest {
         assertEquals(setOf(o("http://ha.example.com")), s[0].request.approvedOrigins)
         assertEquals(setOf(o("https://ha.example.com")), s[1].request.approvedOrigins)
         assertNotEquals(o("http://ha.example.com"), o("https://ha.example.com"))
+    }
+
+    // ---- resolved secret fingerprint (compared in memory; never printed) ----
+
+    @Test fun withNoLookupOrNoAuthTheFingerprintIsEmpty() {
+        val c = cfg(card("a", "home", """[{"name":"one","url":"https://ha.example.com/x","auth":[{"secret":"ha","as":"bearer"}]}]"""))
+        assertTrue(SourcePlan.sources(c, 7, both).single().request.secretFingerprint.isEmpty())
+        val plain = cfg(card("a", "home", """[{"name":"one","url":"https://ha.example.com/x"}]"""))
+        val got = SourcePlan.sources(plain, 7, both, secrets = { _, _ -> SecretValue("unused") }).single().request.secretFingerprint
+        assertTrue("a source with no auth has an empty fingerprint", got.isEmpty())
+    }
+
+    @Test fun aChangedSecretValueChangesTheFingerprintAndTheSameValueDoesNot() {
+        val c = cfg(card("a", "home", """[{"name":"one","url":"https://ha.example.com/x","auth":[{"secret":"ha","as":"bearer"}]}]"""))
+        var current = "one"
+        val lookup: (String, String) -> SecretValue? = { _, _ -> SecretValue(current) }
+        val first = SourcePlan.sources(c, 7, both, secrets = lookup).single().request.secretFingerprint
+        val again = SourcePlan.sources(c, 7, both, secrets = lookup).single().request.secretFingerprint
+        assertTrue("the same resolved value hashes the same", java.security.MessageDigest.isEqual(first, again))
+        assertFalse("each plan builds a new array", first === again)
+        current = "two"
+        val changed = SourcePlan.sources(c, 7, both, secrets = lookup).single().request.secretFingerprint
+        assertFalse("a different resolved value must not compare equal", java.security.MessageDigest.isEqual(first, changed))
+        val req = SourcePlan.sources(c, 7, both, secrets = lookup).single().request
+        assertEquals("SourceRequest(a[0])", req.toString())
     }
 }
