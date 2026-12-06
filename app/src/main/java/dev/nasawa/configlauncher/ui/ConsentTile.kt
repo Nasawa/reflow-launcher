@@ -204,7 +204,7 @@ internal class CenterKey(private val onTap: () -> Unit, private val onLong: () -
                 if (!long) { down = true; longDone = false }
                 // A flagged first down (no earlier down seen) still counts; a bare repeat with no down before it
                 // (focus arrived mid-hold) doesn't.
-                else if (!longDone && (down || n.repeatCount == 0)) { down = true; longDone = true; onLong() }
+                else if (!longDone && (down || n.repeatCount == 0)) { down = true; longDone = true; LongSource.fromKeyboard(onLong) }
             }
             android.view.KeyEvent.ACTION_UP -> { if (down && !longDone) onTap(); down = false; longDone = false }
         }
@@ -218,7 +218,7 @@ internal class CenterKey(private val onTap: () -> Unit, private val onLong: () -
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WidgetItemSheet(name: String, live: Boolean, reason: ConsentUi.Reason? = null, caption: String? = null, reload: Boolean = false, onAction: (ConsentUi.SheetAction) -> Unit, onDismiss: () -> Unit) {
+fun WidgetItemSheet(name: String, live: Boolean, reason: ConsentUi.Reason? = null, caption: String? = null, reload: Boolean = false, resize: Boolean = false, move: Boolean = false, onAction: (ConsentUi.SheetAction) -> Unit, onDismiss: () -> Unit) {
 
     MenuOpenHaptic()
     // #201 F3: same short-window rule as ItemSheet / #181 — full expand + scroll so every action is reachable.
@@ -231,13 +231,15 @@ fun WidgetItemSheet(name: String, live: Boolean, reason: ConsentUi.Reason? = nul
             Text(stringResource(R.string.widget_sheet_source_file), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             reason?.let { Text(reasonText(it), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp)) }
             Spacer(Modifier.height(12.dp))
-            ConsentUi.sheetActions(live, reload).forEach { a ->
+            ConsentUi.sheetActions(live, reload, resize, move).forEach { a ->
                 TextButton({ onAction(a) }, Modifier.fillMaxWidth()) {
                     Text(stringResource(when (a) {
                         ConsentUi.SheetAction.REVIEW -> R.string.widget_action_review
                         ConsentUi.SheetAction.PERMISSIONS -> R.string.widget_action_permissions
                         ConsentUi.SheetAction.RELOAD -> R.string.widget_action_reload
+                        ConsentUi.SheetAction.RESIZE -> R.string.menu_resize
                         ConsentUi.SheetAction.EDIT_LAYOUT -> R.string.action_edit_layout
+                        ConsentUi.SheetAction.MOVE_TO -> R.string.a11y_move_to
                         ConsentUi.SheetAction.REMOVE -> R.string.action_remove_home
                     }), Modifier.fillMaxWidth())
                 }

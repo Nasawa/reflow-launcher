@@ -132,6 +132,10 @@ fun HomeScreen(vm: HomeViewModel) {
         hostedAll.forEach { t -> dev.nasawa.configlauncher.hosted.WidgetRuntime.debug { "${t.id} ${t.state.key} ${t.pkg}/${t.cls} ${t.placement.w}x${t.placement.h}${t.range?.let { r -> " range(below=${r.below} ${r.limitW}x${r.limitH})" } ?: ""}" } }
     }
     var hostedSheet by remember { mutableStateOf<dev.nasawa.configlauncher.hosted.HostedWidgets.Tile?>(null) }
+    // #460: the sheet above was opened from a keyboard (held Enter) or with TalkBack on: it adds `Move to…`, and its `Resize` opens the stepper sheet.
+    var sheetAssisted by remember { mutableStateOf(false) }
+    val a11yManager = remember { ctx.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager }
+    val assistedOpen = { LongSource.keyboard || a11yManager.isTouchExplorationEnabled }
     val hostedScope = rememberCoroutineScope()
     // #301 NW-4: tap to set up / allow / finish setup runs the bind flow; D1 silent binds follow every change.
     val bindPending by widgets.flow.pending.collectAsStateWithLifecycle()
@@ -417,6 +421,13 @@ fun HomeScreen(vm: HomeViewModel) {
             }
         }
     }
+    /**
+     * #460 (§16.4): the item sheet's `Resize`. With a keyboard or TalkBack it opens the Width/Height stepper sheet (the
+     * `Resize…` custom action's); by touch it enters edit mode with the element selected and its handles showing.
+     */
+    fun resizeFromSheet(id: String, assisted: Boolean) {
+        if (assisted) elementResize = id to elementName(id) else { editing = true; selectedElement = id }
+    }
     // §4.1 30 s idle exit. #313 nit 1: paused while the picker or an edit sheet/dialog is up, or a handle is held;
     // closing it starts a fresh 30 s (the key changes). One timer (a stale duplicate left edit mode without saving).
     // #315 GO follow-up: also while a bind flow is running (Android's bind dialog or the widget's setup screen is up).
@@ -460,7 +471,7 @@ fun HomeScreen(vm: HomeViewModel) {
     val pager = rememberPagerById(pages.map { it.id })
     homeTab.currentPage = { pages.getOrNull(pager.currentPage)?.id }
     // #439/#443: a sheet, detail page, prompt, or Move/Resize dialog closing returns focus to the stop that opened it.
-    val focusOpen = focusReturn != null && (widgetSheet != null || detailFor != null || consentOpen != null ||
+    val focusOpen = focusReturn != null && (widgetSheet != null || hostedSheet != null || detailFor != null || consentOpen != null ||
         elementMove != null || elementResize != null || moveFor != null)
     LaunchedEffect(focusOpen) {
         val was = focusWasOpen
@@ -718,10 +729,10 @@ fun HomeScreen(vm: HomeViewModel) {
                         onTile = { t -> if (t.reason == ConsentUi.Reason.Update) updateHint = true else { focusReturn = homeTab.focusReturnFor(WidgetSheetFor(t, null).stopKey()); openPrompt(t.id ?: "") } },
                         live = ConsentUi.live(ui.load.config, consentReport, it.id),
                         cards = cards,
-                        onWidgetLong = { s -> focusReturn = homeTab.focusReturnFor(s.stopKey()); widgetSheet = s },
+                        onWidgetLong = { s -> sheetAssisted = assistedOpen(); focusReturn = homeTab.focusReturnFor(s.stopKey()); widgetSheet = s },
                         onPermissions = { id -> focusReturn = homeTab.focusReturnFor("l:$id"); detailFor = id }, windowWidthClass = widthClass, tab = homeTab,
                         hosted = hostedAll.filter { t -> t.placement.page == it.id }, runtime = widgets,
-                        onHostedLong = { t -> hostedSheet = t }, onHostedTap = ::hostedTap,
+                        onHostedLong = { t -> sheetAssisted = assistedOpen(); if (homeTab.has("h:" + t.id)) focusReturn = homeTab.focusReturnFor("h:" + t.id); hostedSheet = t }, onHostedTap = ::hostedTap,
                         onCell = { w, h -> if (widgets.setCell(w, h)) hostedScope.launch(kotlinx.coroutines.Dispatchers.IO) { vm.store.engine.appWidgetsChanged() } },
                         elementActions = elementActions, selected = selectedElement,
                         // #344: the page is the one shown at the drop (an edge hold may have turned it).
@@ -1015,7 +1026,9 @@ fun HomeScreen(vm: HomeViewModel) {
                 onDismiss = { hostedSheet = null },
                 onReconfigure = if (t.state == dev.nasawa.configlauncher.hosted.HostedWidgets.State.BOUND &&
                     widgets.info(t.pkg, t.cls)?.let(widgets::target)?.reconfigurable == true) { { hostedSheet = null; widgets.flow.reconfigure(t.id) } } else null,
-                onRemove = { hostedSheet = null; removeElement(t.id) })
+                onRemove = { hostedSheet = null; removeElement(t.id) },
+                onResize = { hostedSheet = null; resizeFromSheet(t.id, sheetAssisted) },
+                onMove = if (sheetAssisted) { { hostedSheet = null; moveElement(t.id) } } else null)
         }
         if (pickerOpen) {
             val grid = ui.load.config.effectiveGrid
@@ -1069,13 +1082,16 @@ fun HomeScreen(vm: HomeViewModel) {
             // #362: a live card's sheet is titled with its title (else its id) and captions `as of 08:38`; `Reload` when it declares ui.reload.
             val liveId = w.live?.id
             WidgetItemSheet(liveId?.let { cards.name(it) } ?: w.name, w.live != null, reason = w.tile?.takeIf { it.placement.w == 1 && it.placement.h == 1 }?.reason,
-                caption = liveId?.let { cards.asOf(it) }, reload = liveId?.let { cards.canReload(it) } == true, onAction = { a ->
+                caption = liveId?.let { cards.asOf(it) }, reload = liveId?.let { cards.canReload(it) } == true,
+                resize = (w.tile?.id ?: w.live?.id) != null, move = sheetAssisted && (w.tile?.id ?: w.live?.id) != null, onAction = { a ->
                 widgetSheet = null
                 // #439: a removed card's focus goes to a neighbour; the card is gone once the write lands.
                 if (a == ConsentUi.SheetAction.REMOVE) focusReturn = focusReturn?.removing()
                 when (a) {
                     ConsentUi.SheetAction.RELOAD -> w.live?.id?.let { cards.reload(it) }
                     ConsentUi.SheetAction.EDIT_LAYOUT -> editing = true
+                    ConsentUi.SheetAction.RESIZE -> (w.tile?.id ?: w.live?.id)?.let { resizeFromSheet(it, sheetAssisted) }
+                    ConsentUi.SheetAction.MOVE_TO -> (w.tile?.id ?: w.live?.id)?.let { moveElement(it) }
                     ConsentUi.SheetAction.REMOVE -> (w.tile?.id ?: w.live?.id)?.let(::removeElement)
                     ConsentUi.SheetAction.PERMISSIONS -> detailFor = w.live?.id
                     ConsentUi.SheetAction.REVIEW -> w.tile?.let { t -> if (t.reason == ConsentUi.Reason.Update) updateHint = true else openPrompt(t.id ?: "") }

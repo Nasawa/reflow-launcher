@@ -15,17 +15,21 @@ import kotlin.math.abs
 @android.annotation.SuppressLint("ClickableViewAccessibility")   // taps belong to the widget's own views; ours is the long-press only
 open class LongPressHostView(context: Context) : AppWidgetHostView(context) {
     var onLongPress: (() -> Unit)? = null
+    /** #460: true while [onLongPress] runs for a keyboard or accessibility long-click, false for the touch timer. */
+    var assistedLong = false
+        private set
 
     init {
         // TalkBack / Switch Access: the long-press action opens the same sheet.
-        setOnLongClickListener { onLongPress?.invoke(); onLongPress != null }
+        // A non-touch long-click (held Enter on the focused view, TalkBack, Switch Access): #460 marks it so the sheet gets Move / Resize steppers.
+        setOnLongClickListener { assistedLong = true; onLongPress?.invoke(); onLongPress != null }
     }
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
     private var downY = 0f
     private var fired = false
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val check = Runnable { fired = true; onLongPress?.invoke() }
+    private val check = Runnable { fired = true; assistedLong = false; onLongPress?.invoke() }
 
     /** For tests: the timeout used (the system long-press timeout). */
     /** ux.md §16.5 (#309 review nit 1): appended to what TalkBack reads, e.g. `, size may be wrong`; null = none. */
