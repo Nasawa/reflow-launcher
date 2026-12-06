@@ -7,6 +7,7 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import dev.nasawa.configlauncher.R
@@ -159,6 +160,23 @@ class ReviewBidiTest {
      * #456 follow-up (Grace's #462 nit 4): remaining sentence-final English fallbacks, isolated the same way.
      * The copy is unchanged; only an LRI…PDI wrap is added in an RTL layout.
      */
+
+    @Test fun theSiteRemovedSnackbarIsOneLtrRunInRtl() {
+        val doc = """{"schemaVersion":1,"grid":{"columns":4,"rows":6},"pages":[{"id":"home","items":[]}],"elements":[
+            {"id":"w-1","type":"card","requires":4,"page":"home","x":0,"y":0,"w":2,"h":2,"title":"Weather",
+             "capabilities":[{"kind":"data.file"},{"kind":"ui.openUrl"}],"layouts":{"2x2":[{"type":"text","text":"hi"}]}}]}"""
+        val c = cfg(doc)
+        val s = ConsentStore(tmp.newFolder()); s.settle(c); s.allow("w-1", s.report(c).single().lines, c)
+        s.alwaysAllow("w-1", "https://news.example.org")
+        val d = ConsentUi.detail(c, s.report(c).single(), s.entry("w-1"))!!
+        var said: String? = null
+        rule.setContent { MaterialTheme { DetailScreen(d, { it }, onTurnOff = { null }, onAllow = {}, onForget = {}, onRemoveSite = { null },
+            onDismiss = {}, snack = null, onSnack = { said = it.text }, onUndo = {}) } }
+        val host = ConsentUi.host("https://news.example.org")
+        rule.onNodeWithContentDescription(ctx.getString(R.string.detail_site_remove_a11y, host)).performClick()
+        rule.runOnIdle { assertEquals(lri(ctx.getString(R.string.site_removed_snack, host)), said) }
+    }
+
     @Test fun theRemainingSentenceFinalEnglishFallbacksAreIsolatedInRtl() {
         val cases = listOf(
             R.string.removed_element to arrayOf<Any>("Clock"),

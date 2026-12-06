@@ -192,7 +192,11 @@ class WidgetRuntime(
      * #454: the picker's tap. The size is clamped into the provider's range in the cells known now, whatever size the
      * list row was built at, then placed. HomeScreen's onPick goes through this so a test can pin the wiring.
      */
+    /** Test hook: HomeScreen's picker tap must go through [placeFromPick]. */
+    var placeFromPickSeen: ((Pick) -> Unit)? = null
+
     fun placeFromPick(c: LauncherConfig, pageId: String?, p: Pick): Edit.AddElement? {
+        placeFromPickSeen?.invoke(p)
         val (w, h) = pickCells(p)
         return WidgetPlacement.place(c, pageId, p.pkg, p.cls, w, h, p.label)
     }

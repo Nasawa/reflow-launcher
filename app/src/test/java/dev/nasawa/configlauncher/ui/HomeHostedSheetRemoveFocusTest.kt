@@ -23,6 +23,7 @@ import dev.nasawa.configlauncher.R
 import dev.nasawa.configlauncher.hosted.LongPressHostView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -84,7 +85,11 @@ class HomeHostedSheetRemoveFocusTest {
         compose.waitForIdle()
     }
 
+    @After fun clearRestoreHook() { restoreFocusSeen = null }
+
     @Test fun removingAWidgetFromItsSheetLandsOnThePreviousStop() {
+        val seen = mutableListOf<FocusReturn>()
+        restoreFocusSeen = { seen += it }
         addControls()
         var n = 0
         while (focused() != "B1") {
@@ -106,5 +111,10 @@ class HomeHostedSheetRemoveFocusTest {
         repeat(FOCUS_RESTORE_FRAMES + 4) { compose.mainClock.advanceTimeByFrame() }
         // Last stop on the page; #443 neighbours are next-first, then the ones before — AppC, not the dock.
         assertEquals("AppC", focused())
+        // Once the host is gone, order() without removed=true already starts at AppC. Pin the mark itself.
+        assertTrue(
+            "Remove must mark the hosted stop .removing() (key=${seen.map { it.key + "=" + it.removed }})",
+            seen.any { it.key == "h:w-gal" && it.removed },
+        )
     }
 }
