@@ -195,7 +195,7 @@ Scope: home long-press `Widgets` (+ edit-mode `+ Widget`) → picker per ux §16
 size chip). Placing at the first free rectangle takes one `AddElement` write, then the NW-4 (#301) flow. `apps.json`
 `widgets[]` per §2.4.
 Acceptance: picking a provider writes exactly one element with provider/page/x/y/w/h and default size from
-`targetCell*` (else rounded `minWidth/minHeight`). No room on a page → next page → new page (cap 20). `apps.json`
+`targetCell*` (API 31+, else `minWidth/minHeight` rounded to cells), clamped into the provider's `[minResize, maxResize]` at the current cell size (the minimum wins on a conflict; the provider's maximum is never raised; ux §16.4). No room on a page → next page → new page (cap 20). `apps.json`
 sizes match what the picker would place.
 Grace: emulator plus unit tests for size-to-cells and free-rectangle search on the screen-matrix grids. **R** (Christopher, via
 Grok Bot): open the picker on a test phone with ~50 providers (scroll performance, preview images) and add 3 widgets end to end.

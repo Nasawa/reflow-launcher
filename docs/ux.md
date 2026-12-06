@@ -419,6 +419,18 @@ side the rail is on. D-pad: from a grid cell next to the rail, the arrow toward 
 from a rail slot, the opposite arrow goes back to the nearest row's end cell. Side margins and the empty half of a
 half-folded screen take no focus.
 
+**One row-major pass (#429, #433, #437).** On a page, cards, folders and icons share one row-major pass (a cell's `x` is its place in the row; in RTL column 0 is the reading start on the right), the page dots follow, and the **dock comes last**. The top bar (and the rail head) is read before all of it. A card is one entry in that pass, and its parts stay with it: the card stop, then its metrics and other content, then its actions, then its stale line. They are never read after the dock.
+
+**Keyboard Tab (#440, #441).** Tab and Shift+Tab follow the same order, with the dock last. The last dock item wraps to the first top-bar button (`Apps`, or `Add widget` in the edit bar, or the rail's `Apps` / `Done`); with no dock the last grid stop wraps there. On the rail the order is dock → `Apps` or `⋮` → grid. Icons, folders and dock items are focusable with a focus ring; Enter, numpad Enter or D-pad centre launches, and a held press opens the long-press sheet. A card is one entry: Tab lands on its stop, walks its inner buttons in tree order, then goes to the next stop.
+
+**Hosted widgets and the page label (#447, open when this was written; the text follows the PR).** Every hosted widget is a Tab stop: a bound widget is entered at its first control going forward and at its last control going backwards, and leaving it by either edge goes to the next or previous stop on the same page, so Tab never flips the pager. A card is entered at its last stop going backwards and walks its buttons back. The page label and the page dots are stops (label before the grid, dots after it). Shift+Tab from the first top-bar button, `Apps`, wraps to the last dock item. Until #447 merges, bound widgets are left out of the Tab chain and Shift+Tab enters a card at its own stop.
+
+**Focus after a surface closes (#439; Move, Resize and the fallbacks are #447).** When a card or item sheet, its `Permissions` page, the consent prompt, `Move to…`, `Resize…` or `Remove` closes, focus goes back to the stop that opened it, for TalkBack (accessibility focus) and for the keyboard (input focus), however it closed (Back, the scrim, an action). **Cancel** returns to the opener. If that stop is gone (removed, or moved to another page), focus goes to **the next stop in row-major order, else the previous stop, else the page label, else the page dots (TalkBack only), else the top bar**, never to the top of the home screen by default. Not yet covered: after a dock-item removal, a Resize confirm and a failed Remove (#449).
+
+**Removing an icon or folder (#447, #445).** Like a card (§16.7.1), an app icon or folder shows the polite `Removed "…" from home.` / `Removed folder "…" from home.` snackbar with `Undo` (`removed_element`, `removed_folder`, `merge_undo`), and Undo restores it with the focus rule above. Dock items have no Undo.
+
+**Review sentence in RTL (#447, #446).** The English review chip sentence, the empty review line and the review section headings are wrapped in an LRI…PDI isolate when the layout is RTL and the string is the English fallback, so the period and the number stay in place. A real translation is left alone, and an LTR layout is untouched.
+
 **RTL.** Everything mirrors: column `x = 0` is the start column (on the right), a bottom dock runs `dock[0]` at the start,
 the rail is on the left, and book posture uses the right half. The rail's top-to-bottom order and the file don't change.
 Centring and the cap are symmetric.
@@ -1486,8 +1498,7 @@ or the user has dismissed this explanation for that package.
   Christopher's keep-it-simple). Dropping onto an occupied cell is refused.
 - **Min/max:** handles won't cross the provider's min/max cells (derived at runtime). Which handles show depends only
   on the provider's `resizeMode` and that range, never on the current size, so a widget shrunk to 1 row can grow
-  again. The provider's own default size is always inside the range (like Launcher3), even when its `maxResize*`
-  rounds down to fewer of this phone's cells. The file can still hold an out-of-range size from an agent (§16.5).
+  again. **The picker's default size** is `targetCellWidth/Height` (Android 12+, API 31) else the size from `minWidth` / `minHeight` (rounded to cells as before), then **clamped into the provider's `[minResize, maxResize]` range at the current cell size**. If the minimum and the maximum conflict, **the minimum wins**; the provider's maximum is **never raised** to fit the default (so a provider that asks for two rows but allows one row is placed at one row). Limits are checked **only at pick and at a user `Resize`**, against the cell size at that moment. **A placement is never rewritten after the cell size changes** (rotation, font scale, a fold), and the status check does not warn about it. `Resize` may shrink an oversize placement but can't grow it past the current maximum. The file can still hold an out-of-range size from an agent (§16.5).
 - **Corners:** on Android 12+ the hosted view is clipped to `system_app_widget_background_radius` around the widget's
   background (Launcher3's rule); a widget that rounds its own `@android:id/background` keeps its shape.
 - **TalkBack:** custom action `Resize…` opens a sheet with Width and Height steppers (current, min, max shown as
@@ -1498,7 +1509,7 @@ or the user has dismissed this explanation for that package.
 Warning only is not enough on the home screen. **Also a visual cue:** a 2 dp amber outline around the live widget (or
 placeholder) and a small ▲ badge at the top-end corner. TalkBack appends `, size may be wrong`. The error sheet's
 Warnings section and `status.json` carry the path message (same style as §15.1), e.g.
-`elements[3]: size 1×1 is below the provider's minimum 2×1. Shown at 1×1 anyway.` No auto-resize, no banner.
+`elements[3]: size 1×1 is below the provider's minimum 2×1. Shown at 1×1 anyway.` No auto-resize, no banner. A cell-size change alone (rotation, font scale, a fold) never rewrites a placement and is not a reason for this warning (§16.4).
 
 ### 16.6 Text and clock in the picker (Q-W6)
 - Appear under `Reflow Launcher` in the picker (§16.1). Defaults: `text` → `{page}` at 2×1; `clock` → `{time}` at 2×1.
@@ -1921,9 +1932,13 @@ Widget detail (from the review list, or item sheet → `Review` / `Permissions`)
 ### 17.7 Accessibility (adds to §12)
 - **Consent tile:** one node: `<Title>, widget, needs your OK. Double-tap to review.` Custom actions `Review`, `Resize…` (§16.4), `Move to…`,
   `Remove from home`.
-- **Live widget:** the root node reads `<Title>, widget` followed by its children in reading order. Each primitive has a
+- **Live widget:** one traversal group: the card stop reads `<Title>, widget`, then the content region (one merged stop, in reading order), then the actions, then the stale line. Each primitive has a
   spoken form (§17.9). Custom actions: `Permissions`, `Resize…` (§16.4),
   `Move to…`, `Remove from home`.
+- **Card speech.** A drawn `—` (a missing value) is spoken `no value` (`card_no_value_a11y`), wrapped in commas when text follows (`updated, no value, ago`) and with one comma before it when it comes last (`Used, no value`); punctuation already next to the dash is kept (`CPU, —` reads `CPU, no value`). A truncated list that isn't tappable speaks only the rows that are drawn, then `card_more_a11y`; rows that aren't drawn are not spoken. A `button` reads its label alone and `Role.Button` adds the role (`Reload data, Button`); a `ui.reload` button says `Reload data` whatever its drawn label. An icon-only open-link control reads `Open <host>`, else `Open link`. A button inside a plain (non-tappable) row is its own stop, not swallowed by the row. The stale header row and the corner ▲ are plain stops (`stale, as of 08:38`, or `stale`), **not controls**: no "double-tap to activate", and long-press stays on the card.
+- **Digits and RTL.** `%d` phrases follow the locale of the **resolved resource**, not the device's: an English fallback keeps Latin digits on an Arabic device, and a real translation formats in its own locale (this covers `card_list_items`, `card_more_a11y`, `card_percent_a11y`, the page and move/resize steppers, the review headings and counts). In an RTL layout the English `+%1$d more` is wrapped in an LTR isolate so it reads `+3 more`; a translated string sets its own order and isn't wrapped. At draw time only, a value that starts with `-` and a digit or `.` gets an LRM so RTL doesn't draw `53.6-` (reflow-widgets.md §4.3).
+- **Permissions and sheets.** The secret field is an Edit box (password, hidden) named by the single visible label (`secret_field`). Allow announces `Allowed` (`detail_status_allowed`, as a live region and an announcement). The Permissions action buttons (`Enter`, `Replace`, `Send unencrypted…`, `Forget secret`, `Remove site`, `Forget approval`) speak only their a11y strings, not the visible label as well; the leading `· ` on a detail line is visual only. List-page rows include the card's hosts and each secret's state (a saved secret says nothing). After `Forget secret`, confirm or Cancel, focus returns to that secret row, not to `Back`.
+- **Top bar and chrome.** A title-bar slot is spoken once (a clock isn't read twice). The home overflow `⋮` is `More options` (`drawer_menu`; the review dot stays `menu_dot_a11y`), and full-screen Back is `Back` (`back_a11y`). The top bar and title bar are read before the cards.
 - **Prompt:** focus starts on the title. The capability lines are a list (`List, 3 items`), and `New:` is read as `new,`.
   The combination line comes last before the buttons. `Allow` is not the initial focus.
 - **Link confirm sheet:** pane title `Open <host>?`; focus order title → `From "…"` → full URL (read whole, not
@@ -1998,7 +2013,7 @@ glyph for warn ▲ and error ■.
 | `list` | Rows from a data array: leading dot/icon, primary text, trailing caption (`down`). `maxItems` or `auto` (as many as fit) | `auto` shows what fits plus `+2 more` | Empty → `emptyText` (default `Nothing to show`) | `Unhealthy monitors, list, 1 item. Label Printer, down` |
 | `icon` | Material symbol or app icon, `icon`/`icon.l` | Dropped by priority | — | Its `label`, or skipped if decorative |
 | `progress` | Bar (or ring at 1×1), or `style: "ticks"` with optional `count` 10–120. `max` (default 1) lets `value` be `79` with `max: 100`. Optional `segments` (2–20), `thresholds`, `by` (`value`/`position`), `color` | Label drops before the bar | `—` and an empty track | `ctx, 18 percent` |
-| `button` | Label + optional `icon` (Material symbol name), runs a declared action (`ui.openApp` / `ui.openUrl` / `ui.openDrawer` / `ui.reload`; Act kinds later). Optional `color` | Icon-only at compact, label kept in TalkBack | Action not allowed → hidden, never greyed-and-tappable | `<Label>, button` |
+| `button` | Label + optional `icon` (Material symbol name), runs a declared action (`ui.openApp` / `ui.openUrl` / `ui.openDrawer` / `ui.reload`; Act kinds later). Optional `color` | Icon-only at compact, label kept in TalkBack | Action not allowed → hidden, never greyed-and-tappable | `<Label>, Button` (the label alone; `Role.Button` speaks the role; `ui.reload` reads `Reload data, Button`) |
 
 **Card chrome (automatic, always drawn; agent review #4).** Every config widget gets a header row with the title (`title` role)
 and its source: `as of 08:38` (caption) when the data has `updatedAt`, otherwise a 12 dp `dashboard` glyph that marks it as
@@ -2062,7 +2077,7 @@ right away instead of waiting for the next poll. It doesn't ask the agent for ne
   reload. Reload never resets the stale clock, because only a new `updatedAt` does that.
 - **Rate:** one re-read per widget every 2 s at most (the §5 poll interval). Extra taps in that window do nothing. A
   missing or unreadable file follows the data states above (last values kept, ▲, `status.json` warning).
-- TalkBack: the button reads `<Label>, button`. A tile with a reload tap adds the custom action `Reload data`.
+- TalkBack: the button reads its label, then the role: `<Label>, Button` (a `ui.reload` button reads `Reload data, Button`). A tile with a reload tap adds the custom action `Reload data`.
 
 ### 17.10 Phone → tablet (and any span change)
 The same `launcher.json` syncs to a tablet. Cells are bigger there, up to the §1.5 cap (144 dp wide, 1.25 : 1), and the grid is the file's (Q-D4, Q-L1).
@@ -2327,14 +2342,22 @@ to expand. Each http entry stays in full and gets its own note line under the li
 | `warn_cert_changed` | `%1$s: the certificate for %2$s changed. Fetching from it is paused until someone approves the new certificate on this phone; the last good data is shown as stale.` | 1 = path, 2 = origin | S5 |
 | `warn_fetch_every_clamped` | `%1$s.every: is under 1 minute, so it's set to 1 minute. Use 1 minute or longer.` | 1 = path (`elements[N].data.sources[I]`) | M2. Load warning, not an error (`validate.py` prints it as a warning); the scheduler uses `PT1M`. Pragma's copy |
 | `FetchWarnings.budgetReached` | `%1$s: "%2$s" was asked for data 60 times in the last hour, so fetching from it pauses until the oldest of those is an hour old. Use a longer every on the sources that fetch from this site.` | 1 = path (`elements[N].data.sources[I]`), 2 = origin | M2. Pragma's copy. The 60 per hour cap is a rolling window of the last 60 minutes, per origin |
-| `FetchWarnings.NotObject` (array root) | `%1$s: the answer from "%2$s" was a JSON array, but Reflow reads only a JSON object, so the last good data is kept. Point the source at an endpoint that returns a JSON object.` | 1 = path (`elements[N].data.sources[I]`), 2 = origin | M2. Pragma's copy. A failed fetch; last good is kept (reflow-widgets.md §5, RW-9b) |
-| `FetchWarnings.NotObject` (any other non-object root: string, number, `true`, `false`, `null`) | `%1$s: the answer from "%2$s" wasn't a JSON object, so the last good data is kept. Point the source at an endpoint that returns a JSON object.` | same | M2. Pragma's copy. The array-root row keeps its own sentence |
-| `FetchWarnings.NotJson` | `%1$s: the answer from "%2$s" wasn't valid JSON, so the last good data is kept. Point the source at an endpoint that returns a JSON object.` | same | M2. Pragma's copy. A failed fetch; last good is kept |
+| `FetchWarnings.NotObject` (array root) | `%1$s: the answer from "%2$s" was a JSON array, but Reflow reads only a JSON object, so the last good data is kept. Point the source at an endpoint that returns a JSON object.` | 1 = path (`elements[N].data.sources[I]`), 2 = origin | M2. Pragma's copy. A failed fetch; last good is kept (reflow-widgets.md §5, RW-9b). With no last-good snapshot the tail swaps (see the paragraph after this table) |
+| `FetchWarnings.NotObject` (any other non-object root: string, number, `true`, `false`, `null`) | `%1$s: the answer from "%2$s" wasn't a JSON object, so the last good data is kept. Point the source at an endpoint that returns a JSON object.` | same | M2. Pragma's copy. The array-root row keeps its own sentence. The tail swaps with no snapshot |
+| `FetchWarnings.NotJson` | `%1$s: the answer from "%2$s" wasn't valid JSON, so the last good data is kept. Point the source at an endpoint that returns a JSON object.` | same | M2. Pragma's copy. A failed fetch; last good is kept, or the swapped tail with no snapshot |
+| `FetchWarnings.tlsFailed` | `%1$s: couldn't connect securely to "%2$s", so the last good data is kept. Check that the site's certificate is valid and trusted by Android.` | 1 = path, 2 = origin as shown | M2. Pragma's copy (#418 tail swap) |
+| `FetchWarnings.Status` | `%1$s: "%2$s" answered with HTTP %3$d, so the last good data is kept. Check the source address and that the server is working.` | 3 = status code | M2. Same swap |
+| `FetchWarnings.TooLarge` | `%1$s: the answer from "%2$s" was over 128 KB, so the last good data is kept. Use an endpoint that returns less data.` | same | M2. Same swap |
+| `FetchWarnings.Encoded` | `%1$s: the answer from "%2$s" used an encoding Reflow doesn't read, so the last good data is kept. Use an endpoint that returns uncompressed JSON.` | same | M2. Same swap |
+| `FetchWarnings.Broken` | `%1$s: the answer from "%2$s" was broken or cut off, so the last good data is kept. Check that the address is an HTTP endpoint and that the server is working.` | same | M2. Same swap |
+| `FetchWarnings.Timeout` | `%1$s: "%2$s" didn't answer within 10 seconds, so the last good data is kept. Check that the server is running and reachable.` | same | M2. Same swap |
 | `reload_hour_cap` | `Refresh limit reached. Try again later.` | none | M2. Pragma's copy. Snackbar for a manual refresh refused at the cap; the too-soon refusal wins when both apply |
 | `warn_tap_scheme` | `%1$s: the tap link uses "%2$s:", which widgets can't open, so the tap was ignored. Use https or http.` | 1 = path, 2 = scheme | S3 |
 | `warn_tap_host` | `%1$s: the tap link "%2$s" isn't a valid web address, so the tap was ignored.` | 1 = path, 2 = resolved value | S3 |
 | `warn_tap_userinfo` | `%1$s: the tap link has a user name or password in it, so the tap was ignored.` | 1 = path | S3 |
 | `warn_tap_empty` | `%1$s: the tap link %2$s has no value, so the tap was ignored.` | 1 = path, 2 = template | S3 |
+
+**The no-last-good tail (#418).** In the nine failed-fetch sentences above (`tlsFailed`, `Status`, `TooLarge`, `NotJson`, `NotObject` for an array, `NotObject` for any other non-object root, `Encoded`, `Broken`, `Timeout`), the closing clause `so the last good data is kept.` becomes `and there's no last good data yet, so values show — and progress bars stay empty until a fetch works.` when no last-good snapshot is in memory (a first failure, including the first failure after a restart). Nothing else in the sentence changes, including the final "what to do" sentence. The "nothing was sent" sentences (an unapproved origin, a request that couldn't be built) and the redirect sentences (`wasn't followed`) never change. The scheduler decides from the in-memory snapshot when the fetch finishes; it is the same idea as the unreadable data file with no last good values (`warn_data_unreadable_empty`).
 
 The `consent` map's `state` values (`needsApproval`, `needsApprovalAgain`, `off`, `allowed`) are keys, not copy. The
 map shape and the names `warn_consent_pending`, `warn_consent_again`, `warn_consent_off` and `warn_data_missing` are
@@ -2358,7 +2381,7 @@ field and the bare `ui.openUrl` are confirmed by Archimedes in [#146](https://gi
 | `secret_need` | `This widget needs the secret "%1$s" for %2$s.` | 1 = secret name, 2 = origin | R · M2 | Allow sheet, one block per listed secret |
 | `secret_stays` | `The value stays on this phone. It isn't written to your layout file.` | — | R · M2 | Under `secret_need` |
 | `secret_field` | `Value for "%1$s"` | 1 = secret name | R · M2 | Password field label |
-| `secret_field_a11y` | `Value for %1$s, password field, hidden` | 1 = secret name | A · M2 | TalkBack for the field |
+| `secret_field_a11y` | `Value for %1$s, password field, hidden` | 1 = secret name | A · M2 | Kept in `strings.xml` but **not set on the field**: TalkBack names the field by the one visible `secret_field` label and says `Edit box`, `password` and `hidden` from the field's own role (#422, #427) |
 | `secret_enter_title` | `Enter "%1$s"` | 1 = secret name | R · M2 | Re-enter sheet title (missing or rejected) |
 | `secret_enter_for` | `For %1$s, used by "%2$s".` | 1 = origin, 2 = widget title or element id | R · M2 | Line under the title |
 | `secret_enter_missing` | `"%1$s" needs this secret on this phone before it can update.` | 1 = widget title or element id | R · M2 | Body when no value is stored |
@@ -2383,9 +2406,9 @@ field and the bare `ui.openUrl` are confirmed by Archimedes in [#146](https://gi
 | `secret_forget_body_http` | `You'll also be asked again before it's sent unencrypted.` | — | R · M2 | Appended to the body for an http origin |
 | `forget_confirm` / `forget_cancel` | `Forget` / `Cancel` (reused) | — | R · M2 | Buttons; `Cancel` has initial focus |
 | `secret_forget_snack` | `Secret forgotten.` | — | R · M2 | Snackbar, 4 s, no Undo, no History row |
-| `card_secret_missing` | `Needs a secret` | — | R · M2 | Live card, in the `as of` slot; last-good data stays, stale |
-| `card_secret_rejected` | `Secret rejected` | — | R · M2 | Same |
-| `card_http_waiting` | `Waiting for your OK` | — | R · M2 | Same |
+| `card_secret_missing` | `Needs a secret` | — | R · M2 | Live card, in the `as of` slot; last-good data stays, stale. A 1-row card draws no status line: the stale corner ▲ is the signal, and TalkBack speaks this text from the corner |
+| `card_secret_rejected` | `Secret rejected` | — | R · M2 | Same, including the 1-row corner (via TalkBack) |
+| `card_http_waiting` | `Waiting for your OK` | — | R · M2 | Same, including the 1-row corner (via TalkBack) |
 | `pin_title` | `Trust this certificate?` | — | R · M2 | First-pin sheet title (RW-11) |
 | `pin_body` | `%1$s uses a certificate Android doesn't trust. Check that this fingerprint matches your server before you trust it.` | 1 = origin | R · M2 | First-pin body |
 | `pin_sha_label` | `SHA-256` | — | R · M2 | Label above the fingerprint |
@@ -2439,14 +2462,17 @@ New strings (R = `strings.xml`, A = TalkBack only; Pragma #377):
 | `reload_action_a11y` / `widget_action_reload` | `Reload data` | A custom action · R sheet row (shown only when the card declares `ui.reload`) |
 | `tap_link_blocked` / `tap_link_empty` | the §17.13 snackbar copy | R · refused link |
 | `open_confirm_title` / `_from` / `_url_a11y` / `_always` / `_open` / `_cancel` | `Open %1$s?` / `From "%1$s"` / `Address: %1$s` / `Always allow %1$s` / `Open` / `Cancel` | R · link confirm sheet |
-| `card_button_a11y` | `%1$s, button` | A |
+| `card_button_a11y` | `%1$s` | A · the label alone: `Role.Button` speaks the role, so TalkBack says `Reload data, Button`, never `…, button, Button`. A `ui.reload` button uses `reload_action_a11y` (`Reload data`), not its drawn label (#433) |
+| `link_open_a11y` / `link_open_fallback_a11y` | `Open %1$s` / `Open link` | A · the icon-only open-link control. `%1$s` is the link's host in canonical form (punycode, lower case, no scheme, path or query), e.g. `Open metrics.example.com`; `Open link` when no host can be shown (#433) |
+| `card_no_value_a11y` | `no value` | A · speaks a drawn `—` (§17.7); the commas are added in the spoken assembly, not in the string (#425) |
+| `back_a11y` | `Back` | A · full-screen Back (Permissions and widget detail); replaces the spoken `Leftwards arrow` (#426) |
 | `card_list_a11y` / `_unlabelled`, `card_list_items` | `%1$s, list, %2$s` / `List, %1$s` / `1 item`, `%d items` | A (the §17.9 table's `Unhealthy monitors, list, 1 item.` pattern) |
 | `card_percent_a11y` / `_unlabelled` | `%1$s, %2$d percent` / `%1$d percent` | A (the §17.9 table's `ctx, 18 percent` pattern) |
-| `card_more` / `card_list_empty` | `+%1$d more` / `Nothing to show` | R (§17.9 table) |
-| `card_more_a11y` | one `%d more item`, other `%d more items` | A plurals; `Words.more()` / `EnglishWords` return this form |
+| `card_more` / `card_list_empty` | `+%1$d more` / `Nothing to show` | R (§17.9 table). In an RTL layout the English `+%1$d more` is wrapped in an LTR isolate so it reads `+3 more` (§17.7 digits and RTL; #433) |
+| `card_more_a11y` | one `%d more item`, other `%d more items` | A plurals; `Words.more()` / `EnglishWords` return this form. A truncated list speaks only its drawn rows, then this phrase (§17.7) |
 | `card_hidden_a11y` | `%1$s, not shown` | A; `%1$s` is the label, not the button form. Dropped tappable nodes are joined onto the content region with `. ` (e.g. `All monitors are up. Open blog, not shown`) |
 
-TalkBack keeps the title and the summary as separate nodes: the root is `card_a11y` (`%1$s, widget`), then the content region is the `summary` when it is set (otherwise the nodes in order), then `stale, as of 08:38` (or `stale`) on the header or the corner marker. They are not joined into one string.
+TalkBack keeps the title and the summary as separate nodes, inside one traversal group per card: the card stop is `card_a11y` (`%1$s, widget`; index 0), then the content region (index 1: a **merged** stop that speaks the `summary` when it is set, otherwise its nodes in order), then the card's actions (index 1.5: `Reload data`, tappable icons), then `stale, as of 08:38` (or `stale`) on the header row or the corner marker (index 2). They are not joined into one string, and none of them is read at the top of the page or after the dock (#419, #420, #435).
 
 
 ## Open questions for Christopher
