@@ -107,6 +107,7 @@ fun HomeScreen(vm: HomeViewModel) {
     // ux.md §4.1 edit mode: entered from `Edit layout` or a drag; left on Done, Back, Home or 30 s idle.
     var editing by remember { mutableStateOf(false) }
     var pageList by remember { mutableStateOf(false) }
+    var pageListRestore by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var sheetFor by remember { mutableStateOf<ResolvedItem?>(null) }
     var homeMenu by remember { mutableStateOf(false) }
     // #142 (S3-C): consent states for the file that's showing, recomputed whenever an approval changes.
@@ -681,13 +682,17 @@ fun HomeScreen(vm: HomeViewModel) {
                 // #79: a title bar in the file replaces the §1.3 page label on pages where it's enabled.
                 val titleBar = TitleBarModel.forPage(ui.load.config, pages.getOrNull(pager.settledPage)?.id)
                 homeTab.labelStop = titleBar == null && PageList.tappable(pages)
+                homeTab.titleBar = titleBar != null
                 // §6.1 notice row (#173 L1): the collapsed chips (the §17.4 count chip; the B-banner ▲ chip once built) at the
                 // end, the page label centred in the same row. A title bar keeps its own row, so the chips get one above it.
                 val chips: @Composable RowScope.() -> Unit = { ReviewCountChip(reviewCount, { reviewOpen = true }) }
                 ContentWidthBox(chromeContent, Modifier.homeTraversalGroup(HOME_TOP_BAR_TRAVERSAL)) {
                     if (titleBar != null) {
                         if (countChip) NoticeRow(null, chips = chips)
-                        TitleBarRow(titleBar, pages, pager.settledPage, enabled = drag.dragged == null, labelBackdrop = backdrop, pageColumnHeightDp = pageColH, onFit = { titleFit = it }) { pageList = true }
+                        TitleBarRow(titleBar, pages, pager.settledPage, enabled = drag.dragged == null, labelBackdrop = backdrop, pageColumnHeightDp = pageColH,
+                            // #459 / #443: the first `{page}` button is the PAGE stop when there is no page label.
+                            pageFocus = Modifier.focusRequester(homeTab.pageLabel).semanticsId(homeTab.holder(HomeTab.PAGE)),
+                            onFit = { titleFit = it }) { pageList = true }
                     } else {
                         LaunchedEffect(Unit) { titleFit = null }
                         if (countChip) NoticeRow(if (PageList.showLabel(pages)) { { PageLabelButton(pages, pager.settledPage, enabled = drag.dragged == null, backdrop = backdrop, modifier = homeTab.pageStop()) { pageList = true } } } else null, chips = chips)
@@ -746,12 +751,14 @@ fun HomeScreen(vm: HomeViewModel) {
                 // ux.md §1.3: page label → page list → jump. Nothing is written.
                 if (pageList) PageListSheet(PageList.rows(pages, pager.settledPage), onPick = { i ->
                     pageList = false
-                    // #459: focus goes to the page label (a stable stop), not to whatever TalkBack finds first on the new page.
-                    scope.launch {
+                    // #459: focus goes to the page label (or the title bar's first `{page}` button, the same PAGE stop),
+                    // not to whatever TalkBack finds first on the new page. A newer pick cancels this wait; a timeout
+                    // drops it so an interrupted turn cannot jump focus later.
+                    pageListRestore?.cancel()
+                    pageListRestore = scope.launch {
                         if (i != pager.settledPage) { if (ReducedMotion.on(ctx)) pager.scrollToPage(i) else pager.animateScrollToPage(i) }
                         // The label changes its text once the page has settled; ask after that, or it clears the focus.
-                        androidx.compose.runtime.snapshotFlow { pager.settledPage }.first { it == i }
-                        restoreFocusTo(FocusReturn(HomeTab.PAGE, emptyList()))
+                        if (PageListFocus.awaitSettled({ pager.settledPage }, i)) restoreFocusTo(FocusReturn(HomeTab.PAGE, emptyList()))
                     }
                 }, onDismiss = { pageList = false })
                 }

@@ -95,8 +95,8 @@ internal object HomeScreenSeed {
             .apply { setAllowedToBindAppWidgets(true); addInstalledProvidersForProfile(android.os.Process.myUserHandle(), info); if (boundId != null) putWidgetInfo(boundId, info); moreBoundIds.forEach { putWidgetInfo(it, info) } }
     }
 
-    fun widget(id: String, x: Int, y: Int, w: Int = 2, h: Int = 2) = Json.parseToJsonElement(
-        """{"id":"$id","type":"appWidget","requires":5,"page":"usage","x":$x,"y":$y,"w":$w,"h":$h,
+    fun widget(id: String, x: Int, y: Int, w: Int = 2, h: Int = 2, page: String = "usage") = Json.parseToJsonElement(
+        """{"id":"$id","type":"appWidget","requires":5,"page":"$page","x":$x,"y":$y,"w":$w,"h":$h,
            "content":{"provider":{"package":"com.example.gallery","class":".GalleryWidget"}}}""").jsonObject
 
     /** A card that is not allowed yet (it opens links and names a source), so home shows its `Needs your OK` consent tile. */

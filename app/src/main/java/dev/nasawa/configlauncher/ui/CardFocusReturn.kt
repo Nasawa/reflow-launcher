@@ -1,6 +1,9 @@
 package dev.nasawa.configlauncher.ui
 
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * #439: where TalkBack focus (and keyboard focus) goes back to when a card's sheet or detail page closes. The window
@@ -53,3 +56,14 @@ internal suspend fun HomeTab.restoreFocus(fr: FocusReturn, accessibility: Boolea
 
 internal const val FOCUS_RESTORE_FRAMES = 8
 private const val GONE_WAIT_FRAMES = 90
+
+/**
+ * #459: wait until the pager has settled on [want], or give up. An interrupted page turn must not restore focus later
+ * if the user later arrives at [want] by another route. [settleTimeoutMs] is the bound; tests may shorten it and must
+ * use a test dispatcher (never the real clock).
+ */
+internal object PageListFocus {
+    var settleTimeoutMs: Long = 2_000L
+    suspend fun awaitSettled(settled: () -> Int, want: Int): Boolean =
+        withTimeoutOrNull(settleTimeoutMs) { snapshotFlow { settled() }.first { it == want } } != null
+}
