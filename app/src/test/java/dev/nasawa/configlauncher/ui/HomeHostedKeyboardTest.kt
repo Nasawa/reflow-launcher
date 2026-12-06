@@ -122,4 +122,28 @@ class HomeHostedKeyboardTest {
         tab(shift = true)
         assertEquals("DockApp, dock", focused())
     }
+
+    private fun labels(n: SemanticsNode): List<String> =
+        listOfNotNull(n.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" "),
+            n.config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }) + n.children.flatMap(::labels)
+
+    /** #443: removing the last icon on a page that still has a bound widget sends keyboard focus to the widget's first control. */
+    @Test fun removingTheLastIconBeforeABoundWidgetSendsFocusToTheWidget() {
+        addControls()
+        tab()   // keyboard input mode
+        val remove = compose.activity.getString(dev.nasawa.configlauncher.R.string.action_remove_home)
+        compose.mainClock.autoAdvance = false
+        val node = compose.onAllNodes(SemanticsMatcher("AppC's remove action") { n ->
+            n.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.CustomActions)?.any { it.label == remove } == true && labels(n).any { it == "AppC" }
+        }, useUnmergedTree = true).fetchSemanticsNodes().first()
+        val action = node.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.CustomActions)!!.first { it.label == remove }
+        compose.runOnUiThread { action.action() }
+        var frames = 0
+        while (compose.onAllNodes(SemanticsMatcher("AppC") { n -> labels(n).any { it == "AppC" } }, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() && frames++ < 600) {
+            compose.mainClock.advanceTimeByFrame(); Thread.sleep(2)
+        }
+        assertTrue("AppC was removed", frames < 600)
+        repeat(12) { compose.mainClock.advanceTimeByFrame() }
+        assertEquals("B1", focused())
+    }
 }

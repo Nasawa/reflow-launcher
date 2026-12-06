@@ -87,4 +87,9 @@ internal object HomeScreenSeed {
     fun widget(id: String, x: Int, y: Int, w: Int = 2, h: Int = 2) = Json.parseToJsonElement(
         """{"id":"$id","type":"appWidget","requires":5,"page":"usage","x":$x,"y":$y,"w":$w,"h":$h,
            "content":{"provider":{"package":"com.example.gallery","class":".GalleryWidget"}}}""").jsonObject
+
+    /** A card that is not allowed yet (it opens links and names a source), so home shows its `Needs your OK` consent tile. */
+    fun consentCard(id: String, x: Int, y: Int) = Json.parseToJsonElement(
+        """{"id":"$id","type":"card","requires":4,"page":"usage","x":$x,"y":$y,"w":2,"h":2,"title":"Needs OK","source":"status.example.com",
+           "capabilities":[{"kind":"data.file"},{"kind":"ui.openUrl"}],"layouts":{"2x2":[{"type":"text","text":"b"}]}}""").jsonObject
 }

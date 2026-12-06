@@ -52,9 +52,9 @@ class HomeFocusFallbackTest {
     private val seed = HomeScreenSeed.rule(
         pageItems = listOf(
             HomeScreenSeed.folder("f-folder", "Folder", 0, 0),
-            HomeScreenSeed.app("a-b", "AppB", 1, 0, HomeScreenSeed.ABSENT),
-            HomeScreenSeed.app("a-a", "AppA", 0, 1, HomeScreenSeed.ABSENT),
-            HomeScreenSeed.app("a-c", "AppC", 1, 2, HomeScreenSeed.ABSENT),
+            HomeScreenSeed.app("a-b", "AppB", 1, 0, "x.absent.b"),
+            HomeScreenSeed.app("a-a", "AppA", 0, 1, "x.absent.a"),
+            HomeScreenSeed.app("a-c", "AppC", 1, 2, "x.absent.c"),
         ),
         extraPages = 1,
     )
@@ -153,5 +153,18 @@ class HomeFocusFallbackTest {
         compose.waitForIdle()
         repeat(FOCUS_RESTORE_FRAMES + 4) { compose.waitForIdle() }
         assertEquals("AppA", talkBackFocus())
+    }
+
+    /** #445: an icon says `Removed "…" from home.` (a polite live region) and offers Undo, as a folder or a card does; Undo brings it back. */
+    @Test fun removingAnIconSaysRemovedAndOffersUndoWhichRestoresIt() {
+        removeAndSettle("AppA")
+        compose.onNodeWithText(ctx.getString(R.string.removed_element, "AppA")).assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.merge_undo)).performClick()
+        var frames = 0
+        while (gone("AppA") && frames++ < 600) { compose.mainClock.advanceTimeByFrame(); Thread.sleep(2) }
+        assertTrue("AppA is back on home", !gone("AppA"))
+        // In its own place on page 1, not moved to another page.
+        val app = compose.activity.application as dev.nasawa.configlauncher.ConfigLauncherApp
+        assertEquals(setOf("f-folder", "a-b", "a-a", "a-c"), app.store.shownConfig().pages[0].items.map { it.id }.toSet())
     }
 }
