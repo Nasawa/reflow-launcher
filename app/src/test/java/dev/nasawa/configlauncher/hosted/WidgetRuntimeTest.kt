@@ -419,13 +419,17 @@ class WidgetRuntimeTest {
         val grid = dev.nasawa.configlauncher.model.Grid(5, 6)
         val stale = r.picks(grid).single().copy(w = 3, h = 4)   // a pick listed while the cells were shorter
         assertEquals("3x1", r.pickCells(stale).let { "${it.first}x${it.second}" })
+        val cfg = (ConfigCodec.decode("""{"schemaVersion":1,"grid":{"columns":5,"rows":6},"pages":[{"id":"home","items":[]}],"elements":[]}""") as ParseResult.Ok).config
+        val edit = r.placeFromPick(cfg, "home", stale)!!
+        assertEquals("the picker's onPick (placeFromPick) clamps too, not the stale 3×4", 3, (edit.element["w"] as kotlinx.serialization.json.JsonPrimitive).content.toInt())
+        assertEquals(1, (edit.element["h"] as kotlinx.serialization.json.JsonPrimitive).content.toInt())
     }
 
     @Test fun clampToRangeOnlyLowersAndTheMinimumWinsAConflict() {
         fun f(minW: Int?, minH: Int?, maxW: Int?, maxH: Int?) = HostedWidgets.Facts(null, minW, minH, maxW, maxH)
         assertEquals(3 to 1, WidgetPlacement.clampToRange(3, 4, f(1, 1, 6, 1)))
         assertEquals("a size already in range is left alone", 2 to 2, WidgetPlacement.clampToRange(2, 2, f(1, 1, 6, 3)))
-        assertEquals("never raised to the minimum here", 1 to 1, WidgetPlacement.clampToRange(1, 1, f(2, 2, null, null)))
+        assertEquals("never raised to the minimum here", 1 to 1, WidgetPlacement.clampToRange(1, 1, f(2, 2, 6, 6)))
         assertEquals("min wins over a smaller max (#444)", 3 to 2, WidgetPlacement.clampToRange(5, 5, f(3, 2, 2, 1)))
         assertEquals("no max, no clamp", 9 to 9, WidgetPlacement.clampToRange(9, 9, f(1, 1, null, null)))
     }

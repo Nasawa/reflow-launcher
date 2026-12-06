@@ -249,6 +249,8 @@ fun HomeScreen(vm: HomeViewModel) {
     }
     // Merge results use the in-app snackbar (ux.md §9.1); other one-shot notices are toasts.
     val res = androidx.compose.ui.platform.LocalResources.current
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    fun bidi(@androidx.annotation.StringRes id: Int, vararg args: Any) = ResourceLocale.stringBidi(ctx, id, rtl, *args)
     // #440: Tab order links the page's stops (icons, cards) in TalkBack's order and then the dock.
     val homeTab = remember { HomeTab() }
     var focusReturn by remember { mutableStateOf<FocusReturn?>(null) }
@@ -307,13 +309,13 @@ fun HomeScreen(vm: HomeViewModel) {
         val undo = Edits.undoRemove(vm.store.shownConfig(), r.item.id)
         vm.store.edit(Edit.Remove(r.item.id))
         val name = Labels.clean(r.title)
-        if (undo != null) undoSnack = UndoSnack(res.getString(if (r.item is FolderItem) R.string.removed_folder else R.string.removed_element, name), undo, name)
+        if (undo != null) undoSnack = UndoSnack(bidi(if (r.item is FolderItem) R.string.removed_folder else R.string.removed_element, name), undo, name)
         if (back != null) scope.launch { restoreFocusTo(back) }
     }
     // §14 R8: Hide gets an Undo snackbar.
     val hideApp = { pkg: String, label: String ->
         vm.store.edit(Edit.Hide(pkg))
-        undoSnack = UndoSnack(res.getString(R.string.app_hidden, label), Edit.Unhide(pkg), label)
+        undoSnack = UndoSnack(bidi(R.string.app_hidden, label), Edit.Unhide(pkg), label)
     }
     // #303 NW-6 ux.md §16.4, §16.7.1–§16.7.3: Remove (+ Undo with the device-local hold), Move to…, Resize… for widgets
     // and cards. Holds go on before the Remove write (ElementUndo); the window's release runs on the store's scope.
@@ -350,7 +352,7 @@ fun HomeScreen(vm: HomeViewModel) {
             val removed = elementUndo.remove(id) ?: return@launch
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 if (back != null) scope.launch { restoreFocusTo(back) }
-                val snack = ElementSnack(removed, name, res.getString(R.string.removed_element, name))
+                val snack = ElementSnack(removed, name, bidi(R.string.removed_element, name))
                 elementSnack = snack
                 // #457: the snackbar's polite live region reads `Removed "…" from home.`, as it does for an icon, a folder or a dock item; no second, different announcement.
                 // The window (10 s or the user's accessibility timeout) ends → release, unless Undo succeeded.
@@ -365,7 +367,7 @@ fun HomeScreen(vm: HomeViewModel) {
         snack.beginUndo()
         val waiting = scope.launch {
             vm.store.engine.state.first(ElementUndo::waitsOn)
-            val t = res.getString(R.string.undo_element_waiting, snack.name)
+            val t = bidi(R.string.undo_element_waiting, snack.name)
             undoWaiting = t; view.announceForAccessibility(t)
         }
         vm.store.launch {
@@ -377,9 +379,9 @@ fun HomeScreen(vm: HomeViewModel) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 when (out) {
                     ElementUndo.Undone.Same -> snack.job?.cancel()
-                    is ElementUndo.Undone.Moved -> { snack.job?.cancel(); note(res.getString(R.string.undo_element_moved, snack.name, pageName(out.pageId))) }
-                    ElementUndo.Undone.Back -> note(res.getString(R.string.undo_element_back, snack.name))
-                    ElementUndo.Undone.NoRoom -> note(res.getString(R.string.undo_element_no_room, snack.name))
+                    is ElementUndo.Undone.Moved -> { snack.job?.cancel(); note(bidi(R.string.undo_element_moved, snack.name, pageName(out.pageId))) }
+                    ElementUndo.Undone.Back -> note(bidi(R.string.undo_element_back, snack.name))
+                    ElementUndo.Undone.NoRoom -> note(bidi(R.string.undo_element_no_room, snack.name))
                 }
             }
         }
@@ -1036,8 +1038,7 @@ fun HomeScreen(vm: HomeViewModel) {
             }
             WidgetPicker(picks, onPick = { p ->
                 // #454: the size is clamped into the provider's range again at the tap, whatever the list was built from.
-                val (w, h) = widgets.pickCells(p)
-                added(dev.nasawa.configlauncher.hosted.WidgetPlacement.place(vm.store.shownConfig(), pages.getOrNull(pager.currentPage)?.id, p.pkg, p.cls, w, h, p.label))
+                added(widgets.placeFromPick(vm.store.shownConfig(), pages.getOrNull(pager.currentPage)?.id, p))
             }, onAppInfo = { pkg -> vm.apps.appInfo(pkg, null, Profile.PERSONAL) }, onDismiss = { pickerOpen = false },
                 recipes = dev.nasawa.configlauncher.model.RecipeEdits.ALL,
                 onPickRecipe = { r -> added(dev.nasawa.configlauncher.model.RecipeEdits.place(vm.store.shownConfig(), pages.getOrNull(pager.currentPage)?.id, r)) })
@@ -1262,13 +1263,13 @@ internal fun IssueBanner(issue: dev.nasawa.configlauncher.store.Issue, reconnect
     val errors = issue.details
     var expanded by remember(issue) { mutableStateOf(false) }
     val title = when (issue) {
-        is dev.nasawa.configlauncher.store.Issue.ParseError, is dev.nasawa.configlauncher.store.Issue.ReadFailed -> stringResource(R.string.b1_cant_read)
+        is dev.nasawa.configlauncher.store.Issue.ParseError, is dev.nasawa.configlauncher.store.Issue.ReadFailed -> localStringBidi(R.string.b1_cant_read)
         is dev.nasawa.configlauncher.store.Issue.Invalid -> localQuantity(R.plurals.b2_invalid, errors.size)
-        is dev.nasawa.configlauncher.store.Issue.AccessLost -> stringResource(R.string.b3_access_lost)
-        dev.nasawa.configlauncher.store.Issue.Missing -> stringResource(R.string.b4_missing)
+        is dev.nasawa.configlauncher.store.Issue.AccessLost -> localStringBidi(R.string.b3_access_lost)
+        dev.nasawa.configlauncher.store.Issue.Missing -> localStringBidi(R.string.b4_missing)
         is dev.nasawa.configlauncher.store.Issue.SaveFailed -> issue.title.resolveBidi(androidx.compose.ui.platform.LocalContext.current,
             androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl)
-        is dev.nasawa.configlauncher.store.Issue.TooNew -> stringResource(R.string.b7_too_new)
+        is dev.nasawa.configlauncher.store.Issue.TooNew -> localStringBidi(R.string.b7_too_new)
     }
     val c = HomeTheme.errorBanner(currentHomeDark())
     val buttons = ButtonDefaults.textButtonColors(contentColor = c.button)

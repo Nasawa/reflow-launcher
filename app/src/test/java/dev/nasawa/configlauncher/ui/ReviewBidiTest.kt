@@ -1,6 +1,7 @@
 package dev.nasawa.configlauncher.ui
 
 import android.content.Context
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.test.SemanticsMatcher
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.performClick
 import dev.nasawa.configlauncher.R
 import dev.nasawa.configlauncher.store.MergeCopy
 import dev.nasawa.configlauncher.store.MergeNotice
+import dev.nasawa.configlauncher.store.Issue
 import dev.nasawa.configlauncher.store.Msg
 import org.junit.Assert.assertTrue
 import androidx.compose.ui.test.assertCountEquals
@@ -151,5 +153,54 @@ class ReviewBidiTest {
             onDismiss = {}, snack = null, onSnack = { said = it.text }, onUndo = {}) } }
         rule.onNodeWithText(ctx.getString(R.string.detail_turn_off)).performClick()
         rule.runOnIdle { assertEquals(lri(ctx.getString(R.string.turned_off_snack, "Weather")), said) }
+    }
+
+    /**
+     * #456 follow-up (Grace's #462 nit 4): remaining sentence-final English fallbacks, isolated the same way.
+     * The copy is unchanged; only an LRI…PDI wrap is added in an RTL layout.
+     */
+    @Test fun theRemainingSentenceFinalEnglishFallbacksAreIsolatedInRtl() {
+        val cases = listOf(
+            R.string.removed_element to arrayOf<Any>("Clock"),
+            R.string.removed_folder to arrayOf<Any>("Apps"),
+            R.string.undo_element_moved to arrayOf<Any>("Clock", "Home"),
+            R.string.undo_element_no_room to arrayOf<Any>("Clock"),
+            R.string.undo_element_back to arrayOf<Any>("Clock"),
+            R.string.undo_element_waiting to arrayOf<Any>("Clock"),
+            R.string.site_removed_snack to arrayOf<Any>("example.com"),
+            R.string.secret_forget_snack to arrayOf(),
+            R.string.reload_hour_cap to arrayOf(),
+            R.string.app_hidden to arrayOf<Any>("Clock"),
+            R.string.b1_cant_read to arrayOf(),
+            R.string.b3_access_lost to arrayOf(),
+            R.string.b4_missing to arrayOf(),
+            R.string.b7_too_new to arrayOf(),
+        )
+        for ((id, args) in cases) {
+            val plain = if (args.isEmpty()) ctx.getString(id) else ctx.getString(id, *args)
+            assertTrue("${ctx.resources.getResourceEntryName(id)} ends in a period", plain.endsWith("."))
+            assertEquals(ctx.resources.getResourceEntryName(id), lri(plain), ResourceLocale.stringBidi(ctx, id, true, *args))
+            assertEquals(ctx.resources.getResourceEntryName(id), plain, ResourceLocale.stringBidi(ctx, id, false, *args))
+        }
+    }
+
+    @Test fun theProblemBannerTitlesAreIsolatedInRtl() {
+        val cases = listOf(
+            Issue.Missing to R.string.b4_missing,
+            Issue.AccessLost("gone") to R.string.b3_access_lost,
+            Issue.TooNew("needs 2") to R.string.b7_too_new,
+            Issue.ReadFailed("gone") to R.string.b1_cant_read,
+        )
+        rule.setContent {
+            MaterialTheme {
+                Column {
+                    for ((issue, _) in cases) {
+                        IssueBanner(issue, reconnectable = false, locate = { l -> l.map { null } },
+                            onReconnect = {}, onCreate = {}, onUseAppStorage = {}, onRetry = {})
+                    }
+                }
+            }
+        }
+        for ((_, id) in cases) rule.onNodeWithText(lri(ctx.getString(id))).assertExists()
     }
 }
