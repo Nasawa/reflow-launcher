@@ -163,6 +163,21 @@ class WidgetRuntime(
         }))
     }.toString().plus("\n").toByteArray(Charsets.UTF_8)
 
+    /**
+     * #466 follow-up: the provider's minimum size in dp for the drawn tile, the same minimum [facts] converts to cells:
+     * `minResize*` on an axis the provider resizes when that is set, else `minWidth`/`minHeight`. (0, 0) when the
+     * provider is not installed. Used only to size the drawn tile, never pick, Resize, the size check or the stepper.
+     */
+    fun providerMinDp(pkg: String, cls: String): Pair<Float, Float> {
+        val i = info(pkg, cls) ?: return 0f to 0f
+        val d = density
+        val resizeW = i.resizeMode and AppWidgetProviderInfo.RESIZE_HORIZONTAL != 0
+        val resizeH = i.resizeMode and AppWidgetProviderInfo.RESIZE_VERTICAL != 0
+        val w = if (resizeW && i.minResizeWidth > 0) i.minResizeWidth else i.minWidth
+        val h = if (resizeH && i.minResizeHeight > 0) i.minResizeHeight else i.minHeight
+        return w / d to h / d
+    }
+
     /** #302: what Android reports for [i]'s size (dp and `targetCell*`), for [WidgetPlacement.defaultCells]. */
     fun sizes(i: AppWidgetProviderInfo): WidgetPlacement.Sizes {
         val d = density

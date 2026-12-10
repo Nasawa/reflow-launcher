@@ -216,7 +216,7 @@ class DockRailGeometryTest {
         assertEquals(gridH / 5f, p.pitchH, 0.01f)
     }
 
-    @Test fun shortRowsAspectWinsOverMinCell() {
+    @Test fun shortRowsDoNotNarrowTheColumns() {
         // H0 = 46.4 (the pre-fix phone-land grid): 1.25·H0 ≈ 58 < 64. Old code forced 64 and broke aspect.
         // Floor in px may leave +1 px of slack vs 1.25·finalH (§1.5 / #197 L3).
         val density = 1f

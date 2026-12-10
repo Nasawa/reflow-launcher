@@ -123,6 +123,35 @@ class HomeGeometryTest {
         assertEquals(0f, oy41, 0.01f)
     }
 
+    /**
+     * #466 follow-up (Archimedes): the drawn hosted-widget tile is never smaller than the provider's minimum in dp, and
+     * never larger than the cells it spans: size = min(span × pitch, max(visual cap, provider min)). On the A51 landscape
+     * page slot (752.8 × 254.9 dp, 4 × 6 → cells 188.2 × 42.48) a 2 × 2 tile of the 260 × 48 dp shortcuts provider was
+     * drawn 240 dp wide (Grace #473 question 1); it is now 260 dp wide, centred in its 376.4 dp span.
+     */
+    @Test fun drawnTileIsAtLeastTheProviderMinimumAndNeverLargerThanItsCells() {
+        val cellW = 752.8f / 4f
+        val cellH = 254.9f / 6f
+        val (w, h) = HomeGeometry.widgetHostSizeDp(2, 2, cellW, cellH, providerMinWDp = 260f, providerMinHDp = 48f)
+        assertEquals("width = the provider's 260 dp minimum (above the 240 dp visual cap)", 260f, w, 0.01f)
+        assertEquals("height = the 2-row span (shorter than the 240 dp visual cap)", 2f * cellH, h, 0.01f)
+        val (ox, _) = HomeGeometry.widgetHostOffsetDp(2, 2, cellW, cellH, providerMinWDp = 260f, providerMinHDp = 48f)
+        assertEquals("centred in the span", (2f * cellW - 260f) / 2f, ox, 0.01f)
+
+        // A provider minimum above the span is held to the span.
+        val (wBig, _) = HomeGeometry.widgetHostSizeDp(1, 1, cellW, cellH, providerMinWDp = 400f)
+        assertEquals("never larger than the cells it spans", cellW, wBig, 0.01f)
+
+        // A provider minimum below the visual cap leaves the visual cap.
+        val (wSmall, _) = HomeGeometry.widgetHostSizeDp(2, 2, cellW, cellH, providerMinWDp = 110f)
+        assertEquals("visual cap when it is above the provider minimum", 240f, wSmall, 0.01f)
+
+        // No provider minimum (cards, consent tiles, provider not installed): unchanged visual cap.
+        val (wNone, hNone) = HomeGeometry.widgetHostSizeDp(2, 2, cellW, cellH)
+        assertEquals(240f, wNone, 0.01f)
+        assertEquals(2f * cellH, hNone, 0.01f)
+    }
+
     @Test fun widgetHostUncappedWhenPitchUnderKMax() {
         // Compact phone pitch 80×80: span × pitch stays under the cap.
         val (w, h) = HomeGeometry.widgetHostSizeDp(2, 2, 80f, 80f)
@@ -145,7 +174,7 @@ class HomeGeometryTest {
      * A51-ish landscape page, and 2 × 2 in the same page after an IME shrink of the window. Adding the lost height
      * back keeps the 2 × 1 minimum.
      */
-    @Test fun pagerAvailHKeepsAShortcutsProviderAt3x1WhenTheWindowShrinks() {
+    @Test fun pagerAvailHKeepsAShortcutsProviderAt2x1WhenTheWindowShrinks() {
         fun minCells(availW: Float, availH: Float): Pair<Int, Int> {
             val p = HomeGeometry.pitch(availW, availH, 4, 5, HomeGeometry.WidthClass.Expanded, 2.625f)
             return HostedWidgets.cells(250f, p.pitchW) to HostedWidgets.cells(56f, p.pitchH)
