@@ -80,7 +80,7 @@ Shape notes (ARCHITECTURE §3, §16):
 
 | Element | Spec |
 |---|---|
-| Grid | `grid.columns` × `grid.rows`, default **4 × 5**. The file allows **2–12 × 2–12** (validation rule). The Settings picker offers a narrower 3–6 × 4–7 (UX choice only); a file outside the picker range still renders, and the picker then shows the file's value. Cells fill the space between the banner slot and the page indicator evenly. The same columns × rows on every device and window: on Medium/Expanded-width windows (tablets, the open fold) cells are capped at **144 dp wide** and **1.25 : 1**, and the grid is centred (§1.5) |
+| Grid | `grid.columns` × `grid.rows`, default **4 × 5**. The file allows **2–12 × 2–12** (validation rule). The Settings picker offers a narrower 3–6 × 4–7 (UX choice only); a file outside the picker range still renders, and the picker then shows the file's value. Cells fill the space between the banner slot and the page indicator evenly. The same columns × rows on every device and window. The cells fill the page area: cell width is the page width ÷ columns and cell height is the page height ÷ rows, for the active orientation, in every width class, with no cap on the pitch (§1.5, #466) |
 | Cell | Icon **56 dp** centred, label below. **Preferred minimum cell 64 × 80 dp** (§1.1 touch/design floor). Showing **56 dp + a whole label** needs row pitch ≥ **84 dp** (56 + 16 + 12 at font 1.0); when the cell is shorter, the **icon ladder** (§1.5) steps down for the whole grid: 56 dp icon + label → 48 dp icon + label → 48 dp icon, label hidden. Never clipped. 56 dp is the size on every device; 48 dp is only this fallback |
 | Label | 12 sp, 1 line, ellipsized at the end, centred, white with a soft shadow for wallpaper contrast (§12) |
 | Label backdrop (v1 setting, default off, Q-C4, §18.1) | When on: a rounded **60 % black** scrim behind each home-grid label (a background on the label, 6 dp side and 2 dp top/bottom padding, hugging the text width up to the cell width). The text shadow stays on. Applies to page items and folder tiles on home, not the dock (no labels) or inside the folder card. Stored in app settings (SharedPreferences), not in `launcher.json` |
@@ -168,7 +168,7 @@ the defaults below stand**, as starting points the config will be able to change
 In his words: "The defaults are great for a starting point, but if the user wants to do weird stuff, we should provide
 the tools to facilitate it where possible." The config will be able to override:
 - **Columns and rows** per width class or orientation (e.g. 6 × 4 on an Expanded window in landscape).
-- **The cell cap and centring:** on or off, and the cap size (instead of 144 dp).
+- **A cap on the drawn tile:** the cell pitch fills the page and is never capped (§1.5, #466), so any cap a config adds later is a drawing choice inside the cell and changes no sizes. Not built. [layout-overrides.md](design/layout-overrides.md) §5.2 still describes a `cellCap` that caps the pitch; it predates the #466 ruling.
 - **The dock edge** per orientation and fold posture: `top`, `bottom`, `start` or `end` (e.g. top in portrait, start in
   landscape).
 - **Orientation lock:** `portrait`, `landscape` or follow the system, including a landscape-only phone.
@@ -221,37 +221,31 @@ multi-window and desktop windowing follow the same rules:
 | Width | < 600 dp | 600–839 dp | ≥ 840 dp |
 | Height | < 480 dp | 480–899 dp | ≥ 900 dp |
 
-The classes pick **sizing and chrome only** (the cell cap, the dock's place, drawer columns). They never pick the
+The classes pick **sizing and chrome only** (the Compact grid pad, the dock's place, drawer columns). They never pick the
 column or row count. A window right at a boundary (599/600, 839/840, the fold's 841) may flip class while resizing;
 that only changes chrome, never a position.
 
 **Columns and rows: the file's, everywhere (Q-L1, decided).** A tablet shows the same `grid.columns` × `grid.rows` as the phone,
-with bigger, centred cells. More columns on a tablet would change what `x` means per device: an item placed in column 5
+with bigger cells that fill the page. More columns on a tablet would change what `x` means per device: an item placed in column 5
 on the tablet would be outside the phone's 4-column grid, which is a B2 error for the whole file today. A per-class
 grid (e.g. 6 columns on Expanded) is a config override after dev8
 ([`docs/design/layout-overrides.md`](design/layout-overrides.md), Q-A11); the dev8 defaults need no schema change.
 
-**Cell size: capped and centred (Q-L2).** Let `availW` × `availH` be the page area (after insets, the top row, notice
-row, page label or title bar, page indicator and a bottom dock), `W0 = availW / columns` and `H0 = availH / rows`:
+**Cell size: the pitch fills the page (Q-L2, #466).** Let `availW` × `availH` be the page area for the active orientation (after insets, the top row, notice row, page label or title bar, page indicator and a bottom dock, and measured without the keyboard, see "Cell metrics ignore the keyboard" below):
 
 ```
-pitchW = min(W0, 144 dp, max(64 dp, 1.25 × H0))   // at most 144 dp wide, and at most 1.25× the cell's height
-pitchH = min(H0, 1.5 × pitchW)                    // at most 1.5× the cell's width
+pitchW = availW / columns    // the page width ÷ columns
+pitchH = availH / rows       // the page height ÷ rows
 ```
 
-- **Medium and Expanded width:** the grid is a `columns × pitchW` by `rows × pitchH` block, **centred** horizontally
-  (equal side margins) and vertically in the page area. With the default 4 columns the block is at most 576 dp wide.
-- **Compact width (phones in portrait, a folded fold's cover screen):** unchanged. Cells fill the width as today
-  (`PhoneOutputGoldenTest` stays green; the caps would be no-ops anyway, 411 / 4 ≈ 103 dp).
-- **Short cells:** the icon ladder below applies on every class. Never clipped. Phone landscape lands on its last step
-  at the default 4 × 5.
-- **Expected** (Archimedes' estimates, rail as below): t10-land ≈ 144 × 138, block 576 dp wide; t10-port 144 × 200;
-  t7-port 144 × 136; t7-land ≈ 106 × 85 (labels come back); fold-open 104 × 83, block 416 dp wide.
-- **Side margins are home, not cells.** Long-press in a margin opens the home menu (as in a gutter, #75), swipe-up there
-  opens the drawer, and a drop there is refused (the item springs back). The §4.2 page turn while dragging uses the
-  **window** edge, not the block's edge.
-- **Icons and labels keep their phone size** (56 dp icon, 12 sp label) on every class. Bigger cells give room, not bigger
-  icons. Cards scale by `k` from the smaller cell side (§17.8), so capped cells keep them from ballooning.
+- **Every width class:** the grid is a `columns × pitchW` by `rows × pitchH` block, which is the whole page area. There are no side margins and no centring offset (the block's origin is 0, 0). **Nothing caps the pitch:** not 144 dp, not 1.25 : 1, not 1.5 : 1. (Ruled on #466, 2026-12-10, replacing the earlier capped, centred pitch: a 4-column grid that used about a quarter of a landscape page's width was a metrics bug, not the design. Built in #473.) Pick, `Resize`, the size check and the stepper (§16) all use this pitch.
+- **Compact width (phones in portrait, a folded fold's cover screen):** the same formula, with the 8 dp pad inside the block as before. `Pitch.capped` now means only this pad: false on Compact (8 dp pad), true on Medium and Expanded (no pad). It no longer caps anything. `PhoneOutputGoldenTest` stays green.
+- **Short cells:** the icon ladder below applies on every class. Never clipped. Phone landscape lands on its last step at the default 4 × 5.
+- **Examples** (from the geometry tests): a 600 × 800 dp page area at 4 × 5 gives 150 × 160 dp cells; 840 × 700 gives 210 × 140; 960 × 400 gives 240 × 80; a landscape page 752.8 × 254.9 dp at 4 × 6 gives about 188 × 42.5; t7-land beside the 80 dp rail (880 dp wide, about 425 dp tall for 5 rows) gives 220 × 85 (labels come back, L4); a phone in landscape with a 720 dp-wide page at 4 columns gives cells 180 dp wide.
+- **There are no side margins to be home.** The block is the page area, so the old "long-press in a margin" rules apply only to the Compact 8 dp pad and the insets. Long-press on an empty cell opens the home menu (as in a gutter, #75), swipe-up opens the drawer, and a drop outside the block's cells is refused (the item springs back). The §4.2 page turn while dragging uses the **window** edge.
+- **Icons and labels keep their phone size** (56 dp icon, 12 sp label) on every class. Bigger cells give room, not bigger icons. Cards scale by `k` from the smaller cell side (§17.8), and the `k` ≤ 1.5 cap keeps them from ballooning.
+- **The drawn-tile cap is visual only.** A card or app widget is drawn at `min(span × cell, span × 80 dp × 1.5)` on each axis, centred in the cells it spans (`widgetHostSizeDp`, `widgetHostOffsetDp`, §17.8), and that drawn size is what the provider's host view is told. It changes no cell, no pick, no `Resize`, no size check and no stepper bound. **Not yet coded (ruled 2026-12-10, Sprite assigned):** the drawn tile is never smaller than the provider's minimum in dp: `max(visual cap, provider minimum)`, and never beyond the cells it spans. Today a provider whose minimum is above the visual cap can be drawn below its minimum.
+- **Cell metrics ignore the keyboard (#454, #462, #464, #466, #471).** The home grid measures against the system bars, the display cutout and the tappable-element inset (`homeDrawingInsets`) and never against the keyboard, so an open keyboard never changes a cell or a widget's size, whether the keyboard arrives as an inset or as a window resize. The activity declares no `windowSoftInputMode`; on the API 29 phone it was checked on, the window runs `adjust=pan` and does not shrink. When a window does shrink, `PageGrid` adds the lost height back to the pager slot's measured height (the largest window the display allows minus the current window), and does so only when the activity is **not** in multi-window (a split-screen or freeform pane is shorter for its own reasons, and the activity is `resizeableActivity`) **and** its soft-input mode is `adjust=resize` (`HomeGeometry.keyboardResizedWindow`). The keyboard inset is deliberately not a condition, because the window can shrink while the inset reads 0. With `adjust=pan` or `adjust=nothing` nothing is added back.
 
 **Icon size: 56 dp, 48 dp only when the cell is too small** (agreed by Pragma and Archimedes). §1.1 says 56 dp; the
 current `Tile` draws 48 dp (`AppIconImage(…, 48)`). **56 dp is the size** on home tiles, folder tiles and the dock, on
@@ -295,9 +289,9 @@ line ≈ 16 dp at font 1.0 (≈ 17 dp at 1.3). The first step that fits wins; **
      re-run from this short landscape height.
    - **Page dots:** stay as today (~20 dp with their 4 dp padding); not further shrunk.
    - **Grid:** fills the rest. Prefer `pitchH` ≥ **48 dp** (below step 3's 60). Icons stay **48 dp** with labels
-     hidden when that fits (they may fill the cell; the 12 dp content-pad math no longer fits). On Medium/Expanded, the
-     1.25 : 1 aspect ceiling **wins over** the 64 dp preferred min cell when `1.25 · pitchH < 64`, so `pitchW` can be
-     under 64.
+     hidden when that fits (they may fill the cell; the 12 dp content-pad math no longer fits). The 64 dp preferred
+     minimum cell (§1.1) is a design floor, not a pitch rule: `pitchW` is the page width ÷ columns even when that is
+     under 64 dp.
    - **Touch (preferred):** each cell's **whole area** is the hit target and must be **≥ 48 × 48 dp**; the 2 dp visual
      gap sits **inside** that hit area (not outside it).
    - **When `rows × 48` still can't fit** (short multi-window pane, banner/notice up, etc.): still **do not drop
@@ -311,13 +305,10 @@ A short window that still has a bottom dock (e.g. t7-land before the rail lands,
 step 3. Phone landscape with the rail lands on step 4 when height forces it. The runtime ladder is what handles short
 windows.
 
-**Centring is measured inside the safe area.** On Medium/Expanded the block is centred in the page area after
-`WindowInsets.safeDrawing` (system bars and cutouts). Left and right margins match within 1 px of that area; measuring
-from the raw screen edge can show a few dp of asymmetry from a side nav bar or cutout and is not a layout bias.
-
-**Aspect caps are applied in px with floor.** `pitchW` is derived so the on-screen cell never rounds *up* past 1.25 ×
-height (and height never past 1.5 × width). A check may allow +1 px of measurement slack; the user-visible intent stays
-a hard ≤ 1.25 : 1 / ≤ 1.5 : 1 cap.
+**The page area is measured inside the safe area.** The pitch divides the page area left after `homeDrawingInsets`
+(system bars, cutouts and the tappable-element inset, never the keyboard). The block is that whole area, so its left and
+right edges are the insets' edges. A few dp of difference measured from the raw screen edge is a side nav bar or cutout,
+not a layout bias. With no cap on the pitch there is no aspect rule to round in px.
 
 **Phone output stays identical.** There are no screenshot goldens in the repo. `PhoneOutputGoldenTest` pins
 only each fixture's config JSON errors or canonical SHA-256 (and load warnings) in `test-fixtures/phone-output.json`,
@@ -326,13 +317,13 @@ behaviour it always was, and the golden stays green without a re-baseline.
 
 **Content width for the rows above and below the grid.** On Medium and Expanded, the §6.1 banner, the notice row, the
 §1.3 page label, the §15 title bar and a bottom dock are centred on the grid block and use the **content width**: the
-wider of the block and 576 dp, but no wider than the page area. (fold-open: 576 of 841 dp; t10-land: 576 dp.)
+wider of the block and 576 dp, but no wider than the page area. With the block now the whole page area, that is the page area. **As built today** the chrome still sizes the block as `columns × 144 dp` (`HomeScreen`'s `chromeWidth`), so on a 4-column grid it is 576 dp (fold-open: 576 of 841 dp; t10-land: 576 dp). **Not yet coded (ruled 2026-12-10, Sprite assigned):** the title-bar chrome width follows the grid pitch (`columns × pitchW`), not `columns × 144 dp`.
 - **`pageAreaW`** is the **measured** width of the page column after `WindowInsets.safeDrawing` and the rail's **actual**
   measured width (the rail can grow past 80 dp with `Apps`/`Done`). Do **not** use `winW − 80` or
   `LocalConfiguration.screenWidthDp` alone — wrap the page column in `BoxWithConstraints` / `onSizeChanged` so the same
   value holds with or without the rail, in RTL, and with cutouts (Archimedes on #201).
 - **`blockW`** is **`columns × pitchW`** from the same `pitch()` result the grid uses — not a hard-coded `4 × 144`.
-  Otherwise chrome width and grid width drift apart when the file isn't 4 columns.
+  Otherwise chrome width and grid width drift apart when the file isn't 4 columns. **Not yet coded:** `HomeScreen` still computes it as `columns × 144 dp`, so they drift today (see above).
 The title bar's overflow ladder runs on that content width. Compact keeps the full width. The `status.json` fit warning
 is **not** checked against this width: it comes from a load-time check against a portrait bar at
 `smallestScreenWidthDp`, never from the window (§15 "Fit warnings", Q-A12).
@@ -367,8 +358,8 @@ is **not** checked against this width: it comes from a load-time check against a
 | Layout | Top of the page area | Grid | Below the grid |
 |---|---|---|---|
 | Compact portrait (phone, cover screen) | Top row, then banner / notice row / page label or title bar, full width (§1.3, §6.1, §15), unchanged | Fills the width | Page dots, then the bottom dock |
-| Medium/Expanded, bottom dock (tablet portrait, open fold) | Top row across the window; banner, notice row, page label or title bar at the content width, centred on the block | Capped block, centred | Page dots centred on the block, then the bottom dock at the content width |
-| Rail (tablet landscape, phone landscape) | No top row (it's on the rail). Banner, notice row, page label or title bar at the content width, centred on the block | Capped block, centred in the area beside the rail (Compact width: fills it) | Page dots centred on the block. No dock (it's on the rail) |
+| Medium/Expanded, bottom dock (tablet portrait, open fold) | Top row across the window; banner, notice row, page label or title bar at the content width, centred on the block | Fills the page area | Page dots centred on the block, then the bottom dock at the content width |
+| Rail (tablet landscape, phone landscape) | No top row (it's on the rail). Banner, notice row, page label or title bar at the content width, centred on the block | Fills the page area beside the rail (Compact width: the same, with its 8 dp pad) | Page dots centred on the block. No dock (it's on the rail) |
 
 The §6.1 notice-row rules hold in every layout: chips share the page-label row; with a title bar the row is its own 48 dp
 row above the bar and the chips never go in the bar.
@@ -421,19 +412,32 @@ half-folded screen take no focus.
 
 **One row-major pass (#429, #433, #437).** On a page, cards, folders and icons share one row-major pass (a cell's `x` is its place in the row; in RTL column 0 is the reading start on the right), the page dots follow, and the **dock comes last**. The top bar (and the rail head) is read before all of it. A card is one entry in that pass, and its parts stay with it: the card stop, then its metrics and other content, then its actions, then its stale line. They are never read after the dock.
 
-**Keyboard Tab (#440, #441).** Tab and Shift+Tab follow the same order, with the dock last. The last dock item wraps to the first top-bar button (`Apps`, or `Add widget` in the edit bar, or the rail's `Apps` / `Done`); with no dock the last grid stop wraps there. On the rail the order is dock → `Apps` or `⋮` → grid. Icons, folders and dock items are focusable with a focus ring; Enter, numpad Enter or D-pad centre launches, and a held press opens the long-press sheet. A card is one entry: Tab lands on its stop, walks its inner buttons in tree order, then goes to the next stop.
+**Keyboard Tab (#440, #441).** Tab and Shift+Tab follow the same order, with the dock last. The last dock item wraps to the first top-bar button (`Apps`, or `Add widget` in the edit bar, or the rail's `Apps` / `Done`); with no dock the last grid stop wraps there. On the rail the order is dock → `Apps` or `⋮` → grid. Icons, folders and dock items are focusable with a focus ring; Enter, numpad Enter or D-pad centre launches, and a held press opens the long-press sheet (see "Opening the item sheet from the keyboard" below). A card is one entry: Tab lands on its stop, walks its inner buttons in tree order, then goes to the next stop.
 
-**Hosted widgets and the page label (#447).** Every hosted widget is a Tab stop: a bound widget is entered at its first control going forward and at its last control going backwards, and leaving it by either edge goes to the next or previous stop on the same page, so Tab never flips the pager. **A bound widget with no focusable control is skipped** (a clock or a photo widget): Tab and Shift+Tab go on to the next real stop, including the dock, and are not trapped. A card is entered at its last stop going backwards and walks its buttons back. The page label and the page dots are stops (label before the grid, dots after it). Shift+Tab from the first top-bar button, `Apps`, wraps to the last dock item.
+**Hosted widgets and the page label (#447).** Every hosted widget is a Tab stop: a bound widget is entered at its first control going forward and at its last control going backwards, and leaving it by either edge goes to the next or previous stop on the same page, so Tab never flips the pager. **A bound widget with no focusable control is skipped** (a clock or a photo widget): Tab and Shift+Tab go on to the next real stop, including the dock, and are not trapped. A card is entered at its last stop going backwards and walks its buttons back. The page label and the page dots are stops (label before the grid, dots after it). Shift+Tab from the first top-bar button, `Apps`, wraps to the last dock item. A hosted widget on a page that is not the shown one is hidden from TalkBack (`importantForAccessibility = NO_HIDE_DESCENDANTS`), so its controls are not spoken. That matters only mid-swipe or during a page turn: off-page pages are not composed at rest (#458).
 
-**Focus after a surface closes (#439, #447).** When a card or item sheet, its `Permissions` page, the consent prompt, `Move to…`, `Resize…` or `Remove` closes, focus goes back to the stop that opened it, for TalkBack (accessibility focus) and for the keyboard (input focus), however it closed (Back, the scrim, an action). **Cancel** returns to the opener. **Confirming Move to the same page** keeps focus on the item. If that stop is gone (removed, or moved to another page), focus goes to **the next stop in row-major order, else the previous stop, else the page label, else the page dots (TalkBack only), else the top bar**, never to the top of the home screen by default. Input focus walks that order until a stop can take it; the page label is only a keyboard stop when it is visible (two or more pages, or a titled page), and **the top bar is the last resort**. Not yet covered: after a dock-item removal, a Resize confirm and a failed Remove (#449); the Undo snackbar is not reachable with Tab (#448).
+**Top bar, page label and title bar (#453, #461).** The page's first stop and the top bar are joined explicitly, on phones and on a rail alike:
+- **No title bar:** with two pages or more, the page label is a Tab stop after `⋮` (or `Done` in the edit bar) and before the page's first stop. Shift+Tab from the first stop goes back to the label, and from the label to `⋮` / `Done`. A widget first on the page that has a focusable control is entered, not skipped.
+- **A title bar with a tappable `{page}` slot:** Tab from `⋮` goes to the first tappable `{page}` slot, and that slot's Shift+Tab goes back to `⋮`. The other page buttons follow the focus tree in order. On a rail Tab from `⋮` never enters the dock. That first slot is the #443 PAGE stop, not the page dots.
+- **A title bar with no `{page}` slot** (date and time only): Tab from `⋮` goes to the page's first stop, and Shift+Tab from that stop returns to `⋮`. Tab never loops between `Apps` and `⋮`.
+- **Removing the only item** on a single untitled page (no page label, no dots) ends the focus-return order at the top bar's first button (`Apps`, or the first edit-bar button), for TalkBack too (#455).
 
-**Removing an icon or folder (#445).** Like a card (§16.7.1), an app icon or folder shows the polite `Removed "…" from home.` / `Removed folder "…" from home.` snackbar with `Undo` (`removed_element`, `removed_folder`, `merge_undo`), and Undo restores the same cell (and a folder's contents) with the focus rule above. A dock item also gets `Removed "…" from home.` with Undo. Dock items have no chain stop, so removing one has no focus return (#449).
+**Focus after a surface closes (#439, #447).** When a card or item sheet, its `Permissions` page, the consent prompt, `Move to…`, `Resize…` or `Remove` closes, focus goes back to the stop that opened it, for TalkBack (accessibility focus) and for the keyboard (input focus), however it closed (Back, the scrim, an action). **Cancel** returns to the opener: the same item, for every item type. For a bound hosted widget, TalkBack focus lands on the widget's own view (`HomeTab.hostView`), because the Compose cell around it has no content of its own and a request on the cell would land on the next stop (#465, #470). **Confirming Move to the same page** keeps focus on the item. If that stop is gone (removed, or moved to another page), focus goes to **the next stop in row-major order, else the previous stop, else the page label, else the page dots (TalkBack only), else the top bar's first button**, never to the top of the home screen by default. That rule is the same for every home item type, hosted widgets included (#465 ruling: one rule, no split by type). With a title bar the page label's place is taken by the first tappable `{page}` slot (the PAGE stop), so focus lands on the dots only when the title bar has no such slot. Picking a page from the page list waits (up to 2 s; a newer pick cancels the wait) until the pager has settled on that page, then puts TalkBack focus on that PAGE stop (#459). Input focus walks that order until a stop can take it; the page label is only a keyboard stop when it is visible (two or more pages, or a titled page), and **the top bar is the last resort**. **Not yet coded:** focus return after a dock-item removal, after a Resize confirm and after a failed Remove (#449); the Undo snackbar as a Tab stop (#448); and the permissions banner's `Review` and `×` as Tab stops before the grid (#469 item 5). Today the banner buttons are not in the page walk (`Apps` → `⋮` → page label), and Tab does not reach the snackbar.
 
-**Review sentence in RTL (#446).** The English review chip sentence, the empty review line and the review section headings are wrapped in an LRI…PDI isolate when the layout is RTL and the string is the English fallback, so the period and the number stay in place. A real translation is left alone, and an LTR layout is untouched.
+**Removing an icon or folder (#445).** Like a card (§16.7.1), an app icon or folder shows the polite `Removed "…" from home.` / `Removed folder "…" from home.` snackbar with `Undo` (`removed_element`, `removed_folder`, `merge_undo`), and Undo restores the same cell (and a folder's contents) with the focus rule above. A dock item also gets `Removed "…" from home.` with Undo. Dock items have no chain stop, so removing one has no focus return yet (not yet coded, #449). For a card, the same `Removed "…" from home.` line is the only announcement (§16.7.1).
+
+**Opening the item sheet from the keyboard (#460, #463, #470, #472).** A held Enter (numpad Enter, D-pad centre) and the menu key (`KEYCODE_MENU`, not Shift+F10) open the item sheet on every surface where a held press does: icons, folders, cards, consent tiles, hosted widgets and a focused control inside a card.
+- **The menu key** opens the sheet once, on its first key-down (`repeatCount == 0`), including on a focused card control such as `Reload data`. Its key-up and repeats do nothing more.
+- **Held Enter** opens the sheet on the first repeat (or on the long-press flag, for keyboards that do not repeat). The sheet opens once, and the rest of that hold, including the key-up, is consumed so it cannot press the sheet's focused button (`Modifier.ignoreHeldEnter()`, every long-press sheet).
+- **A consent tile:** a short Enter opens `Review` on key-up. Held Enter or the menu key opens the item sheet instead, so a keyboard-only user can reach `Resize` and `Move to…`. A touch tap still opens `Review`.
+- **A hosted widget:** held Enter opens the launcher's sheet once, and the widget never sees it as a click. A short Enter is held back and replayed to the widget on release, so a quick press still acts on the widget.
+- **What the sheet offers** when it was opened this way (or with TalkBack on) is in §16.7.3: `Resize` opens the Width/Height stepper, and `Move to…` sits before `Remove from home`.
+
+**Review sentence in RTL (#446).** The English review chip sentence, the empty review line and the review section headings are wrapped in an LRI…PDI isolate when the layout is RTL and the string is the English fallback, so the period and the number stay in place. A real translation is left alone, and an LTR layout is untouched. The same rule isolates the other English fallbacks, with no copy change: the review list's `from <file>, changed <time>` line, the merge snackbar, the save-failed banner title and the turn-off snackbar (#456); `removed_element`, `removed_folder`, `undo_element_*`, `site_removed_snack`, `secret_forget_snack`, `reload_hour_cap`, `app_hidden` and banners B1, B3, B4 and B7 (#464); and the consent sheet's heading, its `Added in launcher.json · <time>` source line, its `says "…"` author line and the permissions history lines, each one LTR run with Latin digits (#467, §17.5). The spoken pane title stays plain. **Ruled (#469 item 6): keep the isolates.** TalkBack's speech text for the remove snackbar carries them (U+2066 … U+2069); a logging speech engine could not confirm whether a real voice reads them aloud, which is a device-only check. Nothing is changed in the code for it.
 
 **RTL.** Everything mirrors: column `x = 0` is the start column (on the right), a bottom dock runs `dock[0]` at the start,
 the rail is on the left, and book posture uses the right half. The rail's top-to-bottom order and the file don't change.
-Centring and the cap are symmetric.
+The block fills the page area, so it is symmetric.
 - **Pager** (Compose's RTL default): page 1 (`pages[0]`) is the rightmost. The next page comes in from the left, so a
   left-to-right swipe moves forward. The dots mirror to match (§1.3). `Page 2 of 3` and the page list are unchanged.
 - **Page turn while dragging (§4.2):** the start edge (right) turns to the previous page and the end edge (left) to
@@ -549,7 +553,7 @@ size, with no special case. Font 2.0 on the open fold ellipsizes labels to about
   Drawer tiles, folder children and other tiles that can't drag keep the full timeout: no early hold.
 - On screen: a top bar replaces the banner slot: `Editing layout` on the left, **`Done`** button on the right. Every
   cell shows a faint outline (white 16 %), so empty cells are visible. No jiggle animation (§12 reduced motion).
-- Leave: `Done`, Back, Home, or 30 s with no interaction. Back and the idle exit save like `Done` (empty pages are dropped).
+- Leave: `Done`, Back, Home, or 30 s with no interaction. Any key press restarts the 30 s, Tab and Shift+Tab included (#469 item 3). Back and the idle exit save like `Done` (empty pages are dropped).
   The 30 s don't run while the widget picker, an edit sheet or dialog, a held resize handle, or a widget's bind flow
   (§16.3 explanation, Android's bind dialog, the widget's setup screen) is up; each starts a fresh 30 s when it closes.
 - Edit mode **stays available while the file is invalid** (ARCHITECTURE OQ-15). The first edit copies the broken file
@@ -1054,7 +1058,7 @@ this table.
 ## 13. Build checklist (Sprite)
 
 - [ ] Home: pager + grid (`grid.columns/rows`, default 4 × 5, file allows 2–12) + dock (0–7), sizes from §1.1, wallpaper through.
-- [ ] Large screens (§1.5): window size classes from the current window; the file's columns × rows on every window; 144 dp / 1.25 : 1 cell cap and a centred block on Medium/Expanded (Compact unchanged); 56 dp icons with the icon ladder (48 dp before hiding labels; step 4 touch-floor on Compact-height + rail); the title-bar fit check at load only, against a portrait bar at `smallestScreenWidthDp`, never wired to window metrics (§15, Q-A12); dock rail on the end edge at ≥ 1.4 : 1 or height < 480 dp, with `Apps`/`⋮` at its head; bottom dock on the open fold; half-folded or dual-screen (`isSeparating`) = home in one half, no home content across the hinge (overlays: #226); page restored by `id`; a drag cancelled on a window change; nothing written on rotate/fold/resize; placement scans use the file's grid; focus order and RTL as in §1.5. Checks L1–L16 in test-plan.md §20 (L16 = phone-land touch floor). dev8 builds the defaults only and still rejects any override key (O0); the config overrides after dev8 follow [`docs/design/layout-overrides.md`](design/layout-overrides.md) (Q-A11, slices O1–O6 / checks O9–O13).
+- [ ] Large screens (§1.5): window size classes from the current window; the file's columns × rows on every window; cell pitch fills the page area for the active orientation (width ÷ columns, height ÷ rows; no cap on the pitch; Compact keeps its 8 dp pad), and cell metrics ignore the keyboard; 56 dp icons with the icon ladder (48 dp before hiding labels; step 4 touch-floor on Compact-height + rail); the title-bar fit check at load only, against a portrait bar at `smallestScreenWidthDp`, never wired to window metrics (§15, Q-A12); dock rail on the end edge at ≥ 1.4 : 1 or height < 480 dp, with `Apps`/`⋮` at its head; bottom dock on the open fold; half-folded or dual-screen (`isSeparating`) = home in one half, no home content across the hinge (overlays: #226); page restored by `id`; a drag cancelled on a window change; nothing written on rotate/fold/resize; placement scans use the file's grid; focus order and RTL as in §1.5. Checks L1–L16 in test-plan.md §20 (L16 = phone-land touch floor). dev8 builds the defaults only and still rejects any override key (O0); the config overrides after dev8 follow [`docs/design/layout-overrides.md`](design/layout-overrides.md) (Q-A11, slices O1–O6 / checks O9–O13).
 - [ ] Dimmed tiles and reconciliation (§1.2): not installed, unpublished shortcut, paused work apps, activity fallback, unplaced apps in the drawer only (`page` not offered in Settings), private space never placed. Never auto-delete.
 - [ ] Item sheet shows the real app name and package. Strip bidi and zero-width characters from labels at render.
 - [ ] Drawer: search (§2 match rules, focused with the keyboard up; TalkBack and hardware-keyboard rules, Back hides the keyboard first, `Open keyboard with drawer` setting), `drawer.sort` (label or installTime), `drawer.rules` groups, hidden apps section (package names), work tab.
@@ -1446,6 +1450,15 @@ with cell reservation → `appWidget` host → first-party `text`/`clock`.
 - **Picker:** a full-screen sheet titled `Widgets`. Search field at the top (hint `Search widgets`), then groups by
   app (app icon + label as a sticky header). Each provider is a row: `previewImage` or `previewLayout` when available
   (else a grey rectangle with the app icon), provider label, and size chip `2 × 1`. Long-press a row for `App info`.
+- **Picker and the keyboard (#466, #471, #473).** The picker is a full-screen dialog drawn with `decorFitsSystemWindows = false` and
+  padded by `WindowInsets.safeDrawing`, so the keyboard inset reaches the list on every API level (including before Android 15)
+  and the list ends above the keyboard. The launcher forces no soft-input mode on the dialog: it keeps Compose's default
+  (`adjust=resize` below API 31, `adjust=nothing` from API 31, per #471). The default sizes it lists come from the §1.5 cell size, which ignores the
+  keyboard. **In landscape, while the keyboard inset is above 0, the sticky group headers are hidden** (the `Reflow Launcher`
+  header and each app header): they are left out, not unstuck, because an unstuck header would still cover the one strip of
+  list that fits above the keyboard, and the results would scroll under it. Portrait, and landscape without the keyboard,
+  keep the headers. **Not yet coded (ruled 2026-12-10, Sprite assigned):** in landscape with the keyboard up the picker also
+  collapses its title row, so one full 48 dp result row shows above the keyboard; the search field stays pinned and the list scrolls.
 - **Work profile:** after personal widgets, a section `Work` with the work badge on each row. Shown only when
   **Include work apps in config** is on; otherwise the section is hidden (widgets write a `profile: "work"` entry, same
   gate as placing work apps).
@@ -1453,6 +1466,11 @@ with cell reservation → `appWidget` host → first-party `text`/`clock`.
   mock). They add a `text` / `clock` element, not an AppWidget.
 - Tap a provider → place at the first free rectangle that fits the provider's default cells on the current page, else
   the next page, else a new page (max 20). Then enter edit mode with the new widget selected for resize. One write.
+  **The size is always clamped into the provider's range at the tap** (`placeFromPick`), in the cells known now, whatever size
+  the row was built at: lowered to the provider's maximum, never below its minimum, and never above the grid. A pick is never
+  refused for size. If the provider's minimum is larger than the whole grid, the pick is clamped to the grid and warned with
+  the §16.5 frame and `status.json` line (`Shown at W×H anyway`); the picker never swaps in a smaller "safe" default, which
+  would be the same undersize placement without the warning (#466, #444). Rotation and the keyboard never change this (§16.4, §16.5).
 
 ### 16.2 Placeholders and copy (Q-W2)
 A placeholder fills the element's cells: rounded 12 dp frame, white 12 % fill, the provider's app icon (48 dp) centred,
@@ -1499,17 +1517,18 @@ or the user has dismissed this explanation for that package.
 - **Min/max:** handles won't cross the provider's min/max cells (derived at runtime). Which handles show depends only
   on the provider's `resizeMode` and that range, never on the current size, so a widget shrunk to 1 row can grow
   again, and an oversize placement still gets a shrink handle even when min equals max. **The provider's limits are hard: nothing raises the range** (`facts()` does not raise the maximum to the default or the min). **The picker's default size** is `targetCellWidth/Height` (Android 12+, API 31) else the size from `minWidth` / `minHeight` (rounded to cells as before), then held to at least `minWidth`/`minHeight` in cells and at most the cells that fit in `maxResizeWidth`/`maxResizeHeight`, at the current cell size. If the minimum and the maximum conflict, **the minimum wins**. Limits are checked at pick, at a user `Resize`, and when an agent write changes the placement, against the cell size at that moment. **`Resize` can shrink an oversize placement, cannot grow it past the current maximum, and never forces one down.** The file can still hold an out-of-range size from an agent (§16.5).
+- **Clamp, grid and stepper (#454, #466).** The default is built by `WidgetPlacement.defaultCells`: the target (or the minimum rounded up to cells), raised to the provider's minimum, lowered to its maximum (the minimum wins a conflict), then held to the grid and to at least 1 × 1. `pickCells` / `placeFromPick` clamp it again at the tap, and that second step only lowers. **If the minimum is larger than the grid,** the result is the grid's size: the placement is below the provider's minimum, so the §16.5 frame and `status.json` line appear, and the pick is neither refused nor replaced by a smaller default. **The stepper and the handles** run from the provider's minimum to its maximum at the current cell size, capped by the grid (an axis the provider cannot resize is pinned to its size, and a minimum above the grid is clamped to the grid); they never depend on the current size. **Cell size** here is the §1.5 pitch, which fills the page and ignores the keyboard, so on a landscape page 752.8 × 254.9 dp at 4 × 6 a provider of 260 × 48 dp with no target cells defaults to 2 × 2, with no frame and no status line, and its stepper offers 2–4 wide and 2–6 tall. **Rotation never re-runs the size check** (§16.5).
 - **Corners:** on Android 12+ the hosted view is clipped to `system_app_widget_background_radius` around the widget's
   background (Launcher3's rule); a widget that rounds its own `@android:id/background` keeps its shape.
 - **TalkBack:** custom action `Resize…` opens a sheet with Width and Height steppers (current, min, max shown as
   `Width, 2 of 4`), `Done` writes once. Also `Move to…` (existing) and `Remove from home`.
-- **Home long-press `Resize` (polish-audit item 12).** The home (non-edit) item sheet offers `Resize` (`menu_resize`, no ellipsis) for `appWidget` (live or any §16.2 placeholder) and for `card` (live or a consent tile). It does not appear for apps, folders or shortcuts, nor for `text` / `clock` or the title bar. It is separate from the TalkBack custom action `Resize…`, which opens the stepper sheet above. Tapping `Resize` enters normal edit mode (§4.1) with that item already selected and its resize handles showing, and reuses the handle and cell-snap path in this section. You leave it the usual §4.1 ways: `Done`, Back, Home, or 30 s idle. When TalkBack is on, the menu's `Resize` opens that same stepper sheet instead of the handles, because the handles aren't usable by touch exploration. There is no extra haptic beyond the menu-open tick.
+- **Home long-press `Resize` (polish-audit item 12).** The home (non-edit) item sheet offers `Resize` (`menu_resize`, no ellipsis) for `appWidget` (live or any §16.2 placeholder) and for `card` (live or a consent tile). It does not appear for apps, folders or shortcuts, nor for `text` / `clock` or the title bar. It is separate from the TalkBack custom action `Resize…`, which opens the stepper sheet above. Tapping `Resize` enters normal edit mode (§4.1) with that item already selected and its resize handles showing, and reuses the handle and cell-snap path in this section. You leave it the usual §4.1 ways: `Done`, Back, Home, or 30 s idle. When TalkBack is on, **or the sheet was opened from the keyboard** (held Enter, numpad Enter, D-pad centre or the menu key; §16.7.3), the menu's `Resize` opens that same stepper sheet instead of the handles, because the handles aren't usable by touch exploration or without a pointer. There is no extra haptic beyond the menu-open tick.
 
 ### 16.5 Out-of-range size cue (Q-W5)
 Warning only is not enough on the home screen. **Also a visual cue:** a 2 dp amber outline around the live widget (or
 placeholder) and a small ▲ badge at the top-end corner. TalkBack appends `, size may be wrong`. The error sheet's
 Warnings section and `status.json` carry the path message (same style as §15.1), e.g.
-`elements[3]: size 1×1 is below the provider's minimum 2×1. Shown at 1×1 anyway.` No auto-resize, no banner. **A later cell-size change** (rotation, font scale, a fold) **never warns and never rewrites the placement.** The size check is cached per widget: keyed by the widget's `id` and that widget's own `w`×`h`, and recomputed only when *that* widget's placement is written (pick, resize, or an agent write), against the cell size at that moment. A later cell-size change alone keeps the cached result, and a change to another widget does not recompute this one. A result computed with no provider facts is not cached, so a later install can still flag an oversize placement. A full `tiles()` call retains only live ids (`retainAll`), so a removed id is not reused from the cache: a later placement with the same id is checked at the current cell size (#447). A page-filtered `tiles(c, pageId)` call does not prune other pages' entries; prune runs only when the call is for every page (#452). `Resize` can shrink an oversize widget, cannot grow it past the current maximum, and never forces one down (§16.4).
+`elements[3]: size 1×1 is below the provider's minimum 2×1. Shown at 1×1 anyway.` No auto-resize, no banner. **A later cell-size change** (rotation, font scale, a fold, the keyboard) **never warns, never clears a warning and never rewrites the placement.** With per-orientation layouts each orientation shows its own placement's result. The size check is cached per widget: keyed by the widget's `id` and that widget's own `w`×`h`, and recomputed only when *that* widget's placement is written (pick, resize, or an agent write), against the cell size at that moment. A later cell-size change alone keeps the cached result, and a change to another widget does not recompute this one. A result computed with no provider facts is not cached, so a later install can still flag an oversize placement. A full `tiles()` call retains only live ids (`retainAll`), so a removed id is not reused from the cache: a later placement with the same id is checked at the current cell size (#447). A page-filtered `tiles(c, pageId)` call does not prune other pages' entries; prune runs only when the call is for every page (#452). `Resize` can shrink an oversize widget, cannot grow it past the current maximum, and never forces one down (§16.4).
 
 ### 16.6 Text and clock in the picker (Q-W6)
 - Appear under `Reflow Launcher` in the picker (§16.1). Defaults: `text` → `{page}` at 2×1; `clock` → `{time}` at 2×1.
@@ -1540,9 +1559,8 @@ These rules apply to every **grid-placed** element (`page`, `x`, `y`, `w`, `h`):
   gone from the file. The same write drops any `pages[].overrides["<id>"]` entry, so no dangling-override warning
   follows. Its cells are free at once (the next layout pass, no reflow, §4.2). Nothing else in the file changes.
 - **No confirm dialog.** Same as a folder (§14 R3): the write happens, then the snackbar
-  `Removed "<name>" from home.` [`Undo`] (`removed_element`). TalkBack announces `"<name>" removed.`
-  (`removed_element_a11y`), and `Undo` is also reachable as a
-  custom accessibility action on the snackbar, not only by touch.
+  `Removed "<name>" from home.` [`Undo`] (`removed_element`). That polite snackbar is **the only announcement**, the same line as for an icon, a folder or a dock item (#445). There is no separate `"<name>" removed.` text and no `removed_element_a11y` string (removed in #457, so TalkBack does not read two lines). `Undo` is also reachable as a
+  custom accessibility action on the snackbar, not only by touch. Reaching it with Tab is not yet coded (#448).
 - **Undo window:** 10 s, or the user's Android accessibility **Time to take action** if that's longer:
   `AccessibilityManager.getRecommendedTimeoutMillis(10_000, FLAG_CONTENT_TEXT or FLAG_CONTENT_CONTROLS)`. The held
   device-local state (below) uses this same window.
@@ -1559,6 +1577,8 @@ These rules apply to every **grid-placed** element (`page`, `x`, `y`, `w`, `h`):
   If the `id` is in the file again (an agent re-added it during the window), Undo writes nothing and says so, as
   information rather than a failure: `"<name>" is already back on home.` (`undo_element_back`). Undo never fails
   silently.
+  **A reload of `launcher.json` does not close the Undo snackbar** (#469 item 4, #472). It closes only when it times out, when the user dismisses it, or when Undo is pressed. Undo resolves against **the file as it is at tap time**, not as it was at removal: if the removed id is already in the reloaded file (an agent put it back, in any cells), Undo changes nothing and shows `undo_element_back`; otherwise it restores the held item through the normal path into the reloaded file (its old cells, else the first free rectangle, else no room, as above) and **never rewrites another item's position**. This holds for cards, icons and folders alike: the icon and folder Undo uses the same `undo_element_back` message.
+  **Focus after Undo:** once a card is restored, focus returns to it (TalkBack accessibility focus, or input focus in keyboard mode). It waits for the card to appear first (`FocusReturn.arriving`) (#469 item 1, #472).
 - **Device-local state is held for the Undo window.** On Remove, the phone sets aside everything it keeps for that
   `id`: the consent record (approval ceiling, `Always allow` sites, `Turn off`, history; §17.2, §17.6) and, for an
   `appWidget`, the binding in `bindings.json` and its `appWidgetId`. A successful Undo (at the old cells or a new
@@ -1599,9 +1619,9 @@ These rules apply to every **grid-placed** element (`page`, `x`, `y`, `w`, `h`):
 #### 16.7.3 Which elements offer each action
 | Element | Long-press sheet | TalkBack custom actions |
 |---|---|---|
-| `card`, live | `Permissions`, `Resize`, `Edit layout`, `Remove from home` | `Permissions`, `Resize…`, `Move to…`, `Remove from home` (§17.7) |
-| `card`, consent tile (any §17.3 state, incl. `Turned off` and `Update Reflow Launcher to show this`) | `Review`, `Resize`, `Edit layout`, `Remove from home` | `Review`, `Resize…`, `Move to…`, `Remove from home` (§17.7) |
-| `appWidget`, live or any §16.2 placeholder | `Edit layout`, `Resize`, `Reconfigure` (when reconfigurable), `App info` (when installed), `Remove from home` | `Resize…`, `Move to…`, `Remove from home` (§16.4) |
+| `card`, live | `Permissions`, `Resize`, `Reload data` (only when the card declares `ui.reload`), `Edit layout`, `Move to…` (keyboard or TalkBack opens only), `Remove from home` | `Permissions`, `Resize…`, `Move to…`, `Remove from home` (§17.7) |
+| `card`, consent tile (any §17.3 state, incl. `Turned off` and `Update Reflow Launcher to show this`) | `Review`, `Resize`, `Edit layout`, `Move to…` (keyboard or TalkBack opens only), `Remove from home` | `Review`, `Resize…`, `Move to…`, `Remove from home` (§17.7) |
+| `appWidget`, live or any §16.2 placeholder | `Retry` (a failed view only), `Reconfigure` (when reconfigurable), `Edit layout`, `Resize`, `App info` (when installed), `Move to…` (keyboard or TalkBack opens only), `Remove from home` | `Resize…`, `Move to…`, `Remove from home` (§16.4) |
 | `text` / `clock` (Stage 4) | `Edit layout`, `Remove from home` | `Resize…`, `Move to…`, `Remove from home` |
 | `titleBar` | None (anchored, not on the grid) | None |
 | `enabled: false`, or a grid element whose `type` this version skips | None (nothing is drawn; cells stay reserved) | None |
@@ -1609,6 +1629,8 @@ These rules apply to every **grid-placed** element (`page`, `x`, `y`, `w`, `h`):
 A live `card` with a missing, rejected or stored secret adds **no** item-sheet action and no TalkBack custom action: secrets are managed on the detail page behind `Permissions` (§17.6).
 
 `Resize` (`menu_resize`, no ellipsis) sits right after the item's first action: after `Permissions` on a live `card`, after `Review` on a consent tile, and after `Edit layout` on an `appWidget`. It is not offered on apps, folders, shortcuts, `text` / `clock`, or the title bar. When TalkBack is on, that menu item opens the same stepper sheet as the `Resize…` custom action (§16.4).
+
+**Opened from the keyboard or with TalkBack (#460, #463).** A sheet opened by a held Enter, numpad Enter, D-pad centre or the menu key, or by a semantic long click (TalkBack's double-tap-and-hold, Switch Access), or with touch exploration on, is the *assisted* case. It differs from a touch-opened sheet in two ways: `Resize` opens the Width/Height stepper (§16.4) instead of entering edit mode with handles, and the sheet gets `Move to…` **just before `Remove from home`**, which opens the existing `Move to…` sheet (§16.7.2), with no new screen. A touch-opened sheet is unchanged: no `Move to…`, because Move stays in `Edit layout` there. Focus return and Cancel follow §1.5: Cancel from `Resize` or `Move to…` returns to the item that opened the sheet, and for a hosted widget to its own view. The sheet's `Move to…` row always reads plain `Move to…` (`a11y_move_to`). When no page has room, tapping it changes nothing and announces `No room on any page.`, and its TalkBack custom action reads `Move to…, No room` (`a11y_move_to_no_room`, §16.7.2). The order for an `appWidget` is `Retry`, `Reconfigure`, `Edit layout`, `Resize`, `App info`, `Move to…`, `Remove from home` (`Resize` follows `Edit layout`, `Reconfigure` comes before it). How a keyboard opens the sheet, including the consent tile's short and long Enter, is in §1.5.
 
 The title bar is turned off with `Show title bar` (§15.2), which writes `enabled: false` and never deletes it. A
 disabled or skipped grid element is changed in the file only. The phone never removes what it can't show.
@@ -1618,15 +1640,16 @@ Strings (new; `%1$s` placeholders as in §17.13):
 | ID | Text | Placeholders | Where |
 |---|---|---|---|
 | `removed_element` | `Removed "%1$s" from home.` | 1 = name (title, or the element id, §17.2) | Snackbar with `Undo` |
-| `removed_element_a11y` | `"%1$s" removed.` | 1 = name | TalkBack announcement of the remove |
 | `undo_element_moved` | `Put "%1$s" back on %2$s.` | 1 = name, 2 = page name as `{page}` shows it, else `Page %1$d` (§1.3) | 4 s snackbar, no action; only when Undo lands off the old cells |
 | `undo_element_no_room` | `Couldn't put "%1$s" back. There's no free space.` | 1 = name | Snackbar; Undo found no room |
-| `undo_element_back` | `"%1$s" is already back on home.` | 1 = name | Snackbar; the id was re-added during the window (information) |
+| `undo_element_back` | `"%1$s" is already back on home.` | 1 = name | Snackbar; the id is already in the file at the tap, whether re-added during the window or by a reload (information). Cards, icons and folders |
 | `undo_element_waiting` | `"%1$s" goes back once the layout is saved.` | 1 = name | Snackbar (polite live region) while an Undo waits on a failed save (B5 Retry) or a merge decision (B6); gone when the Undo finishes |
 | `move_element_taken` | `Couldn't move "%1$s": that space is taken.` | 1 = name | Snackbar; target taken at write time |
 | `move_element_no_room` | `No room` | — | Reason on a disabled page in the picker, and on a disabled `Move to…` |
 | `move_element_no_room_any` | `No room on any page.` | — | Announced when the disabled `Move to…` is activated |
 | `menu_resize` | `Resize` | — | Home item-sheet action for `appWidget` and `card` (§16.4, §16.7.3). No ellipsis |
+| `a11y_move_to` | `Move to…` | — | Item-sheet row (keyboard or TalkBack opens, §16.7.3) and the TalkBack custom action |
+| `a11y_move_to_no_room` | `Move to…, No room` | — | The TalkBack custom action when no page has room |
 
 The `Undo` button is the existing one; its window is the one above (10 s or longer).
 
@@ -1852,6 +1875,7 @@ A bottom sheet (not a dialog, so it can scroll and show a preview), opened only 
 ```
 - Title: `Allow "<Title>"?`. Source line: `Added in launcher.json · <time>` or `Added on this phone`. The `says "…"`
   line appears only when the element has `author`. Without it, the preview moves up and no gap is left (Q-C4).
+- **RTL (#446, #467).** In an RTL layout, when these strings are the English fallback, the sheet's heading (`Allow "<Title>"?`, and the broadened heading), its `Added in launcher.json · <time>` source line, its `says "…"` author line and the history lines in `Permissions` are each one left-to-right run with Latin digits, so the quote marks, the dot and the time stay in place. A real translation is left alone. The copy doesn't change, and the spoken pane title stays plain. The review list's own sentence is covered in §1.5.
 - The **preview** draws the widget's layout with every data binding shown as `—` and no actions wired. It shows the
   shape, not data the widget hasn't been allowed to read.
 - Lines are in tier order (§17.1), Show first. An http host or origin is always written in full with its not-private
@@ -2001,6 +2025,8 @@ status dots paired with words.
    isn't measured.
 6. **No images with baked-in text. Pictures only as local `layers` (reflow-widgets.md §4.4); no remote images.** Each picture layer's `scrim` is `"auto"` (the default: a full-card scrim is added when the picture sits directly under content), `"none"` (an explicit choice: no scrim, and contrast is measured against the card surface, not the picture), or a custom `{color, opacity}`. Icons are named Material symbols or an installed app's icon. (A mascot under the text with `scrim: "none"` is the author's choice; contrast is measured against the card surface, not the picture.)
 
+**Cell size and the keyboard (#454, #466).** The cell size that sizes a widget, picks its default and bounds its stepper is the §1.5 pitch: it fills the page for the active orientation and never changes while the keyboard is up, as an inset or as a window resize. The drawn card is capped separately (`k` ≤ 1.5, "Drawn-tile cap" in §1.5) and that cap moves no cell. A picker tap is clamped into the provider's range at the tap (§16.1, §16.4), and the picker dialog itself respects the keyboard (§16.1).
+
 ### 17.9 Primitives
 Six content primitives plus three containers (`column`, `row`, `tile`). Every primitive takes `priority` (0–9, default
 5), optional `showIn` (size classes) and an optional `status` (`ok`/`warn`/`error`/`none`), which draws the dot plus a
@@ -2080,7 +2106,7 @@ right away instead of waiting for the next poll. It doesn't ask the agent for ne
 - TalkBack: the button reads its label, then the role: `<Label>, Button` (a `ui.reload` button reads `Reload data, Button`). A tile with a reload tap adds the custom action `Reload data`.
 
 ### 17.10 Phone → tablet (and any span change)
-The same `launcher.json` syncs to a tablet. Cells are bigger there, up to the §1.5 cap (144 dp wide, 1.25 : 1), and the grid is the file's (Q-D4, Q-L1).
+The same `launcher.json` syncs to a tablet. Cells are bigger there: the §1.5 pitch fills the page (no cap on the pitch), while a card's drawn size stays within `k` ≤ 1.5 (§17.8). The grid is the file's (Q-D4, Q-L1).
 - **Same span, bigger cells:** `k` rises (tokens grow up to 1.5×, text up to 1.25×). Spare room goes to `list auto`
   rows, then to `showIn: ["wide"]` children, then to padding. The text doesn't become a poster.
 - **Bigger span** (the user resizes on the tablet, or the tablet layout gives more): the next declared `layouts` entry
@@ -2529,8 +2555,11 @@ as a starting point the config will be able to override later (§1.5 "Defaults n
 principle: "if the user wants to do weird stuff, we should provide the tools to facilitate it where possible."
 - ✅ **Q-L1** More columns on a tablet? **Decided: the same grid everywhere by default** (Q-D4 stands). A per-class or
   per-orientation grid is a config override ([layout-overrides.md](design/layout-overrides.md), Q-A11).
-- ✅ **Q-L2** Big empty margins or stretched cells? **Decided: centred grid with a 144 dp cell cap** (1.25 : 1). Cap on/off
-  and its size are planned overrides.
+- ✅ **Q-L2** Big empty margins or stretched cells? **Decided (2026-12-10, #466): the cell pitch fills the page.** Cell width is
+  the page width ÷ columns and cell height is the page height ÷ rows for the active orientation, with no cap and no
+  centring. This replaces the earlier "centred grid with a 144 dp cell cap (1.25 : 1)", which left most of a landscape
+  page empty. A tile that should stay visually compact is capped where it is drawn, inside its cell, and the cap changes
+  no size (§1.5).
 - ✅ **Q-L3** Which edge does the dock move to in landscape? **Decided: the end edge** (right, or left in a right-to-left
   language). The edge per orientation and posture (top, bottom, start, end) is a planned override.
 - ✅ **Q-L4** The fold's inner screen (841 × 701): bottom dock or rail? **Decided: bottom**, so unfolding doesn't move
