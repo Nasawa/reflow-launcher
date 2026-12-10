@@ -1620,7 +1620,8 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                     actions = elementActions(t.id, ElementKind.APP_WIDGET),
                     entry = Modifier.hostedEntry(stops, hostKey), before = Modifier.hostedEdge(stops, hostKey, forward = false),
                     after = Modifier.hostedEdge(stops, hostKey, forward = true),
-                    onTabFocusable = { stops?.setCanFocus(hostKey, it) }, onPage = onPage)
+                    onTabFocusable = { stops?.setCanFocus(hostKey, it) }, onPage = onPage,
+                    onHostView = { v -> tab?.setHostView(hostKey, v) })
             }
             // #303 §16.7.2: in edit mode a widget or card is dragged by its whole span (on top, so the widget's own
             // touches pause while editing); it lands only on a fully free rectangle, in one write.

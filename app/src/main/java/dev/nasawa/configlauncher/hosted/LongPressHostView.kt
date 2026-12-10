@@ -91,7 +91,40 @@ open class LongPressHostView(context: Context) : AppWidgetHostView(context) {
             }
             return true
         }
+        if (onLongPress != null && isConfirm(event.keyCode)) return confirmKey(event)
         return super.dispatchKeyEvent(event)
+    }
+
+    /** The DOWN of a confirm key that may still turn out to be a held press (#190); replayed to the widget on a short release. */
+    private var pendingDown: android.view.KeyEvent? = null
+    private var heldDone = false
+
+    private fun isConfirm(code: Int) = code == android.view.KeyEvent.KEYCODE_ENTER || code == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+        code == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
+
+    /**
+     * #190: a held Enter, numpad Enter or centre key on a widget opens the launcher sheet (once, on the first repeat or a
+     * key down with FLAG_LONG_PRESS), never the widget's own long-click or click. The key up of that hold is consumed. A
+     * short press is held back and replayed to the widget on release, so its own Enter handling still runs as a click.
+     */
+    private fun confirmKey(e: android.view.KeyEvent): Boolean {
+        when (e.action) {
+            android.view.KeyEvent.ACTION_DOWN -> {
+                val held = e.repeatCount > 0 || e.isLongPress
+                if (!held) { pendingDown = android.view.KeyEvent(e); heldDone = false }
+                else if (!heldDone && (pendingDown != null || e.repeatCount == 0)) {
+                    heldDone = true; pendingDown = null
+                    assistedLong = true
+                    onLongPress?.invoke()
+                }
+            }
+            android.view.KeyEvent.ACTION_UP -> {
+                val down = pendingDown; val wasHeld = heldDone
+                pendingDown = null; heldDone = false
+                if (down != null && !wasHeld) { super.dispatchKeyEvent(down); return super.dispatchKeyEvent(e) }
+            }
+        }
+        return true
     }
 
     override fun cancelLongPress() { super.cancelLongPress(); handler.removeCallbacks(check) }
