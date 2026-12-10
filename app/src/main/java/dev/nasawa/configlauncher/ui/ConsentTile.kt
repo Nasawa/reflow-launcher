@@ -251,7 +251,7 @@ fun WidgetItemSheet(name: String, live: Boolean, reason: ConsentUi.Reason? = nul
     MenuOpenHaptic()
     // #201 F3: same short-window rule as ItemSheet / #181 — full expand + scroll so every action is reachable.
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismiss, sheetState = sheet) {
+    ModalBottomSheet(onDismiss, sheetState = sheet, modifier = Modifier.ignoreHeldEnter()) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
             Text(name, style = MaterialTheme.typography.titleMedium)
             // #362: `as of 08:38` under the title when the card's data has an `updatedAt`.

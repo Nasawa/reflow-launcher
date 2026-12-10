@@ -78,7 +78,9 @@ fun HostedWidgetCell(tile: HostedWidgets.Tile, runtime: WidgetRuntime?, hostWDp:
                      /** #442 S1: true once the host has a descendant the keyboard can land on; false for a control-less widget. */
                      onTabFocusable: (Boolean) -> Unit = {},
                      /** #458: false while the widget's page is not the shown one; TalkBack then skips the widget's views. */
-                     onPage: Boolean = true) {
+                     onPage: Boolean = true,
+                     /** #465: the bound widget's view while it is on screen, null once released (TalkBack focus goes to it). */
+                     onHostView: (android.view.View?) -> Unit = {}) {
     val id = tile.appWidgetId
     if (tile.state == State.BOUND && id != null && makeView != null) {
         val cue = if (tile.range != null) stringResource(R.string.hosted_size_cue_a11y) else null
@@ -93,6 +95,7 @@ fun HostedWidgetCell(tile: HostedWidgets.Tile, runtime: WidgetRuntime?, hostWDp:
                         (makeView(ctx, id)?.also { v -> v.onLongPress = { if (v.assistedLong) LongSource.fromKeyboard { long() } else long() } }
                             ?: android.widget.FrameLayout(ctx).also { runtime?.viewMissing(tile.id, id) }).also { v ->
                                 watch.attach(v) { reportFocusable(hasKeyboardFocusableDescendant(it)) }
+                                onHostView(v)
                             }
                     },
                     modifier = Modifier.matchParentSize().then(entry),
@@ -106,7 +109,7 @@ fun HostedWidgetCell(tile: HostedWidgets.Tile, runtime: WidgetRuntime?, hostWDp:
                         }
                         watch.attach(v) { reportFocusable(hasKeyboardFocusableDescendant(it)) }
                     },
-                    onRelease = { watch.detach() },
+                    onRelease = { watch.detach(); onHostView(null) },
                 )
             }
             Box(Modifier.size(0.dp).then(after))
@@ -222,7 +225,7 @@ fun HostedWidgetSheet(tile: HostedWidgets.Tile, installed: Boolean, onEditLayout
 
     MenuOpenHaptic()
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismiss, sheetState = sheet) {
+    ModalBottomSheet(onDismiss, sheetState = sheet, modifier = Modifier.ignoreHeldEnter()) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
             Text(tile.label ?: tile.id, style = MaterialTheme.typography.titleMedium)
             Text(stringResource(R.string.widget_sheet_source_file), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

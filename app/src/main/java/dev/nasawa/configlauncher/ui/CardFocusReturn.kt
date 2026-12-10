@@ -60,7 +60,12 @@ internal suspend fun HomeTab.restoreFocus(fr: FocusReturn, accessibility: Boolea
         }
         val h = target?.let { holder(it) }
         val v = h?.view
-        if (accessibility && h != null && v != null) requestAccessibilityFocus(v, h.id)
+        if (accessibility && target != null) {
+            // #465: a bound hosted widget is focused through its own view (see [HomeTab.hostView]).
+            val widget = hostView(target)
+            if (widget != null) widget.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+            else if (h != null && v != null) requestAccessibilityFocus(v, h.id)
+        }
     }
 }
 

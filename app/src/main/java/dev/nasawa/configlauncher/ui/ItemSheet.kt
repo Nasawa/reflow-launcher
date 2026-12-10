@@ -58,7 +58,7 @@ fun ItemSheet(r: ResolvedItem, onAction: (ItemAction) -> Unit, onDismiss: () -> 
     // #201 F3: phone landscape is short; skip the half-height stop (same as #181 drawer) and scroll
     // so Edit layout / App info / Remove stay in the semantics tree.
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismiss, sheetState = sheet) {
+    ModalBottomSheet(onDismiss, sheetState = sheet, modifier = Modifier.ignoreHeldEnter()) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
             Text(m.title, style = MaterialTheme.typography.titleMedium)
             when {
@@ -105,7 +105,7 @@ object HomeMenu {
 fun HomeMenuSheet(pageCount: Int, reviewCount: Int, onAction: (HomeAction) -> Unit, onDismiss: () -> Unit) {
     MenuOpenHaptic()
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismiss, sheetState = sheet) {
+    ModalBottomSheet(onDismiss, sheetState = sheet, modifier = Modifier.ignoreHeldEnter()) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
             HomeMenu.actions(pageCount, reviewCount).forEach { a ->
                 TextButton({ onAction(a) }, Modifier.fillMaxWidth()) {
@@ -142,7 +142,7 @@ object DrawerMenu {
 fun DrawerAppSheet(app: dev.nasawa.configlauncher.model.InstalledApp, includeWork: Boolean, onAction: (DrawerAction) -> Unit, onDismiss: () -> Unit) {
     MenuOpenHaptic()
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismiss, sheetState = sheet) {
+    ModalBottomSheet(onDismiss, sheetState = sheet, modifier = Modifier.ignoreHeldEnter()) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
             Text(Labels.clean(app.label), style = MaterialTheme.typography.titleMedium)
             Text(app.packageName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

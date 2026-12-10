@@ -137,6 +137,15 @@ internal class HomeTab {
     /** The semantics id of a stop's node (#439), kept across recompositions; cleared when the node detaches. */
     fun holder(key: String): SemanticsIdHolder = holders.getOrPut(key) { SemanticsIdHolder() }
 
+    /**
+     * #465: a bound hosted widget's own view, by stop key (`h:<id>`). TalkBack puts accessibility focus on the widget through
+     * this view: the Compose cell around it has no content of its own, so asking for focus on the cell's semantics id lands
+     * on the next focusable stop instead of the widget.
+     */
+    private val hostViews = mutableMapOf<String, android.view.View>()
+    fun setHostView(key: String, v: android.view.View?) { if (v == null) hostViews.remove(key) else hostViews[key] = v }
+    fun hostView(key: String): android.view.View? = hostViews[key]?.takeIf { it.isAttachedToWindow }
+
     /** The input-focus requester of a stop on any page that is on screen. */
     fun entry(key: String): FocusRequester? = pages.values.firstNotNullOfOrNull { it.entry(key) }
 
