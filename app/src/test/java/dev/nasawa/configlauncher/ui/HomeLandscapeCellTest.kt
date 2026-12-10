@@ -53,7 +53,8 @@ class HomeLandscapeCellTest {
         val (cw, ch) = rt.cellDp!!
         assertTrue("four columns of the landscape window, not a portrait one (cell $cw × $ch)", cw * 4 <= 914f && cw > 60f)
         assertTrue("five rows of the landscape height (cell $cw × $ch)", ch * 5 <= 411f)
-        assertTrue("cells stay at most 1.25 × as wide as tall (cell $cw × $ch)", cw <= ch * 1.25f + 1f)
+        // #466: the pitch fills the page slot, so landscape cells are wider than tall.
+        assertTrue("landscape cells are wider than tall once the pitch fills the page (cell $cw × $ch)", cw > ch)
         insets(450)
         val (cw2, ch2) = rt.cellDp!!
         assertEquals("an open keyboard does not change the cell width", cw, cw2, 0.01f)
@@ -91,7 +92,7 @@ class HomeLandscapeCellTest {
         insets(0)
         val (cw, ch) = rt.cellDp!!
         assertTrue("baseline cells are the large landscape ones (cell $cw × $ch)", cw > 80f && ch > 60f)
-        assertEquals(3 to 1, HostedWidgets.cells(250f, cw) to HostedWidgets.cells(56f, ch))
+        assertEquals(2 to 1, HostedWidgets.cells(250f, cw) to HostedWidgets.cells(56f, ch))
         val (fullH, windowH) = shrinkWindow(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         assertTrue("test setup: the window must actually shrink (now $windowH, was $fullH)", windowH < fullH - 8)
         // Re-apply the system bars with the IME inset at 0 (ruling item 1: the window shrinks while the keyboard
@@ -101,8 +102,8 @@ class HomeLandscapeCellTest {
         assertEquals("an IME-resized window does not change the cell width", cw, cw2, 0.01f)
         assertEquals("an IME-resized window does not change the cell height", ch, ch2, 0.01f)
         assertEquals(
-            "a 250×56 shortcuts provider stays 3×1, not a 5×2 minimum from the shrunken window",
-            3 to 1,
+            "a 250×56 shortcuts provider stays 2×1 when the window is shrink-wrapped",
+            2 to 1,
             HostedWidgets.cells(250f, cw2) to HostedWidgets.cells(56f, ch2),
         )
     }

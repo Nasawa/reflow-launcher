@@ -110,14 +110,15 @@ class PhoneLandLayoutTest {
         assertTrue("grid height $gridH dp should fit 5×48", gridH >= 5f * HomeGeometry.MIN_TOUCH_DP - 1f)
         val pitch = HomeGeometry.pitch(720f, gridH, 4, 5, HomeGeometry.WidthClass.Medium, density)
         assertTrue("pitchH ≥ 48: ${pitch.pitchH}", pitch.pitchH >= HomeGeometry.MIN_TOUCH_DP - 0.5f)
-        assertTrue("W ≤ 1.25·H: ${pitch.pitchW}/${pitch.pitchH}", pitch.pitchW <= 1.25f * pitch.pitchH + 0.01f)
+        // #466: the pitch fills the page column.
+        assertEquals(720f / 4f, pitch.pitchW, 0.5f)
 
         var checked = 0
         fun walk(n: androidx.compose.ui.semantics.SemanticsNode) {
             val b = n.boundsInRoot
             val w = b.width / density
             val h = b.height / density
-            if (SemanticsActions.OnClick in n.config && w in 40f..160f && h in 40f..160f) {
+            if (SemanticsActions.OnClick in n.config && w in 40f..260f && h in 40f..160f) {
                 assertTrue("tile width $w ≥ 48", w >= HomeGeometry.MIN_TOUCH_DP - 0.5f)
                 assertTrue("tile height $h ≥ 48", h >= HomeGeometry.MIN_TOUCH_DP - 0.5f)
                 checked++
@@ -229,7 +230,7 @@ class PhoneLandLayoutTest {
             val b = n.boundsInRoot
             val w = b.width / density
             val h = b.height / density
-            if (SemanticsActions.OnClick in n.config && w in 40f..160f && h in 40f..160f) {
+            if (SemanticsActions.OnClick in n.config && w in 40f..260f && h in 40f..160f) {
                 tiles += b
             }
             n.children.forEach(::walk)
@@ -305,7 +306,7 @@ class PhoneLandLayoutTest {
             val b = n.boundsInRoot
             val w = b.width / density
             val h = b.height / density
-            if (SemanticsActions.OnClick in n.config && w in 40f..160f && h in 40f..160f) {
+            if (SemanticsActions.OnClick in n.config && w in 40f..260f && h in 40f..160f) {
                 assertTrue("tile height $h ≥ 48", h >= HomeGeometry.MIN_TOUCH_DP - 0.5f)
                 checked++
             }
@@ -388,7 +389,7 @@ class PhoneLandLayoutTest {
                 val t = n.touchBoundsInRoot
                 val w = t.width / density
                 val h = t.height / density
-                if (w in 40f..160f && h in 40f..160f && t.top + 0.5f < barBottom && t.bottom > barBottom) {
+                if (w in 40f..260f && h in 40f..160f && t.top + 0.5f < barBottom && t.bottom > barBottom) {
                     assertTrue(
                         "tile touch $t encroaches into title bar clickable (barBottom=$barBottom); " +
                             "device a11y would clip the {page} clickable under 48 dp",
