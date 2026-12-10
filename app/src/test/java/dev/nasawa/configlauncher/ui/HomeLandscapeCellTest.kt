@@ -94,9 +94,9 @@ class HomeLandscapeCellTest {
         assertEquals(3 to 1, HostedWidgets.cells(250f, cw) to HostedWidgets.cells(56f, ch))
         val (fullH, windowH) = shrinkWindow(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         assertTrue("test setup: the window must actually shrink (now $windowH, was $fullH)", windowH < fullH - 8)
-        // Re-apply the system bars plus the keyboard, so the pager slot has the same chrome as before and the IME is
-        // visible; setLayout alone can drop the insets.
-        insets(windowH.let { fullH - it })
+        // Re-apply the system bars with the IME inset at 0 (ruling item 1: the window shrinks while the keyboard
+        // inset reads 0); setLayout alone can drop the insets. Reintroducing a keyboard-visible condition fails here.
+        insets(0)
         val (cw2, ch2) = rt.cellDp!!
         assertEquals("an IME-resized window does not change the cell width", cw, cw2, 0.01f)
         assertEquals("an IME-resized window does not change the cell height", ch, ch2, 0.01f)

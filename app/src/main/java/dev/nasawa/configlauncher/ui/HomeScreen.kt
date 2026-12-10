@@ -1395,10 +1395,10 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
         val availW = maxWidth.value
         val densityScale = androidx.compose.ui.platform.LocalDensity.current.density
         // #466: an IME-resized activity window (adjust=resize) shrinks BoxWithConstraints even when
-        // homeDrawingInsets ignore the IME as an inset. Add the lost height back only when the keyboard did the
-        // shrinking: fullscreen (not split-screen/freeform, where the pane is legitimately shorter than the
-        // display), keyboard visible, and the window's soft-input mode is adjust=resize. Otherwise the measured
-        // slot is used as-is.
+        // homeDrawingInsets ignore the IME as an inset, and even when the IME inset itself reads 0. Add the lost
+        // height back when the window is fullscreen (not split-screen/freeform, where the pane is legitimately
+        // shorter than the display) and its soft-input mode is adjust=resize. Otherwise the measured slot is used
+        // as-is.
         val availH = run {
             val activity = androidx.activity.compose.LocalActivity.current
             if (activity == null) maxHeight.value
@@ -1410,9 +1410,8 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                 // (Robolectric, and some API 29 devices). Never use an unlaid-out 0 as current.
                 val decorHpx = activity.window.decorView.height
                 val currentHpx = if (decorHpx > 0) kotlin.math.min(metricsHpx, decorHpx) else metricsHpx
-                val imeVisible = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
                 val addBack = HomeGeometry.keyboardResizedWindow(
-                    activity.isInMultiWindowMode, imeVisible, activity.window.attributes.softInputMode,
+                    activity.isInMultiWindowMode, activity.window.attributes.softInputMode,
                 )
                 HomeGeometry.pagerAvailH(maxHeight.value, currentHpx / densityScale, maxHpx / densityScale, addBack)
             }

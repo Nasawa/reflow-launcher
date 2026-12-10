@@ -214,14 +214,14 @@ object HomeGeometry {
         if (!addBack) measuredH else measuredH + (maxWindowH - currentWindowH).coerceAtLeast(0f)
 
     /**
-     * #466: true only when the activity window was shrink-wrapped by the keyboard: the window is fullscreen (not
-     * [multiWindow]: split-screen and freeform panes are shorter than the display for their own reasons), the
-     * keyboard is up ([imeVisible]), and the window's soft-input adjust mode is `SOFT_INPUT_ADJUST_RESIZE`
-     * ([softInputAdjust]). With `adjust=pan` or `adjust=nothing` the window does not shrink for the keyboard, so a
-     * shorter window is not the keyboard's doing and nothing is added back.
+     * #466: true when a shorter window can be put down to the keyboard: the window is fullscreen (not [multiWindow]:
+     * split-screen and freeform panes are shorter than the display for their own reasons) and the window's soft-input
+     * adjust mode is `SOFT_INPUT_ADJUST_RESIZE`. With `adjust=pan` or `adjust=nothing` the window does not shrink for
+     * the keyboard, so a shorter window is not the keyboard's doing and nothing is added back. The keyboard inset is
+     * deliberately not consulted: ruling item 1 is the case where the window shrinks while the IME inset reads 0.
      */
-    fun keyboardResizedWindow(multiWindow: Boolean, imeVisible: Boolean, softInputMode: Int): Boolean =
-        !multiWindow && imeVisible && (softInputMode and SOFT_INPUT_MASK_ADJUST) == SOFT_INPUT_ADJUST_RESIZE
+    fun keyboardResizedWindow(multiWindow: Boolean, softInputMode: Int): Boolean =
+        !multiWindow && (softInputMode and SOFT_INPUT_MASK_ADJUST) == SOFT_INPUT_ADJUST_RESIZE
 
     /** `WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE` (0x10) and `SOFT_INPUT_MASK_ADJUST` (0xf0), kept here so this object stays Android-free. */
     const val SOFT_INPUT_ADJUST_RESIZE = 0x10

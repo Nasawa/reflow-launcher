@@ -166,35 +166,32 @@ class HomeGeometryTest {
     }
 
     /**
-     * #466 (Grace round 2): `computeMaximumWindowMetrics` is the whole display. In split-screen or freeform the pane is
-     * legitimately shorter (an 890 dp display with a ~445 dp pane), so the add-back applies only when the keyboard
-     * shrank the window: fullscreen, keyboard visible, soft-input adjust=resize.
+     * #466 (Grace rounds 2–3): `computeMaximumWindowMetrics` is the whole display. In split-screen or freeform the pane
+     * is legitimately shorter (an 890 dp display with a ~445 dp pane), so the add-back applies only when the window is
+     * fullscreen and its soft-input mode is adjust=resize. The keyboard inset is not a condition: the window can shrink
+     * while the IME inset reads 0.
      */
     @Test fun pagerAvailHDoesNotAddBackAMultiWindowOrNonKeyboardShortPane() {
         val resize = HomeGeometry.SOFT_INPUT_ADJUST_RESIZE
         val pan = 0x20
         val nothing = 0x30
         val unspecified = 0
-        // Split-screen / freeform: shorter pane, even with the keyboard up and adjust=resize.
-        assertFalse(HomeGeometry.keyboardResizedWindow(multiWindow = true, imeVisible = true, softInputMode = resize))
-        // Fullscreen, keyboard closed: a shorter window is not the keyboard.
-        assertFalse(HomeGeometry.keyboardResizedWindow(multiWindow = false, imeVisible = false, softInputMode = resize))
+        // Split-screen / freeform: shorter pane, even with adjust=resize.
+        assertFalse(HomeGeometry.keyboardResizedWindow(multiWindow = true, softInputMode = resize))
         // adjust=pan / nothing / unspecified: the window does not shrink for the keyboard.
-        assertFalse(HomeGeometry.keyboardResizedWindow(multiWindow = false, imeVisible = true, softInputMode = pan))
-        assertFalse(HomeGeometry.keyboardResizedWindow(multiWindow = false, imeVisible = true, softInputMode = nothing))
-        assertFalse(HomeGeometry.keyboardResizedWindow(multiWindow = false, imeVisible = true, softInputMode = unspecified))
-        // The one case that adds back.
-        assertTrue(HomeGeometry.keyboardResizedWindow(multiWindow = false, imeVisible = true, softInputMode = resize))
-        // State bits (e.g. stateAlwaysHidden) do not change the adjust part once masked by the caller.
-        assertTrue(HomeGeometry.keyboardResizedWindow(multiWindow = false, imeVisible = true, softInputMode = resize or 0x03))
+        assertFalse(HomeGeometry.keyboardResizedWindow(multiWindow = false, softInputMode = pan))
+        assertFalse(HomeGeometry.keyboardResizedWindow(multiWindow = false, softInputMode = nothing))
+        assertFalse(HomeGeometry.keyboardResizedWindow(multiWindow = false, softInputMode = unspecified))
+        // Fullscreen adjust=resize adds back, whether or not the IME inset is reported.
+        assertTrue(HomeGeometry.keyboardResizedWindow(multiWindow = false, softInputMode = resize))
+        // State bits (e.g. stateAlwaysHidden) do not change the adjust part.
+        assertTrue(HomeGeometry.keyboardResizedWindow(multiWindow = false, softInputMode = resize or 0x03))
 
         // An 890 dp display, a ~445 dp pane: measured slot 420, current window 445, max 890.
-        val split = HomeGeometry.keyboardResizedWindow(multiWindow = true, imeVisible = false, softInputMode = resize)
+        val split = HomeGeometry.keyboardResizedWindow(multiWindow = true, softInputMode = resize)
         assertEquals(420f, HomeGeometry.pagerAvailH(420f, 445f, 890f, addBack = split), 0.01f)
-        val splitIme = HomeGeometry.keyboardResizedWindow(multiWindow = true, imeVisible = true, softInputMode = resize)
-        assertEquals(420f, HomeGeometry.pagerAvailH(420f, 445f, 890f, addBack = splitIme), 0.01f)
-        // Fullscreen keyboard resize still adds the lost height back.
-        val ime = HomeGeometry.keyboardResizedWindow(multiWindow = false, imeVisible = true, softInputMode = resize)
-        assertEquals(362f, HomeGeometry.pagerAvailH(202f, 251f, 411f, addBack = ime), 0.01f)
+        // Fullscreen adjust=resize adds the lost height back.
+        val full = HomeGeometry.keyboardResizedWindow(multiWindow = false, softInputMode = resize)
+        assertEquals(362f, HomeGeometry.pagerAvailH(202f, 251f, 411f, addBack = full), 0.01f)
     }
 }

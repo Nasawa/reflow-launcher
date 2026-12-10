@@ -2,7 +2,6 @@ package dev.nasawa.configlauncher.ui
 
 import android.appwidget.AppWidgetProviderInfo
 import android.os.Build
-import android.view.WindowManager
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -22,7 +21,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -31,7 +29,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.graphics.drawable.toBitmap
 import dev.nasawa.configlauncher.R
 import dev.nasawa.configlauncher.hosted.WidgetRuntime
@@ -79,26 +76,6 @@ fun WidgetPicker(
     // #466: not decorFitsSystemWindows (the default): before Android 15 the dialog's decor then swallows the insets, so the
     // keyboard (and the bars) never reach `safeDrawing` below and the list ran under the keyboard.
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        val view = LocalView.current
-        // #466: `decorFitsSystemWindows = false` already makes Compose's Dialog set the dialog window to
-        // adjust=resize below API 31 (adjust=nothing from API 31). Compose re-applies that in its own SideEffect on
-        // every recomposition, and posted runnables can run before it on Robolectric. The pre-draw pass runs after the
-        // frame's composition effects, so set the mode there, and keep it in step on later frames.
-        DisposableEffect(view) {
-            val observer = view.viewTreeObserver
-            val preDraw = android.view.ViewTreeObserver.OnPreDrawListener {
-                val w = (view.parent as? DialogWindowProvider)?.window
-                if (w != null) {
-                    val want = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-                    if (w.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST != want) {
-                        w.setSoftInputMode(want)
-                    }
-                }
-                true
-            }
-            observer.addOnPreDrawListener(preDraw)
-            onDispose { if (observer.isAlive) observer.removeOnPreDrawListener(preDraw) }
-        }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
