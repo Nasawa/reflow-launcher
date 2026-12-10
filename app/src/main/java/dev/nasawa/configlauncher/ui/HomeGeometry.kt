@@ -202,6 +202,32 @@ object HomeGeometry {
         ((availW - pitch.blockW) / 2f).coerceAtLeast(0f) to ((availH - pitch.blockH) / 2f).coerceAtLeast(0f)
 
     /**
+     * #466: the pager slot's height for cell metrics, in the same unit as the three arguments (dp).
+     * [measuredH] is what `BoxWithConstraints` saw. [maxWindowH] − [currentWindowH] is how much shorter the window is
+     * than the largest window the display allows (`WindowMetricsCalculator.computeMaximumWindowMetrics`). That
+     * difference is the keyboard only sometimes: in split-screen or freeform the pane is legitimately shorter than the
+     * display, and `resizeableActivity="true"`, so adding it back there would inflate the cells. [addBack] is therefore
+     * true only when the window shrank because of the keyboard ([keyboardResizedWindow]); otherwise [measuredH] is
+     * returned unchanged.
+     */
+    fun pagerAvailH(measuredH: Float, currentWindowH: Float, maxWindowH: Float, addBack: Boolean): Float =
+        if (!addBack) measuredH else measuredH + (maxWindowH - currentWindowH).coerceAtLeast(0f)
+
+    /**
+     * #466: true when a shorter window can be put down to the keyboard: the window is fullscreen (not [multiWindow]:
+     * split-screen and freeform panes are shorter than the display for their own reasons) and the window's soft-input
+     * adjust mode is `SOFT_INPUT_ADJUST_RESIZE`. With `adjust=pan` or `adjust=nothing` the window does not shrink for
+     * the keyboard, so a shorter window is not the keyboard's doing and nothing is added back. The keyboard inset is
+     * deliberately not consulted: ruling item 1 is the case where the window shrinks while the IME inset reads 0.
+     */
+    fun keyboardResizedWindow(multiWindow: Boolean, softInputMode: Int): Boolean =
+        !multiWindow && (softInputMode and SOFT_INPUT_MASK_ADJUST) == SOFT_INPUT_ADJUST_RESIZE
+
+    /** `WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE` (0x10) and `SOFT_INPUT_MASK_ADJUST` (0xf0), kept here so this object stays Android-free. */
+    const val SOFT_INPUT_ADJUST_RESIZE = 0x10
+    const val SOFT_INPUT_MASK_ADJUST = 0xf0
+
+    /**
      * Expected t7-land (960 × 600) row pitch once the rail and the top-row reclaim land (§1.5 / L4).
      * [chromeAboveBelowDp] defaults to [T7_LAND_CHROME_ESTIMATE_DP] — harness / advisory only.
      * Does not write `warn_titlebar_fit`; runtime layout measures the real page-column height.

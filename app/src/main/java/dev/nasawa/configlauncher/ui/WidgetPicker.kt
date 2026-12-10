@@ -73,7 +73,9 @@ fun WidgetPicker(
     val group = stringResource(R.string.recipe_group)
     val labels = recipes.associateWith { stringResource(recipeLabel(it)) }
     val shownRecipes = remember(recipes, query, group, labels) { WidgetPickerModel.recipes(recipes, group, { labels.getValue(it) }, query) }
-    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
+    // #466: not decorFitsSystemWindows (the default): before Android 15 the dialog's decor then swallows the insets, so the
+    // keyboard (and the bars) never reach `safeDrawing` below and the list ran under the keyboard.
+    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {

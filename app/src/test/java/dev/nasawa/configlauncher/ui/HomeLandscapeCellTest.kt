@@ -1,0 +1,133 @@
+package dev.nasawa.configlauncher.ui
+
+
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.core.graphics.Insets
+import androidx.core.view.WindowInsetsCompat
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.nasawa.configlauncher.ConfigLauncherApp
+import dev.nasawa.configlauncher.hosted.HostedWidgets
+import dev.nasawa.configlauncher.MainActivity
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+/**
+ * #466 (Archimedes' ruling, item 1): the cell size home reports to the widget size math comes from the landscape window
+ * and the 4 × 5 grid, with the system bars but never the keyboard. Cells in landscape are measured from the real width
+ * and height, so a pick sized against them is not sized against a portrait or keyboard-shrunk window.
+ */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35], qualifiers = "w914dp-h411dp-land-420dpi")
+class HomeLandscapeCellTest {
+    private val compose = createAndroidComposeRule<MainActivity>()
+    private val seed = HomeScreenSeed.rule(
+        pageItems = listOf(HomeScreenSeed.app("a-a", "AppA", 0, 0, HomeScreenSeed.ABSENT)),
+        hostedProvider = true,
+    )
+    @get:Rule val chain: RuleChain = RuleChain.outerRule(seed).around(compose)
+
+    private fun insets(imePx: Int) {
+        val v = compose.onRoot().fetchSemanticsNode().root as android.view.View
+        compose.runOnUiThread {
+            val w = WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(0, 66, 0, 63))
+                .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, imePx))
+                .setVisible(WindowInsetsCompat.Type.ime(), imePx > 0)
+                .build().toWindowInsets() as android.view.WindowInsets
+            v.rootView.dispatchApplyWindowInsets(w)
+        }
+        compose.waitForIdle()
+    }
+
+    @Test fun landscapeCellsComeFromTheLandscapeWindowAndIgnoreTheKeyboard() {
+        compose.waitForIdle()
+        val rt = (compose.activity.application as ConfigLauncherApp).widgets
+        insets(0)
+        val (cw, ch) = rt.cellDp!!
+        assertTrue("four columns of the landscape window, not a portrait one (cell $cw × $ch)", cw * 4 <= 914f && cw > 60f)
+        assertTrue("five rows of the landscape height (cell $cw × $ch)", ch * 5 <= 411f)
+        assertTrue("cells stay at most 1.25 × as wide as tall (cell $cw × $ch)", cw <= ch * 1.25f + 1f)
+        insets(450)
+        val (cw2, ch2) = rt.cellDp!!
+        assertEquals("an open keyboard does not change the cell width", cw, cw2, 0.01f)
+        assertEquals("an open keyboard does not change the cell height", ch, ch2, 0.01f)
+        assertNotNull(rt.picks(dev.nasawa.configlauncher.model.Grid(4, 5)))
+    }
+
+    /** Shrinks the activity window the way `SOFT_INPUT_ADJUST_RESIZE` does, and sets the window's soft-input mode. */
+    private fun shrinkWindow(softInputMode: Int): Pair<Int, Int> {
+        val activity = compose.activity
+        val d = activity.resources.displayMetrics.density
+        val decor = activity.window.decorView
+        val fullH = decor.height
+        val shrunkH = (fullH - (160 * d).toInt()).coerceAtLeast((200 * d).toInt())
+        compose.runOnUiThread {
+            activity.window.setSoftInputMode(softInputMode)
+            activity.window.setLayout(decor.width, shrunkH)
+            val content = activity.findViewById<android.view.View>(android.R.id.content)
+            content?.layoutParams = content.layoutParams.apply { height = shrunkH }
+            content?.requestLayout()
+        }
+        compose.waitForIdle()
+        return fullH to activity.window.decorView.height
+    }
+
+    /**
+     * #466 item 1: a fullscreen window shrink-wrapped by the keyboard (`adjust=resize`, keyboard visible) must not
+     * shrink the cell metrics. Robolectric's maximum and current WindowMetrics both stay at the full size when the
+     * activity window is resized (debug: max and current 1078 px while the decor is 658 px), so this drives a real
+     * resized activity window without freezing any metrics: the production path reads the decor height as current.
+     */
+    @Test fun landscapeCellsIgnoreAnImeResizedWindow() {
+        compose.waitForIdle()
+        val rt = (compose.activity.application as ConfigLauncherApp).widgets
+        insets(0)
+        val (cw, ch) = rt.cellDp!!
+        assertTrue("baseline cells are the large landscape ones (cell $cw × $ch)", cw > 80f && ch > 60f)
+        assertEquals(3 to 1, HostedWidgets.cells(250f, cw) to HostedWidgets.cells(56f, ch))
+        val (fullH, windowH) = shrinkWindow(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        assertTrue("test setup: the window must actually shrink (now $windowH, was $fullH)", windowH < fullH - 8)
+        // Re-apply the system bars with the IME inset at 0 (ruling item 1: the window shrinks while the keyboard
+        // inset reads 0); setLayout alone can drop the insets. Reintroducing a keyboard-visible condition fails here.
+        insets(0)
+        val (cw2, ch2) = rt.cellDp!!
+        assertEquals("an IME-resized window does not change the cell width", cw, cw2, 0.01f)
+        assertEquals("an IME-resized window does not change the cell height", ch, ch2, 0.01f)
+        assertEquals(
+            "a 250×56 shortcuts provider stays 3×1, not a 5×2 minimum from the shrunken window",
+            3 to 1,
+            HostedWidgets.cells(250f, cw2) to HostedWidgets.cells(56f, ch2),
+        )
+    }
+
+    /**
+     * #466 (Grace round 2): in split-screen / freeform the pane is legitimately shorter than the display, so a shorter
+     * window gets no add-back there, even with the keyboard up and `adjust=resize`. Same for a fullscreen window whose
+     * soft-input mode is `adjust=pan` (the API 29 A51-profile device) — it does not shrink for the keyboard.
+     */
+    @Test fun landscapeCellsGetNoAddBackInMultiWindowOrWithAdjustPan() {
+        compose.waitForIdle()
+        val rt = (compose.activity.application as ConfigLauncherApp).widgets
+        insets(0)
+        val (cw, ch) = rt.cellDp!!
+        org.robolectric.Shadows.shadowOf(compose.activity).setInMultiWindowMode(true)
+        val (fullH, windowH) = shrinkWindow(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        assertTrue("test setup: the window must actually shrink (now $windowH, was $fullH)", windowH < fullH - 8)
+        insets(fullH - windowH)
+        val (mw, mh) = rt.cellDp!!
+        assertTrue("multi-window: the shorter pane is used as measured (cell $mw × $mh, full $cw × $ch)", mh < ch - 1f)
+        org.robolectric.Shadows.shadowOf(compose.activity).setInMultiWindowMode(false)
+        compose.runOnUiThread { compose.activity.window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN) }
+        compose.waitForIdle()
+        insets(fullH - windowH)
+        val (pw, ph) = rt.cellDp!!
+        assertTrue("adjust=pan: no add-back (cell $pw × $ph, full $cw × $ch)", ph < ch - 1f)
+    }
+}
