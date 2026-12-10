@@ -126,7 +126,7 @@ without much foreseeable value, cut that thread. Functional, not one-size-fits-a
 | `when` | object, **required** | The matcher (§4.3). `{}` matches every window |
 | `grid` | `{columns, rows}`, both required, 2–12 | Atomic: both values come from the same entry. Defines a layout (§6) |
 | `positions` | object, id → `{page?, x, y[, w, h]}`, at most 2000 keys | Only allowed in an entry that also sets `grid` (§6.1) |
-| `cellCap` | `{enabled?, maxWidthDp?, maxAspect?}` | `enabled` (bool, default true on Medium/Expanded and false on Compact, as in ux.md §1.5) turns both the cap and centring on or off. `maxWidthDp` is 64–480 (default 144). `maxAspect` is 1.0–3.0 (default 1.25) |
+| `cellCap` | `{enabled?, maxWidthDp?, maxAspect?}` | Planned override key (§5.2). It does not cap the cell pitch, which fills the page (#466); its meaning as a drawing option is not decided. `maxWidthDp` is 64–480 (default 144). `maxAspect` is 1.0–3.0 (default 1.25) |
 | `dock` | `{edge}` | `auto` (the ux.md §1.5 rule) \| `bottom` \| `top` \| `start` \| `end` (§5.3) |
 | `fold` | `{halfOpened}` | `auto` \| `start` \| `end` \| `span` (§9). Applies whenever the hinge separates (`isSeparating`), so half-open folds and flat dual-screen hinges |
 
@@ -159,10 +159,12 @@ It replaces columns × rows on the windows it matches. The ux.md §1.5 cell math
 covered in §6.
 
 ### 5.2 `cellCap`
-- `enabled: false`: no cap and no centring. Cells fill the page area, as on Compact today.
-- `enabled: true` on Compact: the cap and centring apply there too.
-- `maxWidthDp` and `maxAspect` replace 144 and 1.25 in the ux.md §1.5 formulas. The `pitchH ≤ 1.5 × pitchW` bound stays
-  fixed.
+**Superseded for the cell pitch (#466, ruled 2026-12-10).** The cell pitch fills the page area in every width class: cell
+width = page width ÷ columns, cell height = page height ÷ rows, for the active orientation (ux.md §1.5, Q-L2). Nothing caps
+or centres the pitch, on Compact, Medium or Expanded, so `cellCap` cannot cap or centre the cell. A cap on how a tile looks
+is a drawing choice inside its cells and changes no cell size, pick, `Resize`, size check or stepper bound (ux.md §1.5 "The
+drawn-tile cap is visual only"). Whether `cellCap` (`enabled`, `maxWidthDp`, `maxAspect`) is kept as such a drawing option,
+renamed or dropped is not decided here; nothing in the code reads it today.
 
 ### 5.3 `dock.edge`
 - `auto` is the ux.md §1.5 rule. `bottom` is a bar at the content width, as today.
@@ -420,7 +422,7 @@ file (Q-A12), never from the window: each override entry is checked **as if** it
 | `warn_orientation_lock_ignored` | `orientationLock "%1$s": this screen ignores app orientation locks (Android 16 and later), so home rotates freely here.` |
 
 The **title-bar fit check** (Q-A12) runs on a synthetic portrait window at `smallestScreenWidthDp` and applies the
-entries that would match that window, so a `cellCap` override can change the content width it checks.
+entries that would match that window, so a `cellCap` override could once have changed the content width it checks. Since #466 the cell pitch fills the page, and `cellCap` cannot cap or centre the cell (§5.2).
 
 ## 11. Staging after dev8 (PR-sized slices for Sprite)
 
