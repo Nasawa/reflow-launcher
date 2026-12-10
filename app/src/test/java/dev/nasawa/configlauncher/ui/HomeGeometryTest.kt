@@ -35,43 +35,40 @@ class HomeGeometryTest {
         }
     }
 
-    @Test fun medium600CapsAt144AndCentres() {
-        // t7-port-ish: 600 × 800 grid area, 4 × 5 → pitchW = 144, block 576, 12 dp side margins.
+    @Test fun medium600FillsThePage() {
+        // #466 (Archimedes, 7577194624): 600 × 800 grid area, 4 × 5 → 150 × 160 dp cells; no 144 dp or aspect cap.
         val p = HomeGeometry.pitch(600f, 800f, 4, 5, HomeGeometry.WidthClass.Medium)
         assertTrue(p.capped)
-        assertEquals(144f, p.pitchW, 0.01f)
-        assertEquals(576f, p.blockW, 0.01f)
-        assertTrue("pitchH ≤ H0", p.pitchH <= 800f / 5f + 0.01f)
-        assertTrue("W/H ≤ 1.25", p.pitchW / p.pitchH <= 1.25f + 0.01f)
-        assertTrue("H/W ≤ 1.5", p.pitchH / p.pitchW <= 1.5f + 0.01f)
+        assertEquals(150f, p.pitchW, 0.01f)
+        assertEquals(160f, p.pitchH, 0.01f)
+        assertEquals(600f, p.blockW, 0.01f)
+        assertEquals(800f, p.blockH, 0.01f)
         val (ox, oy) = HomeGeometry.blockOrigin(600f, 800f, p)
-        assertEquals((600f - 576f) / 2f, ox, 0.01f)
-        assertEquals((800f - p.blockH) / 2f, oy, 0.01f)
-        assertEquals(ox, 600f - p.blockW - ox, 0.01f) // equal side margins
+        assertEquals(0f, ox, 0.01f)
+        assertEquals(0f, oy, 0.01f)
     }
 
-    @Test fun expanded840CapsAndCentres() {
+    @Test fun expanded840FillsThePage() {
+        // #466: 840 × 700, 4 × 5 → 210 × 140 dp cells, block = page.
         val p = HomeGeometry.pitch(840f, 700f, 4, 5, HomeGeometry.WidthClass.Expanded)
         assertTrue(p.capped)
-        assertTrue(p.pitchW <= 144f + 0.01f)
-        assertEquals(4 * p.pitchW, p.blockW, 0.01f)
+        assertEquals(210f, p.pitchW, 0.01f)
+        assertEquals(140f, p.pitchH, 0.01f)
+        assertEquals(840f, p.blockW, 0.01f)
         val (ox, _) = HomeGeometry.blockOrigin(840f, 700f, p)
-        assertEquals((840f - p.blockW) / 2f, ox, 0.01f)
+        assertEquals(0f, ox, 0.01f)
     }
 
-    @Test fun landscapeShortRowsStillRespectAspectCap() {
-        // Tablet landscape-ish avail: 960 × 400 for the grid (after chrome), 4 × 5.
-        // H0 = 80; pitchW = min(240, 144, max(64, 1.25×80)) = min(240, 144, 100) = 100; pitchH = min(80, 150) = 80.
+    @Test fun landscapeShortRowsFillThePageWidth() {
+        // #466: tablet landscape-ish 960 × 400 grid area, 4 × 5 → 240 × 80 dp cells (the old 1.25× cap gave 100 × 80).
         val p = HomeGeometry.pitch(960f, 400f, 4, 5, HomeGeometry.WidthClass.Expanded)
         assertTrue(p.capped)
-        assertEquals(100f, p.pitchW, 0.01f)
+        assertEquals(240f, p.pitchW, 0.01f)
         assertEquals(80f, p.pitchH, 0.01f)
-        assertEquals(400f, p.blockW, 0.01f)
+        assertEquals(960f, p.blockW, 0.01f)
         assertEquals(400f, p.blockH, 0.01f)
-        assertTrue(p.pitchW <= 144f)
-        assertTrue(p.pitchW / p.pitchH <= 1.25f + 0.01f)
         val (ox, oy) = HomeGeometry.blockOrigin(960f, 400f, p)
-        assertEquals((960f - 400f) / 2f, ox, 0.01f)
+        assertEquals(0f, ox, 0.01f)
         assertEquals(0f, oy, 0.01f)
     }
 
@@ -93,14 +90,12 @@ class HomeGeometryTest {
         assertEquals(48, HomeGeometry.ICON_FALLBACK_DP)
     }
 
-    @Test fun aspectFloorAtNonIntegerDensity() {
-        // #197 L3: W derived from H in px with floor; +1 px slack allowed on the check.
+    @Test fun pitchFillsThePageAtNonIntegerDensity() {
+        // #466: no px-floor aspect rounding any more; the pitch is the plain division at any density.
         val d = 3.5f
         val p = HomeGeometry.pitch(880f, 400f, 4, 5, HomeGeometry.WidthClass.Expanded, d)
-        val wPx = p.pitchW * d
-        val hPx = p.pitchH * d
-        assertTrue(wPx <= 1.25f * hPx + 1f)
-        assertTrue(hPx <= 1.5f * wPx + 1f)
+        assertEquals(880f / 4f, p.pitchW, 0.01f)
+        assertEquals(400f / 5f, p.pitchH, 0.01f)
     }
 
     /**
@@ -146,9 +141,9 @@ class HomeGeometryTest {
     }
 
     /**
-     * #466: a shortcuts-style 250 × 56 dp provider is 3 × 1 in the un-shrunk A51-ish landscape page,
-     * and 5 × 2 in the same page after an IME shrink of the window. Adding the lost height back
-     * keeps the 3 × 1 minimum.
+     * #466: with the pitch filling the page, a shortcuts-style 250 × 56 dp provider is 2 × 1 in the un-shrunk
+     * A51-ish landscape page, and 2 × 2 in the same page after an IME shrink of the window. Adding the lost height
+     * back keeps the 2 × 1 minimum.
      */
     @Test fun pagerAvailHKeepsAShortcutsProviderAt3x1WhenTheWindowShrinks() {
         fun minCells(availW: Float, availH: Float): Pair<Int, Int> {
@@ -157,12 +152,12 @@ class HomeGeometryTest {
         }
         val pageW = 834.3f
         val pageH = 387.4f
-        assertEquals(3 to 1, minCells(pageW, pageH))
+        assertEquals(2 to 1, minCells(pageW, pageH))
         val shrunkH = 217f
-        assertEquals("the IME-shrunk slot is the 5 × 2 source", 5 to 2, minCells(pageW, shrunkH))
+        assertEquals("the IME-shrunk slot makes the provider 2 rows tall", 2 to 2, minCells(pageW, shrunkH))
         val restored = HomeGeometry.pagerAvailH(shrunkH, 411f - (pageH - shrunkH), 411f, addBack = true)
         assertEquals(pageH, restored, 0.01f)
-        assertEquals(3 to 1, minCells(pageW, restored))
+        assertEquals(2 to 1, minCells(pageW, restored))
     }
 
     /**
@@ -193,5 +188,31 @@ class HomeGeometryTest {
         // Fullscreen adjust=resize adds the lost height back.
         val full = HomeGeometry.keyboardResizedWindow(multiWindow = false, softInputMode = resize)
         assertEquals(362f, HomeGeometry.pagerAvailH(202f, 251f, 411f, addBack = full), 0.01f)
+    }
+
+    /** #466 (Archimedes, issue comment 7577194624), Grace check (1): landscape cell width = page width ÷ columns. */
+    @Test fun landscapeCellWidthIsPageWidthDividedByColumns() {
+        // A51 landscape page slot, 4 × 6 grid, title bar off, rail dock.
+        val pageW = 752.8f
+        val pageH = 254.9f
+        val p = HomeGeometry.pitch(pageW, pageH, 4, 6, HomeGeometry.WidthClass.Expanded, 2.625f)
+        assertEquals(pageW / 4f, p.pitchW, 0.01f)
+        assertEquals(pageH / 6f, p.pitchH, 0.01f)
+        assertEquals(pageW, p.blockW, 0.01f)
+        assertEquals(pageH, p.blockH, 0.01f)
+        val (ox, oy) = HomeGeometry.blockOrigin(pageW, pageH, p)
+        assertEquals(0f, ox, 0.01f)
+        assertEquals(0f, oy, 0.01f)
+        // Other landscape page areas fill too, in Medium and in Expanded.
+        val cases = listOf(
+            floatArrayOf(914f, 360f, 4f, 5f) to HomeGeometry.WidthClass.Expanded,
+            floatArrayOf(720f, 244f, 4f, 5f) to HomeGeometry.WidthClass.Medium,
+            floatArrayOf(960f, 400f, 6f, 4f) to HomeGeometry.WidthClass.Expanded,
+        )
+        for ((a, wc) in cases) {
+            val q = HomeGeometry.pitch(a[0], a[1], a[2].toInt(), a[3].toInt(), wc, 2.625f)
+            assertEquals("w=${a[0]} cols=${a[2]}", a[0] / a[2], q.pitchW, 0.01f)
+            assertEquals("h=${a[1]} rows=${a[3]}", a[1] / a[3], q.pitchH, 0.01f)
+        }
     }
 }

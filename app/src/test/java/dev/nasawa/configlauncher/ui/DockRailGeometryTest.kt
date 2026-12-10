@@ -64,17 +64,14 @@ class DockRailGeometryTest {
         assertTrue(cutoutLeft + l != r)
     }
 
-    @Test fun aspectCapFloorInPxNeverRoundsUpPast125() {
-        // density where 1.25 × H0 px is non-integer so floor matters.
+    @Test fun pitchFillsThePageBesideTheRail() {
+        // #466 (Archimedes, 7577194624): the pitch fills the page area; the old 1.25× / 1.5× / 144 dp caps are gone.
         val density = 2.75f
         val availW = 880f // t7-land beside an 80 dp rail
         val availH = 425f // chrome-reclaimed grid area → ~85 dp pitch
         val p = HomeGeometry.pitch(availW, availH, 4, 5, HomeGeometry.WidthClass.Expanded, density)
-        val wPx = p.pitchW * density
-        val hPx = p.pitchH * density
-        assertTrue("W ≤ 1.25·H + 1 px: $wPx vs $hPx", wPx <= 1.25f * hPx + 1f)
-        assertTrue("H ≤ 1.5·W + 1 px", hPx <= 1.5f * wPx + 1f)
-        assertTrue(p.pitchW <= HomeGeometry.CAP_WIDTH_DP + 0.01f)
+        assertEquals(availW / 4f, p.pitchW, 0.01f)
+        assertEquals(availH / 5f, p.pitchH, 0.01f)
     }
 
     @Test fun t7LandRowPitchReachesAbout85WithRail() {
@@ -84,7 +81,7 @@ class DockRailGeometryTest {
         assertTrue("expected ~85 dp, got $pitchH", pitchH in 84f..90f)
         val p = HomeGeometry.pitch(960f - 80f, 600f - HomeGeometry.T7_LAND_CHROME_ESTIMATE_DP, 4, 5, HomeGeometry.WidthClass.Expanded)
         assertTrue(p.pitchH in 84f..90f)
-        assertTrue(p.pitchW / p.pitchH <= 1.25f + 0.01f)
+        assertEquals((960f - 80f) / 4f, p.pitchW, 0.01f)
     }
 
     @Test fun endEdgeIsRightInLtrLeftInRtl() {
@@ -214,10 +211,9 @@ class DockRailGeometryTest {
         assertEquals(244f, gridH, 0.01f)
         val p = HomeGeometry.pitch(720f, gridH, 4, 5, HomeGeometry.WidthClass.Medium)
         assertTrue("pitchH ≥ 48: ${p.pitchH}", p.pitchH >= HomeGeometry.MIN_TOUCH_DP - 0.01f)
-        assertTrue("W ≤ 1.25·H: ${p.pitchW}/${p.pitchH}", p.pitchW <= 1.25f * p.pitchH + 0.01f)
-        assertTrue("H ≤ 1.5·W", p.pitchH <= 1.5f * p.pitchW + 0.01f)
-        // Aspect wins over MIN_CELL when 1.25·H0 < 64.
-        assertTrue("pitchW may be under MIN_CELL when aspect binds: ${p.pitchW}", p.pitchW <= HomeGeometry.MIN_CELL_DP + 0.01f)
+        // #466: the pitch fills the 720 dp page column: 180 dp cells, wider than tall.
+        assertEquals(720f / 4f, p.pitchW, 0.01f)
+        assertEquals(gridH / 5f, p.pitchH, 0.01f)
     }
 
     @Test fun shortRowsAspectWinsOverMinCell() {
@@ -225,10 +221,9 @@ class DockRailGeometryTest {
         // Floor in px may leave +1 px of slack vs 1.25·finalH (§1.5 / #197 L3).
         val density = 1f
         val p = HomeGeometry.pitch(720f, 232f, 4, 5, HomeGeometry.WidthClass.Medium, density)
-        assertTrue(p.pitchW * density <= 1.25f * p.pitchH * density + 1f)
-        assertTrue(p.pitchW < HomeGeometry.MIN_CELL_DP)
-        // Prefer aspect ceiling over MIN_CELL when 1.25·H0 < 64.
-        assertTrue(p.pitchW <= 58.01f)
+        // #466: short rows no longer narrow the columns; width = 720 ÷ 4.
+        assertEquals(720f / 4f, p.pitchW, 0.01f)
+        assertEquals(232f / 5f, p.pitchH, 0.01f)
     }
 
     @Test fun titleBarPaddingAbsorbsNonFinitePageColumn() {

@@ -153,11 +153,11 @@ object HomeGeometry {
 
     /**
      * [availW] × [availH] is the page area left for the grid (pager slot), in dp.
-     * Compact fills it (today's layout). Medium/Expanded caps and centres.
-     *
-     * When [density] > 0, aspect caps are applied in px with floor (§1.5 / #197 L3) so the on-screen
-     * cell never rounds *up* past 1.25 × height (or height past 1.5 × width). A check may allow +1 px
-     * of measurement slack.
+     * #466 (Archimedes, issue comment 7577194624): in every width class and for the active orientation, the pitch fills
+     * the page: cell width = [availW] ÷ [columns], cell height = [availH] ÷ [rows]. The old Medium/Expanded 144 dp width
+     * cap and 1.25 : 1 / 1.5 : 1 aspect caps no longer limit the pitch, so the block is the whole page area and
+     * [blockOrigin] is 0. [Pitch.capped] keeps its earlier meaning for the Compact 8 dp grid pad only.
+     * [density] is kept for source compatibility and is not used.
      */
     fun pitch(
         availW: Float,
@@ -169,32 +169,13 @@ object HomeGeometry {
     ): Pitch {
         val cols = columns.coerceAtLeast(1)
         val rws = rows.coerceAtLeast(1)
-        if (widthClass == WidthClass.Compact || availW <= 0f || availH <= 0f) {
-            val w0 = availW / cols
-            val h0 = availH / rws
-            return Pitch(w0, h0, availW, availH, capped = false)
-        }
-        val d = density.coerceAtLeast(0.01f)
-        val availWPx = floor(availW * d).toInt().coerceAtLeast(0)
-        val availHPx = floor(availH * d).toInt().coerceAtLeast(0)
-        val w0Px = availWPx / cols.toFloat()
-        val h0Px = availHPx / rws.toFloat()
-        val capWPx = floor(CAP_WIDTH_DP * d).toInt()
-        val minCellPx = floor(MIN_CELL_DP * d).toInt()
-        // W derived from H0 with floor so W ≤ 1.25·H0 never rounds up.
-        val wFromHPx = floor(MAX_W_OVER_H * h0Px.toDouble()).toInt()
-        // Prefer MIN_CELL when the aspect ceiling allows it; never round up past 1.25·H0
-        // (short phone-landscape rows can put 1.25·H0 under 64 — aspect wins over MIN_CELL).
-        val pitchWPx = min(
-            floor(w0Px.toDouble()).toInt(),
-            min(capWPx, max(minCellPx, wFromHPx).coerceAtMost(wFromHPx.coerceAtLeast(0))),
-        ).coerceAtLeast(0)
-        // H capped with floor so H ≤ 1.5·W never rounds up.
-        val hFromWPx = floor(MAX_H_OVER_W * pitchWPx.toDouble()).toInt()
-        val pitchHPx = min(floor(h0Px.toDouble()).toInt(), hFromWPx).coerceAtLeast(0)
-        val pitchW = pitchWPx / d
-        val pitchH = pitchHPx / d
-        return Pitch(pitchW, pitchH, cols * pitchW, rws * pitchH, capped = true)
+        // #466 (Archimedes, issue comment 7577194624): the cell pitch fills the page area for the active orientation.
+        // Cell width = page width ÷ columns, cell height = page height ÷ rows, in every width class. The 1.25× / 1.5×
+        // aspect caps and the 144 dp width cap no longer limit the pitch; a visual cap applies only to the drawn tile
+        // inside its cell ([widgetHostSizeDp]) and never feeds pick, Resize, the size check or the stepper.
+        val w = availW.coerceAtLeast(0f)
+        val h = availH.coerceAtLeast(0f)
+        return Pitch(w / cols, h / rws, w, h, capped = widthClass != WidthClass.Compact && w > 0f && h > 0f)
     }
 
     /** Horizontal / vertical inset of the centred block inside [availW] × [availH]. */

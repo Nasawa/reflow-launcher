@@ -1,6 +1,7 @@
 package dev.nasawa.configlauncher.ui
 
 import android.appwidget.AppWidgetProviderInfo
+import android.content.res.Configuration
 import android.os.Build
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -20,7 +21,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -85,13 +88,19 @@ fun WidgetPicker(
                 OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                     placeholder = { Text(stringResource(R.string.widget_search_hint)) }, singleLine = true)
                 if (groups.isEmpty() && shownRecipes.isEmpty()) Text(stringResource(R.string.widget_picker_empty), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // #466 (ruling item 5): in landscape with the search keyboard up, only a strip about one row high of the
+                // list fits above the keyboard, and a sticky section header covers that strip, so no result is visible.
+                // Drop the section headers only in that case; portrait and landscape without the keyboard keep them.
+                val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+                val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                val showHeaders = !(landscape && imeVisible)
                 LazyColumn(Modifier.fillMaxSize()) {
                     if (shownRecipes.isNotEmpty()) {
-                        stickyHeader(key = "h:recipes") { RecipeHeader(group) }
+                        if (showHeaders) stickyHeader(key = "h:recipes") { RecipeHeader(group) }
                         items(shownRecipes, key = { "recipe:${it.key}" }) { r -> RecipeRow(labels.getValue(r), r, { onPickRecipe(r) }) }
                     }
                     for (g in groups) {
-                        stickyHeader(key = "h:${g.pkg}") { GroupHeader(g) }
+                        if (showHeaders) stickyHeader(key = "h:${g.pkg}") { GroupHeader(g) }
                         items(g.rows, key = { "r:${it.pkg}/${it.cls}" }) { p -> PickRow(p, { onPick(p) }, { onAppInfo(p.pkg) }) }
                     }
                 }

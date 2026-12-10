@@ -96,4 +96,43 @@ class WidgetLandscapeSizeTest {
         assertNull("no warning from a cell change alone", r.tiles(ok).single().range)
         assertTrue(r.warnings(ok).isEmpty())
     }
+
+    /**
+     * #466 (Archimedes, issue comment 7577194624): the A51 in landscape, 4 × 6 grid, title bar off, rail dock, page slot
+     * about 752.8 × 254.9 dp. The pitch fills the page, so a 260 × 48 dp shortcuts provider with no targetCellWidth/Height
+     * gets an in-range default of about 2 × 2, with no frame and no status line, and the stepper offers the provider's
+     * range capped by the grid.
+     */
+    @Test fun a51LandscapePageSlotGivesTheShortcutsProviderAnInRange2x2() {
+        val pageW = 752.8f
+        val pageH = 254.9f
+        val pitch = dev.nasawa.configlauncher.ui.HomeGeometry.pitch(pageW, pageH, 4, 6, dev.nasawa.configlauncher.ui.HomeGeometry.WidthClass.Expanded, 2.625f)
+        assertEquals("cell width = page width ÷ 4 columns", pageW / 4f, pitch.pitchW, 0.01f)
+        assertEquals("cell height = page height ÷ 6 rows", pageH / 6f, pitch.pitchH, 0.01f)
+
+        val provider = AppWidgetProviderInfo().apply {
+            provider = ComponentName("com.s", "com.s.Shortcuts260")
+            minWidth = (260 * d).toInt(); minHeight = (48 * d).toInt()
+            resizeMode = AppWidgetProviderInfo.RESIZE_BOTH
+            if (android.os.Build.VERSION.SDK_INT >= 31) { targetCellWidth = 0; targetCellHeight = 0 }
+        }
+        val r = WidgetRuntime(app, WidgetHost(app), WidgetBindings(tmp.newFolder(), object : WidgetBindings.Host {
+            override fun ids() = IntArray(0); override fun delete(appWidgetId: Int) {}
+        }), installedProviders = { listOf(provider) }, background = { it.run() }, startConfigure = { _, _, _ -> })
+        r.refresh()
+        r.setCell(pitch.pitchW, pitch.pitchH)
+        val grid46 = Grid(4, 6)
+        val pick = r.picks(grid46).single()
+        assertEquals("about 2 × 2", 2 to 2, pick.w to pick.h)
+        val f = r.facts(provider)
+        assertEquals(2, f.minW); assertEquals(2, f.minH)
+        val c = (ConfigCodec.decode(
+            """{"schemaVersion":1,"grid":{"columns":4,"rows":6},"pages":[{"id":"home","items":[]}],"elements":[${
+                WidgetPlacement.element("w-s", "home", 0, 0, pick.w, pick.h, "com.s", "com.s.Shortcuts260")}]}""") as ParseResult.Ok).config
+        assertNull("no frame", r.tiles(c).single().range)
+        assertTrue("no status line", r.warnings(c).isEmpty())
+        val b = ElementInfo.sizeBounds(c, "w-s", f)!!
+        assertEquals("stepper width from the provider minimum to the grid", 2, b.minW); assertEquals(4, b.maxW)
+        assertEquals("stepper height from the provider minimum to the grid", 2, b.minH); assertEquals(6, b.maxH)
+    }
 }
