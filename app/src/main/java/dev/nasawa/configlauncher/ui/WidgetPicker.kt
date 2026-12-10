@@ -80,13 +80,24 @@ fun WidgetPicker(
     // keyboard (and the bars) never reach `safeDrawing` below and the list ran under the keyboard.
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = LocalView.current
-        SideEffect {
-            // #466: on API 26–29 the dialog often gets no IME insets (dumpsys mImeHeight=0), so
-            // safeDrawing alone cannot lift the list. ADJUST_RESIZE shrinks the dialog window itself
-            // and works on API 26–34 dialogs; later APIs already pad from the insets.
-            (view.parent as? DialogWindowProvider)?.window?.setSoftInputMode(
-                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-            )
+        // #466: `decorFitsSystemWindows = false` already makes Compose's Dialog set the dialog window to
+        // adjust=resize below API 31 (adjust=nothing from API 31). Compose re-applies that in its own SideEffect on
+        // every recomposition, and posted runnables can run before it on Robolectric. The pre-draw pass runs after the
+        // frame's composition effects, so set the mode there, and keep it in step on later frames.
+        DisposableEffect(view) {
+            val observer = view.viewTreeObserver
+            val preDraw = android.view.ViewTreeObserver.OnPreDrawListener {
+                val w = (view.parent as? DialogWindowProvider)?.window
+                if (w != null) {
+                    val want = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                    if (w.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST != want) {
+                        w.setSoftInputMode(want)
+                    }
+                }
+                true
+            }
+            observer.addOnPreDrawListener(preDraw)
+            onDispose { if (observer.isAlive) observer.removeOnPreDrawListener(preDraw) }
         }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {

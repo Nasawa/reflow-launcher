@@ -203,16 +203,29 @@ object HomeGeometry {
 
     /**
      * #466: the pager slot's height for cell metrics, in the same unit as the three arguments (dp).
-     * [measuredH] is what `BoxWithConstraints` saw. When the activity window has been shrink-wrapped
-     * by the IME (`SOFT_INPUT_ADJUST_RESIZE`), [currentWindowH] is shorter than [maxWindowH] (the
-     * un-shrunk window from `WindowMetricsCalculator.computeMaximumWindowMetrics`). Adding the
-     * difference back keeps cells at the size of the real landscape window, so a 250 × 56 dp
-     * provider stays 3 × 1 instead of a 5 × 2 minimum from the short slot. When the window was not
-     * resized (the IME is only an inset, which [homeDrawingInsets] already ignores), the difference
-     * is 0 and [measuredH] is used as-is.
+     * [measuredH] is what `BoxWithConstraints` saw. [maxWindowH] − [currentWindowH] is how much shorter the window is
+     * than the largest window the display allows (`WindowMetricsCalculator.computeMaximumWindowMetrics`). That
+     * difference is the keyboard only sometimes: in split-screen or freeform the pane is legitimately shorter than the
+     * display, and `resizeableActivity="true"`, so adding it back there would inflate the cells. [addBack] is therefore
+     * true only when the window shrank because of the keyboard ([keyboardResizedWindow]); otherwise [measuredH] is
+     * returned unchanged.
      */
-    fun pagerAvailH(measuredH: Float, currentWindowH: Float, maxWindowH: Float): Float =
-        measuredH + (maxWindowH - currentWindowH).coerceAtLeast(0f)
+    fun pagerAvailH(measuredH: Float, currentWindowH: Float, maxWindowH: Float, addBack: Boolean): Float =
+        if (!addBack) measuredH else measuredH + (maxWindowH - currentWindowH).coerceAtLeast(0f)
+
+    /**
+     * #466: true only when the activity window was shrink-wrapped by the keyboard: the window is fullscreen (not
+     * [multiWindow]: split-screen and freeform panes are shorter than the display for their own reasons), the
+     * keyboard is up ([imeVisible]), and the window's soft-input adjust mode is `SOFT_INPUT_ADJUST_RESIZE`
+     * ([softInputAdjust]). With `adjust=pan` or `adjust=nothing` the window does not shrink for the keyboard, so a
+     * shorter window is not the keyboard's doing and nothing is added back.
+     */
+    fun keyboardResizedWindow(multiWindow: Boolean, imeVisible: Boolean, softInputMode: Int): Boolean =
+        !multiWindow && imeVisible && (softInputMode and SOFT_INPUT_MASK_ADJUST) == SOFT_INPUT_ADJUST_RESIZE
+
+    /** `WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE` (0x10) and `SOFT_INPUT_MASK_ADJUST` (0xf0), kept here so this object stays Android-free. */
+    const val SOFT_INPUT_ADJUST_RESIZE = 0x10
+    const val SOFT_INPUT_MASK_ADJUST = 0xf0
 
     /**
      * Expected t7-land (960 × 600) row pitch once the rail and the top-row reclaim land (§1.5 / L4).

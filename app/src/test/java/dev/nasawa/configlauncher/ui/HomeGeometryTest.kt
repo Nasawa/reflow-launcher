@@ -140,9 +140,9 @@ class HomeGeometryTest {
 
     /** #466: only an IME-resized window (current shorter than max) is added back; insets-only IME is 0. */
     @Test fun pagerAvailHAddsBackAnImeResizedWindowOnly() {
-        assertEquals(362f, HomeGeometry.pagerAvailH(362f, 411f, 411f), 0.01f)
-        assertEquals(362f, HomeGeometry.pagerAvailH(202f, 251f, 411f), 0.01f)
-        assertEquals(362f, HomeGeometry.pagerAvailH(362f, 411f, 400f), 0.01f)
+        assertEquals(362f, HomeGeometry.pagerAvailH(362f, 411f, 411f, addBack = true), 0.01f)
+        assertEquals(362f, HomeGeometry.pagerAvailH(202f, 251f, 411f, addBack = true), 0.01f)
+        assertEquals(362f, HomeGeometry.pagerAvailH(362f, 411f, 400f, addBack = true), 0.01f)
     }
 
     /**
@@ -160,8 +160,41 @@ class HomeGeometryTest {
         assertEquals(3 to 1, minCells(pageW, pageH))
         val shrunkH = 217f
         assertEquals("the IME-shrunk slot is the 5 × 2 source", 5 to 2, minCells(pageW, shrunkH))
-        val restored = HomeGeometry.pagerAvailH(shrunkH, 411f - (pageH - shrunkH), 411f)
+        val restored = HomeGeometry.pagerAvailH(shrunkH, 411f - (pageH - shrunkH), 411f, addBack = true)
         assertEquals(pageH, restored, 0.01f)
         assertEquals(3 to 1, minCells(pageW, restored))
+    }
+
+    /**
+     * #466 (Grace round 2): `computeMaximumWindowMetrics` is the whole display. In split-screen or freeform the pane is
+     * legitimately shorter (an 890 dp display with a ~445 dp pane), so the add-back applies only when the keyboard
+     * shrank the window: fullscreen, keyboard visible, soft-input adjust=resize.
+     */
+    @Test fun pagerAvailHDoesNotAddBackAMultiWindowOrNonKeyboardShortPane() {
+        val resize = HomeGeometry.SOFT_INPUT_ADJUST_RESIZE
+        val pan = 0x20
+        val nothing = 0x30
+        val unspecified = 0
+        // Split-screen / freeform: shorter pane, even with the keyboard up and adjust=resize.
+        assertFalse(HomeGeometry.keyboardResizedWindow(multiWindow = true, imeVisible = true, softInputMode = resize))
+        // Fullscreen, keyboard closed: a shorter window is not the keyboard.
+        assertFalse(HomeGeometry.keyboardResizedWindow(multiWindow = false, imeVisible = false, softInputMode = resize))
+        // adjust=pan / nothing / unspecified: the window does not shrink for the keyboard.
+        assertFalse(HomeGeometry.keyboardResizedWindow(multiWindow = false, imeVisible = true, softInputMode = pan))
+        assertFalse(HomeGeometry.keyboardResizedWindow(multiWindow = false, imeVisible = true, softInputMode = nothing))
+        assertFalse(HomeGeometry.keyboardResizedWindow(multiWindow = false, imeVisible = true, softInputMode = unspecified))
+        // The one case that adds back.
+        assertTrue(HomeGeometry.keyboardResizedWindow(multiWindow = false, imeVisible = true, softInputMode = resize))
+        // State bits (e.g. stateAlwaysHidden) do not change the adjust part once masked by the caller.
+        assertTrue(HomeGeometry.keyboardResizedWindow(multiWindow = false, imeVisible = true, softInputMode = resize or 0x03))
+
+        // An 890 dp display, a ~445 dp pane: measured slot 420, current window 445, max 890.
+        val split = HomeGeometry.keyboardResizedWindow(multiWindow = true, imeVisible = false, softInputMode = resize)
+        assertEquals(420f, HomeGeometry.pagerAvailH(420f, 445f, 890f, addBack = split), 0.01f)
+        val splitIme = HomeGeometry.keyboardResizedWindow(multiWindow = true, imeVisible = true, softInputMode = resize)
+        assertEquals(420f, HomeGeometry.pagerAvailH(420f, 445f, 890f, addBack = splitIme), 0.01f)
+        // Fullscreen keyboard resize still adds the lost height back.
+        val ime = HomeGeometry.keyboardResizedWindow(multiWindow = false, imeVisible = true, softInputMode = resize)
+        assertEquals(362f, HomeGeometry.pagerAvailH(202f, 251f, 411f, addBack = ime), 0.01f)
     }
 }

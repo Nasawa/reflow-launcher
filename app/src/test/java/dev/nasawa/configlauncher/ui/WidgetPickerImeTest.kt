@@ -43,15 +43,17 @@ class WidgetPickerImeTest {
         val window = (view.parent as? DialogWindowProvider)?.window
         assertNotNull("the picker dialog has a window", window)
         val imePx = 450
+        // Pinned on every SDK: the dialog window ends with adjust=resize (Compose alone would use adjust=nothing
+        // from API 31, and a PAN/NOTHING mutant of the picker's line must fail here).
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        compose.waitForIdle()
+        val adjust = window!!.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
+        assertEquals(
+            "the picker dialog's soft-input adjust mode is ADJUST_RESIZE (sdk ${Build.VERSION.SDK_INT})",
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+            adjust,
+        )
         if (Build.VERSION.SDK_INT < 30) {
-            // API 29: IME insets are often 0 (`mImeHeight=0`). ADJUST_RESIZE shrinks the dialog window
-            // itself; later APIs map this flag to ADJUST_NOTHING and pad from insets instead.
-            val adjust = window!!.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
-            assertEquals(
-                "API 26–29 dialogs use ADJUST_RESIZE so the list rises when IME insets are 0",
-                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
-                adjust,
-            )
             val windowH = view.rootView.height
             compose.runOnUiThread { window.setLayout(view.rootView.width, windowH - imePx) }
             compose.waitForIdle()
