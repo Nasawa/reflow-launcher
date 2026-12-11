@@ -38,7 +38,7 @@ without much foreseeable value, cut that thread. Functional, not one-size-fits-a
 ## 1. Decisions in brief
 
 1. **Shape.** An optional root array **`windowOverrides[]`**. Each entry has an `id`, an optional `label`, a `when`
-   matcher (`widthClass`, `orientation`, `posture`) and per-window fields (`grid` with `positions`, `cellCap`,
+   matcher (`widthClass`, `orientation`, `posture`) and per-window fields (`grid` with `positions`,
    `dock.edge`, `fold.halfOpened`). Entries apply in file order, and a later matching entry wins field by field.
 2. **Two global fields, with no matcher:** root `orientationLock` and root `scale` (§5.4, §7).
 3. **Versioning.** This takes the **Q-A10 route**: optional root keys on **`schemaVersion` 1**. They're understood from
@@ -69,7 +69,7 @@ without much foreseeable value, cut that thread. Functional, not one-size-fits-a
 | `minWidthDp`/`maxWidthDp`/`minHeightDp`/`maxHeightDp` | They were for picking one device among several ("only my 7-inch tablet") |
 | Cover-screen detection (`posture: "folded"`, slice O7) | There's no public API and only a heuristic. The cover screen is a compact window, and `widthClass` already matches it |
 | `posture: flat` and the generic `halfOpened` value | A flat inner screen is just a wide window (`widthClass`). `book` and `tabletop` cover the half-open cases |
-| `fold.flat` (`asTablet`/`asPhone`) | It's redundant: an entry matching the inner screen can set `grid`, `cellCap.enabled: false` and `dock.edge` directly |
+| `fold.flat` (`asTablet`/`asPhone`) | It's redundant: an entry matching the inner screen can set `grid` and `dock.edge` directly |
 | `fold.halfOpened` values `top`/`bottom` and `warn_override_fold_side` | `start`/`end` now mean the first and second half in either hinge direction, so no value can clash with the hinge |
 | The 16-entry cap and its message | One device's distinct windows are few (3 width classes × 2 orientations × 3 postures), and matching is a linear scan. The cap only guarded against shared mega-files. The AGENTS.md line about it goes too |
 | Per-entry `requires`, `warn_override_level` | It let devices on older app versions share a file with newer ones. One device has one app version, and the agent can read the level from `status.json` |
@@ -104,7 +104,7 @@ without much foreseeable value, cut that thread. Functional, not one-size-fits-a
     "positions": { "a-maps": { "x": 5, "y": 0 } },
     "dock": { "edge": "start" } },
   { "id": "unfolded", "label": "Unfolded", "when": { "widthClass": "expanded" },
-    "grid": { "columns": 6, "rows": 6 }, "cellCap": { "maxWidthDp": 160 } },
+    "grid": { "columns": 6, "rows": 6 } },
   { "id": "tabletop", "when": { "posture": "tabletop" }, "fold": { "halfOpened": "span" } }
 ]
 ```
@@ -126,7 +126,6 @@ without much foreseeable value, cut that thread. Functional, not one-size-fits-a
 | `when` | object, **required** | The matcher (§4.3). `{}` matches every window |
 | `grid` | `{columns, rows}`, both required, 2–12 | Atomic: both values come from the same entry. Defines a layout (§6) |
 | `positions` | object, id → `{page?, x, y[, w, h]}`, at most 2000 keys | Only allowed in an entry that also sets `grid` (§6.1) |
-| `cellCap` | `{enabled?, maxWidthDp?, maxAspect?}` | Planned override key (§5.2). It does not cap the cell pitch, which fills the page (#466); its meaning as a drawing option is not decided. `maxWidthDp` is 64–480 (default 144). `maxAspect` is 1.0–3.0 (default 1.25) |
 | `dock` | `{edge}` | `auto` (the ux.md §1.5 rule) \| `bottom` \| `top` \| `start` \| `end` (§5.3) |
 | `fold` | `{halfOpened}` | `auto` \| `start` \| `end` \| `span` (§9). Applies whenever the hinge separates (`isSeparating`), so half-open folds and flat dual-screen hinges |
 
@@ -144,7 +143,7 @@ and never any override's output.
 
 ### 4.4 Precedence
 1. Take every entry whose `when` matches.
-2. Walk them in **file order**. For each **leaf** field (`cellCap.maxWidthDp`, `dock.edge`, …), the last entry that sets
+2. Walk them in **file order**. For each **leaf** field (`dock.edge`, …), the last entry that sets
    it wins. `grid` is a single leaf: columns and rows always come from the same entry, with that entry's `positions`.
 3. Anything no matching entry sets keeps its ux.md §1.5 default.
 4. The **active layout** is the last matching entry that sets `grid`, or **main** (the root `grid` and the items' own
@@ -158,13 +157,11 @@ File order, not "most specific wins", because CSS-literate agents expect it and 
 It replaces columns × rows on the windows it matches. The ux.md §1.5 cell maths runs on the active grid. Positions are
 covered in §6.
 
-### 5.2 `cellCap`
-**Superseded for the cell pitch (#466, ruled 2026-12-10).** The cell pitch fills the page area in every width class: cell
-width = page width ÷ columns, cell height = page height ÷ rows, for the active orientation (ux.md §1.5, Q-L2). Nothing caps
-or centres the pitch, on Compact, Medium or Expanded, so `cellCap` cannot cap or centre the cell. A cap on how a tile looks
-is a drawing choice inside its cells and changes no cell size, pick, `Resize`, size check or stepper bound (ux.md §1.5 "The
-drawn-tile cap is visual only"). Whether `cellCap` (`enabled`, `maxWidthDp`, `maxAspect`) is kept as such a drawing option,
-renamed or dropped is not decided here; nothing in the code reads it today.
+### 5.2 `cellCap` (deprecated)
+`cellCap` is deprecated (#477): a root-level `cellCap` is accepted and ignored, whatever its value, with no error, and it
+is never written back. The cell pitch fills the page area in every width class (#466, ux.md §1.5, Q-L2), so nothing caps
+or centres the cell. `windowOverrides` is not implemented yet (slice O1), so a file with `windowOverrides` is still
+rejected as an unknown key. Remove `cellCap` from files that carry it.
 
 ### 5.3 `dock.edge`
 - `auto` is the ux.md §1.5 rule. `bottom` is a bar at the content width, as today.
@@ -405,7 +402,6 @@ The existing generic messages are reused for type, range, missing keys, unknown 
 | `….positions.<id>` overlap | `overlaps %2$s on page "%3$s" in this entry's grid` |
 | `….positions.<id>.page` / `w`, `h` on an item | `page "%2$s" doesn't exist` / `w and h are only for elements` |
 | `….dock.edge` | `%1$s must be auto, bottom, top, start or end.` |
-| `….cellCap.maxWidthDp` / `.maxAspect` | `%1$s must be a whole number from 64 to 480.` / `%1$s must be a number from 1 to 3.` |
 | `scale.icon` / `scale.labels` | `%1$s must be a number from 0.5 to 2.` / `%1$s must be auto, always or never.` |
 | `….fold.halfOpened` | `%1$s must be auto, start, end or span.` |
 
@@ -422,7 +418,7 @@ file (Q-A12), never from the window: each override entry is checked **as if** it
 | `warn_orientation_lock_ignored` | `orientationLock "%1$s": this screen ignores app orientation locks (Android 16 and later), so home rotates freely here.` |
 
 The **title-bar fit check** (Q-A12) runs on a synthetic portrait window at `smallestScreenWidthDp` and applies the
-entries that would match that window, so a `cellCap` override could once have changed the content width it checks. Since #466 the cell pitch fills the page, and `cellCap` cannot cap or centre the cell (§5.2).
+entries that would match that window. Since #466 the cell pitch fills the page, and `cellCap` is deprecated and ignored (§5.2).
 
 ## 11. Staging after dev8 (PR-sized slices for Sprite)
 
