@@ -647,6 +647,58 @@ fun HomeScreen(vm: HomeViewModel) {
             val topInsetPx = homeDrawingInsets.getTop(density)
             val topHalf = tabletop?.let { with(density) { (it.hingeTopPx - topInsetPx).coerceAtLeast(0).toDp() } }
             val pageColH = topHalf?.value ?: maxHeight.value.let { if (it.isFinite()) it else 0f }
+            // #480: in landscape (the rail) the snackbars overlay the bottom of the page column instead of taking height from
+            // it, so the grid's cells keep their size while one is up and nothing in the grid is clipped or re-created when it leaves.
+            Box(Modifier.fillMaxSize()) {
+            val snackbars: @Composable () -> Unit = {
+                ContentWidthBox(chromeContent) {
+                    ui.load.merge?.let { m ->
+                        MergeSnackbar(m, onUndo = { vm.store.undoMerge() }.takeIf { m.undo && ui.load.mergeUndo },
+                            onDismiss = { vm.store.engine.dismissMergeUndo() })
+                    }
+                    if (agentSnack) AgentDocsSnackbar { agentSnack = false }
+                    cards.SnackbarHost()
+                    changedSnack?.let { t ->
+                        // #142: Allow was refused because the card changed while the sheet was open. Polite live region (TalkBack).
+                        LaunchedEffect(t) { kotlinx.coroutines.delay(SHORT_SNACK_MS); if (changedSnack == t) changedSnack = null }
+                        // Over the review list or detail page when one is open (they're full-screen dialogs), else here.
+                        if (!reviewOpen && detailFor == null) Snackbar(Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite }) { Text(t) }
+                    }
+                    consentSnacks.forHome(detailFor, reviewOpen)?.let { ConsentSnackbar(it, consentSnacks::undo, Modifier.padding(8.dp)) }
+                    elementNote?.let { n ->
+                        LaunchedEffect(n) { kotlinx.coroutines.delay(SHORT_SNACK_MS); if (elementNote == n) elementNote = null }
+                        Snackbar(Modifier.padding(8.dp)) { Text(n.text) }
+                    }
+                    undoWaiting?.let { t -> Snackbar(Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite }) { Text(t) } }
+                    elementSnack?.let { u ->
+                        ElementUndoSnackbar(u, undoWindowMs, tab = homeTab, onUndo = { homeTab.snackUndone = true; undoElement(u) },
+                            onDismiss = { if (elementSnack == u) { elementSnack = null; u.job?.cancel() } })
+                    }
+                    undoSnack?.let { u ->
+                        UndoSnackbar(u, tab = homeTab, onUndo = {
+                            undoSnack = null
+                            // #448: Undo pressed from the snackbar: focus goes to the restored item, not on to Apps.
+                            val undoFromSnack = homeTab.snackShown
+                            homeTab.snackUndone = true
+                            // Restore only fails when home has no room left; say so instead of doing nothing (Grace, #70).
+                            // #469 item 4: Undo reads the file as it is now (after a reload too). Already-back is the
+                            // existing path and changes nothing; otherwise Restore applies to this file, never rewriting others.
+                            val cfg = vm.store.shownConfig()
+                            val undo = u.undo
+                            when {
+                                undo !is Edit.Restore || Edits.apply(cfg, undo).applied -> vm.store.edit(undo)
+                                cfg.allItems().none { it.id == undo.item.id } -> toast(res.getString(R.string.undo_no_room, u.label))
+                                else -> note(bidi(R.string.undo_element_back, u.label))
+                            }
+                            val r = undo as? Edit.Restore
+                            if (undoFromSnack && r != null) {
+                                val k = if (r.dockIndex != null) HomeTab.DOCK + r.item.id else "i:" + r.item.id
+                                scope.launch { restoreFocusTo(FocusReturn(k, if (r.dockIndex != null) emptyList() else listOf("i:" + r.item.id), arriving = true)) }
+                            }
+                        }, onDismiss = { if (undoSnack == u) undoSnack = null })
+                    }
+                }
+            }
             Column(Modifier.fillMaxSize()) {
             // Same structure in every posture (only modifiers change), so saved state keeps its keys.
             Column(if (topHalf != null) Modifier.fillMaxWidth().height(topHalf) else Modifier.fillMaxWidth().weight(1f)) {
@@ -835,54 +887,10 @@ fun HomeScreen(vm: HomeViewModel) {
                     )
                 }
                 // §1.5: snackbars sit at the bottom of the page column (content-width on Medium/Expanded).
-                ContentWidthBox(chromeContent) {
-                    ui.load.merge?.let { m ->
-                        MergeSnackbar(m, onUndo = { vm.store.undoMerge() }.takeIf { m.undo && ui.load.mergeUndo },
-                            onDismiss = { vm.store.engine.dismissMergeUndo() })
-                    }
-                    if (agentSnack) AgentDocsSnackbar { agentSnack = false }
-                    cards.SnackbarHost()
-                    changedSnack?.let { t ->
-                        // #142: Allow was refused because the card changed while the sheet was open. Polite live region (TalkBack).
-                        LaunchedEffect(t) { kotlinx.coroutines.delay(SHORT_SNACK_MS); if (changedSnack == t) changedSnack = null }
-                        // Over the review list or detail page when one is open (they're full-screen dialogs), else here.
-                        if (!reviewOpen && detailFor == null) Snackbar(Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite }) { Text(t) }
-                    }
-                    consentSnacks.forHome(detailFor, reviewOpen)?.let { ConsentSnackbar(it, consentSnacks::undo, Modifier.padding(8.dp)) }
-                    elementNote?.let { n ->
-                        LaunchedEffect(n) { kotlinx.coroutines.delay(SHORT_SNACK_MS); if (elementNote == n) elementNote = null }
-                        Snackbar(Modifier.padding(8.dp)) { Text(n.text) }
-                    }
-                    undoWaiting?.let { t -> Snackbar(Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite }) { Text(t) } }
-                    elementSnack?.let { u ->
-                        ElementUndoSnackbar(u, undoWindowMs, tab = homeTab, onUndo = { homeTab.snackUndone = true; undoElement(u) },
-                            onDismiss = { if (elementSnack == u) { elementSnack = null; u.job?.cancel() } })
-                    }
-                    undoSnack?.let { u ->
-                        UndoSnackbar(u, tab = homeTab, onUndo = {
-                            undoSnack = null
-                            // #448: Undo pressed from the snackbar: focus goes to the restored item, not on to Apps.
-                            val undoFromSnack = homeTab.snackShown
-                            homeTab.snackUndone = true
-                            // Restore only fails when home has no room left; say so instead of doing nothing (Grace, #70).
-                            // #469 item 4: Undo reads the file as it is now (after a reload too). Already-back is the
-                            // existing path and changes nothing; otherwise Restore applies to this file, never rewriting others.
-                            val cfg = vm.store.shownConfig()
-                            val undo = u.undo
-                            when {
-                                undo !is Edit.Restore || Edits.apply(cfg, undo).applied -> vm.store.edit(undo)
-                                cfg.allItems().none { it.id == undo.item.id } -> toast(res.getString(R.string.undo_no_room, u.label))
-                                else -> note(bidi(R.string.undo_element_back, u.label))
-                            }
-                            val r = undo as? Edit.Restore
-                            if (undoFromSnack && r != null) {
-                                val k = if (r.dockIndex != null) HomeTab.DOCK + r.item.id else "i:" + r.item.id
-                                scope.launch { restoreFocusTo(FocusReturn(k, if (r.dockIndex != null) emptyList() else listOf("i:" + r.item.id), arriving = true)) }
-                            }
-                        }, onDismiss = { if (undoSnack == u) undoSnack = null })
-                    }
-                }
+                if (!railHead) snackbars()
             }
+            if (railHead) Box(Modifier.align(Alignment.BottomCenter)) { snackbars() }
+            } // overlay Box
             } // BoxWithConstraints (page column measure)
             } // HomeBody
 
