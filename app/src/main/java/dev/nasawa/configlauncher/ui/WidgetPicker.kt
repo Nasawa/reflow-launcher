@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -64,7 +65,7 @@ object WidgetPickerModel {
  * (`previewImage`, else `previewLayout` on Android 12+, else a grey frame with the app icon), the label and a `w × h`
  * size chip. Tap picks; long-press opens `App info`. Personal providers only (D3).
  */
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun WidgetPicker(
     picks: List<WidgetRuntime.Pick>, onPick: (WidgetRuntime.Pick) -> Unit, onAppInfo: (String) -> Unit, onDismiss: () -> Unit,
@@ -81,19 +82,27 @@ fun WidgetPicker(
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.widget_picker_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() })
-                    TextButton(onDismiss) { Text(stringResource(R.string.close)) }
+                // #466 (ruling item 5) follow-up: in landscape with the search keyboard up, the title row and the section
+                // headers are left out so at least one full 48 dp result row shows above the keyboard. The search field stays
+                // pinned above the list, and the list scrolls. Portrait, and landscape without the keyboard, are unchanged.
+                // The keyboard counts as up when the IME inset is above 0, or when the platform reports the IME visible
+                // (the inset can read 0, e.g. on a first boot at API 29).
+                val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+                val imeInset = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                val imeReportedVisible = WindowInsets.isImeVisible
+                val keyboardUp = imeInset || imeReportedVisible
+                val collapseChrome = landscape && keyboardUp
+                if (!collapseChrome) {
+                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.widget_picker_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() })
+                        TextButton(onDismiss) { Text(stringResource(R.string.close)) }
+                    }
                 }
-                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                OutlinedTextField(query, { query = it },
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                     placeholder = { Text(stringResource(R.string.widget_search_hint)) }, singleLine = true)
                 if (groups.isEmpty() && shownRecipes.isEmpty()) Text(stringResource(R.string.widget_picker_empty), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                // #466 (ruling item 5): in landscape with the search keyboard up, only a strip about one row high of the
-                // list fits above the keyboard, and a sticky section header covers that strip, so no result is visible.
-                // Drop the section headers only in that case; portrait and landscape without the keyboard keep them.
-                val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-                val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-                val showHeaders = !(landscape && imeVisible)
+                val showHeaders = !collapseChrome
                 LazyColumn(Modifier.fillMaxSize()) {
                     if (shownRecipes.isNotEmpty()) {
                         if (showHeaders) stickyHeader(key = "h:recipes") { RecipeHeader(group) }
