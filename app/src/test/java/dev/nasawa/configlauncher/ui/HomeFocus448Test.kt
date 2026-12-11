@@ -71,7 +71,7 @@ class HomeFocus448Test {
     private val undoLabel get() = s(R.string.merge_undo)
     private val apps get() = s(R.string.apps)
 
-    @After fun clearHook() { ElementRemoveFailure.failNext = false; snackLeaveToTopSeen = null }
+    @After fun clearHook() { ElementRemoveFailure.failNext = false; snackLeaveTargetSeen = null }
 
     // ---------- helpers ----------
 
@@ -213,7 +213,8 @@ class HomeFocus448Test {
 
     @Test fun dismissingTheSnackbarFromItMovesFocusOnToApps() {
         var leaves = 0
-        snackLeaveToTopSeen = { leaves++ }
+        val leaveTargets = mutableListOf<String>()
+        snackLeaveTargetSeen = { leaves++; leaveTargets += it }
         compose.mainClock.autoAdvance = false
         removeViaTalkBackAction("AppA")
         focus("DockThree, dock")
@@ -222,7 +223,7 @@ class HomeFocus448Test {
         compose.onNodeWithText("✕", useUnmergedTree = true).performKeyInput { pressKey(Key.Enter) }
         frames(FOCUS_RESTORE_FRAMES + 4)
         assertFalse(snackShown())
-        assertEquals("focus was sent on to Apps once: " + leaves, 1, leaves)
+        assertEquals("focus was sent on to Apps once: " + leaveTargets, listOf("top"), leaveTargets)
         assertEquals(apps, focusNow())
         // The snackbar has left the Tab order: Shift+Tab from Apps goes back to the last dock item.
         tab(shift = true)
@@ -321,7 +322,8 @@ class HomeFocus448Test {
 
     @Test fun dismissingTheSnackbarFromItLeavesTheTabOrderAndFocusGoesOnToApps() {
         var leaves = 0
-        snackLeaveToTopSeen = { leaves++ }
+        val leaveTargets = mutableListOf<String>()
+        snackLeaveTargetSeen = { leaves++; leaveTargets += it }
         compose.mainClock.autoAdvance = false
         removeViaTalkBackAction("AppA")
         focus("DockThree, dock")
@@ -331,7 +333,7 @@ class HomeFocus448Test {
         compose.onNodeWithText("✕", useUnmergedTree = true).performKeyInput { pressKey(Key.Enter) }
         frames(FOCUS_RESTORE_FRAMES + 4)
         assertFalse(snackShown())
-        assertEquals("focus was sent on to Apps once: " + leaves, 1, leaves)
+        assertEquals("focus was sent on to Apps once: " + leaveTargets, listOf("top"), leaveTargets)
         assertEquals(apps, focusNow())
         tab()
         val after = focusNow()
@@ -443,21 +445,23 @@ class HomeFocus448Test {
     /** Grace S8 / S12 / S14: Enter on the focused close button dismisses the snackbar, and focus goes on to Apps. */
     @Test fun enterOnTheFocusedCloseButtonDismissesAndFocusGoesOnToApps() {
         var leaves = 0
-        snackLeaveToTopSeen = { leaves++ }
+        val leaveTargets = mutableListOf<String>()
+        snackLeaveTargetSeen = { leaves++; leaveTargets += it }
         removeAppAByAction()
         focus("DockThree, dock")
         tab(); tab()
         assertEquals("✕", focusNow())
         pressEnterOn("✕")
         assertFalse(snackShown())
-        assertEquals("focus was sent on to Apps once: " + leaves, 1, leaves)
+        assertEquals("focus was sent on to Apps once: " + leaveTargets, listOf("top"), leaveTargets)
         assertEquals(apps, focusNow())
     }
 
     /** Grace S8 / S12 / S14: Enter on the focused Undo button undoes, and focus goes to the restored item, not on to Apps. */
     @Test fun enterOnTheFocusedUndoButtonRestoresTheItemAndFocusGoesToIt() {
         var leaves = 0
-        snackLeaveToTopSeen = { leaves++ }
+        val leaveTargets = mutableListOf<String>()
+        snackLeaveTargetSeen = { leaves++; leaveTargets += it }
         removeAppAByAction()
         focus("DockThree, dock")
         tab()
@@ -474,7 +478,8 @@ class HomeFocus448Test {
     /** Grace S8 / S12 / S14: after the snackbar timed out with focus elsewhere, a later dismissal path does not drag focus to Apps. */
     @Test fun focusThatLeftTheSnackbarBeforeItTimedOutIsNotMovedToApps() {
         var leaves = 0
-        snackLeaveToTopSeen = { leaves++ }
+        val leaveTargets = mutableListOf<String>()
+        snackLeaveTargetSeen = { leaves++; leaveTargets += it }
         removeAppAByAction()
         focus("DockThree, dock")
         tab()

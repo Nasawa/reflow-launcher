@@ -92,8 +92,14 @@ internal class UndoSnackFocus {
 private const val TICK_MS = 50L
 
 /**
- * Test hook (#448): called when focus that was on the Undo snackbar is sent on to Apps as the snackbar leaves.
+ * Test hook (#448): called with the requester that focus was sent to when the Undo snackbar left with focus on it.
  * Robolectric own focus search also lands on Apps after the focused button is removed, so the focus assertion alone
- * cannot tell whether this step ran (Grace surviving mutants S8, S12, S14).
+ * cannot tell whether this step ran or where it went (Grace surviving mutants S8, S12, S14).
  */
-internal var snackLeaveToTopSeen: (() -> Unit)? = null
+internal var snackLeaveTargetSeen: ((String) -> Unit)? = null
+
+/** #448: sends focus to [target] (Apps) when the Undo snackbar left with focus on it. */
+internal fun HomeTab.snackLeaveTo(target: androidx.compose.ui.focus.FocusRequester) {
+    snackLeaveTargetSeen?.invoke(if (target === top) "top" else if (target === snackUndo) "undo" else "other")
+    runCatching { target.requestFocus() }
+}

@@ -267,8 +267,7 @@ fun HomeScreen(vm: HomeViewModel) {
         if (!homeTab.snackShown && homeTab.snackHeldFocus) {
             homeTab.snackHeldFocus = false
             withFrameNanos { }
-            snackLeaveToTopSeen?.invoke()
-            runCatching { homeTab.top.requestFocus() }
+            homeTab.snackLeaveTo(homeTab.top)
         }
     }
     var focusReturn by remember { mutableStateOf<FocusReturn?>(null) }
