@@ -260,6 +260,17 @@ fun HomeScreen(vm: HomeViewModel) {
     fun bidi(@androidx.annotation.StringRes id: Int, vararg args: Any) = ResourceLocale.stringBidi(ctx, id, rtl, *args)
     // #440: Tab order links the page's stops (icons, cards) in TalkBack's order and then the dock.
     val homeTab = remember { HomeTab() }
+    // #448: focus that was on the Undo snackbar when it left (dismissed or timed out, not undone) goes on to Apps.
+    // This lives here, not in the snackbar: an effect inside the snackbar is cancelled when the snackbar leaves, so it
+    // never ran, and the platform's own focus search picked the next focusable (Grace saw More options on a device).
+    LaunchedEffect(homeTab.snackShown) {
+        if (!homeTab.snackShown && homeTab.snackHeldFocus) {
+            homeTab.snackHeldFocus = false
+            withFrameNanos { }
+            snackLeaveToTopSeen?.invoke()
+            runCatching { homeTab.top.requestFocus() }
+        }
+    }
     var focusReturn by remember { mutableStateOf<FocusReturn?>(null) }
     var focusWasOpen by remember { mutableStateOf(false) }
     val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current

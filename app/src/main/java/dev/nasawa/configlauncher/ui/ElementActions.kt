@@ -426,6 +426,8 @@ internal fun ElementUndoSnackbar(u: ElementSnack, windowMs: Long, onUndo: () -> 
  * #449 test hook: when true, the next element Remove is treated as a failed write and changes nothing, so the item
  * stays on home. Always false outside tests.
  */
+@androidx.annotation.VisibleForTesting
 internal object ElementRemoveFailure {
+    @androidx.annotation.VisibleForTesting
     var failNext = false
 }

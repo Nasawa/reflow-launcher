@@ -36,18 +36,23 @@ internal fun UndoSnackTimeout(tab: HomeTab?, key: Any, durationMs: Long, onTimeo
         DisposableEffect(tab, key) {
             onDispose {
                 tab.snackShown = false
-                val held = inside
+                // inside is already false here when the focused button was removed with the snackbar (its focus-lost
+                // event comes first), so focus-was-on-it is remembered in held, which is only cleared once the
+                // snackbar has stayed on screen after focus left it (see the frame check below).
+                val held = inside || focus.held
                 val undone = tab.snackUndone
                 tab.snackUndone = false
                 if (held && !undone) tab.snackHeldFocus = true
             }
         }
-        // Focus that was on the snackbar moves on to the stop after it, once the snackbar has left the Tab order.
-        LaunchedEffect(tab.snackShown) {
-            if (!tab.snackShown && tab.snackHeldFocus) {
-                tab.snackHeldFocus = false
+        // Focus left the snackbar and the snackbar is still on screen a frame later: focus really moved away, so a
+        // later timeout or dismissal must not move focus. If the snackbar left in that frame, this is cancelled with it
+        // and held stays set for onDispose.
+        LaunchedEffect(focus.leftWhileShown) {
+            if (focus.leftWhileShown) {
                 withFrameNanos { }
-                runCatching { tab.top.requestFocus() }
+                if (!inside) focus.held = false
+                focus.leftWhileShown = false
             }
         }
     }
@@ -68,13 +73,27 @@ internal fun UndoSnackTimeout(tab: HomeTab?, key: Any, durationMs: Long, onTimeo
 /** Focus state of one Undo snackbar (#448). */
 internal class UndoSnackFocus {
     internal val inside = mutableStateOf(false)
+    /** Focus is on the snackbar, or left it and the snackbar has not yet stayed on screen for a frame. */
+    internal var held = false
+    /** Set when focus left the snackbar while it was composed; cleared when focus comes back. */
+    internal var leftWhileShown by mutableStateOf(false)
     internal var tab: HomeTab? = null
 
     /** Goes on the Undo and ✕ buttons: the timeout pauses while either has focus. */
     fun button(tab: HomeTab?, undo: Boolean): Modifier = Modifier
         .then(tab?.let { if (undo) it.snackUndoStop() else it.snackDismissStop() } ?: Modifier)
-        .onFocusChanged { inside.value = it.isFocused }
+        .onFocusChanged {
+            inside.value = it.isFocused
+            if (it.isFocused) { held = true; leftWhileShown = false } else if (held) leftWhileShown = true
+        }
 }
 
 /** Granularity of the pausable snackbar timeout (#448). */
 private const val TICK_MS = 50L
+
+/**
+ * Test hook (#448): called when focus that was on the Undo snackbar is sent on to Apps as the snackbar leaves.
+ * Robolectric own focus search also lands on Apps after the focused button is removed, so the focus assertion alone
+ * cannot tell whether this step ran (Grace surviving mutants S8, S12, S14).
+ */
+internal var snackLeaveToTopSeen: (() -> Unit)? = null

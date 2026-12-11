@@ -54,7 +54,13 @@ class HomeFocus448Test {
         ),
         extraElements = listOf(HomeScreenSeed.consentCard("w-ok", 0, 3)),
         dock = { m ->
-            if ("OnlyDockItem" in m) listOf(HomeScreenSeed.dockApp("d-1", "DockOne"))
+            if ("undoOfADockItem" in m) listOf(
+                HomeScreenSeed.dockApp("d-1", "DockOne", "com.android.settings"),
+                HomeScreenSeed.dockApp("d-2", "DockTwo", "com.android.camera2"),
+                HomeScreenSeed.dockApp("d-3", "DockThree", "com.google.android.dialer"),
+            )
+            else if ("noDock" in m) emptyList()
+            else if ("OnlyDockItem" in m) listOf(HomeScreenSeed.dockApp("d-1", "DockOne"))
             else listOf(HomeScreenSeed.dockApp("d-1", "DockOne"), HomeScreenSeed.dockApp("d-2", "DockTwo"), HomeScreenSeed.dockApp("d-3", "DockThree"))
         },
         extraPages = 1,
@@ -65,7 +71,7 @@ class HomeFocus448Test {
     private val undoLabel get() = s(R.string.merge_undo)
     private val apps get() = s(R.string.apps)
 
-    @After fun clearHook() { ElementRemoveFailure.failNext = false }
+    @After fun clearHook() { ElementRemoveFailure.failNext = false; snackLeaveToTopSeen = null }
 
     // ---------- helpers ----------
 
@@ -206,6 +212,8 @@ class HomeFocus448Test {
     }
 
     @Test fun dismissingTheSnackbarFromItMovesFocusOnToApps() {
+        var leaves = 0
+        snackLeaveToTopSeen = { leaves++ }
         compose.mainClock.autoAdvance = false
         removeViaTalkBackAction("AppA")
         focus("DockThree, dock")
@@ -214,6 +222,7 @@ class HomeFocus448Test {
         compose.onNodeWithText("✕", useUnmergedTree = true).performKeyInput { pressKey(Key.Enter) }
         frames(FOCUS_RESTORE_FRAMES + 4)
         assertFalse(snackShown())
+        assertEquals("focus was sent on to Apps once: " + leaves, 1, leaves)
         assertEquals(apps, focusNow())
         // The snackbar has left the Tab order: Shift+Tab from Apps goes back to the last dock item.
         tab(shift = true)
@@ -311,6 +320,8 @@ class HomeFocus448Test {
     }
 
     @Test fun dismissingTheSnackbarFromItLeavesTheTabOrderAndFocusGoesOnToApps() {
+        var leaves = 0
+        snackLeaveToTopSeen = { leaves++ }
         compose.mainClock.autoAdvance = false
         removeViaTalkBackAction("AppA")
         focus("DockThree, dock")
@@ -320,6 +331,7 @@ class HomeFocus448Test {
         compose.onNodeWithText("✕", useUnmergedTree = true).performKeyInput { pressKey(Key.Enter) }
         frames(FOCUS_RESTORE_FRAMES + 4)
         assertFalse(snackShown())
+        assertEquals("focus was sent on to Apps once: " + leaves, 1, leaves)
         assertEquals(apps, focusNow())
         tab()
         val after = focusNow()
@@ -414,4 +426,127 @@ class HomeFocus448Test {
         // Row-major, the stop after the card (2,0 2×2) is the consent card at (0,3).
         assertEquals("Needs OK, widget, needs your OK. Double-tap to review.", focusNow())
     }
+
+    // ---------- Grace #478 review: surviving mutants ----------
+
+    private fun removeAppAByAction() {
+        compose.mainClock.autoAdvance = false
+        removeViaTalkBackAction("AppA")
+        assertTrue("snackbar shown", snackShown())
+    }
+
+    private fun pressEnterOn(text: String) {
+        compose.onNodeWithText(text, useUnmergedTree = true).performKeyInput { pressKey(Key.Enter) }
+        frames(FOCUS_RESTORE_FRAMES + 4)
+    }
+
+    /** Grace S8 / S12 / S14: Enter on the focused close button dismisses the snackbar, and focus goes on to Apps. */
+    @Test fun enterOnTheFocusedCloseButtonDismissesAndFocusGoesOnToApps() {
+        var leaves = 0
+        snackLeaveToTopSeen = { leaves++ }
+        removeAppAByAction()
+        focus("DockThree, dock")
+        tab(); tab()
+        assertEquals("✕", focusNow())
+        pressEnterOn("✕")
+        assertFalse(snackShown())
+        assertEquals("focus was sent on to Apps once: " + leaves, 1, leaves)
+        assertEquals(apps, focusNow())
+    }
+
+    /** Grace S8 / S12 / S14: Enter on the focused Undo button undoes, and focus goes to the restored item, not on to Apps. */
+    @Test fun enterOnTheFocusedUndoButtonRestoresTheItemAndFocusGoesToIt() {
+        var leaves = 0
+        snackLeaveToTopSeen = { leaves++ }
+        removeAppAByAction()
+        focus("DockThree, dock")
+        tab()
+        assertEquals(undoLabel, focusNow())
+        compose.onNodeWithText(undoLabel, useUnmergedTree = true).performClick()
+        var f = 0
+        while (compose.onAllNodes(hasText("AppA"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty() && f++ < 600) { frames(1); Thread.sleep(4) }
+        frames(GONE_WAIT_FRAMES + FOCUS_RESTORE_FRAMES + 8)
+        assertFalse(snackShown())
+        assertEquals("Undo does not send focus on to Apps", 0, leaves)
+        assertEquals("AppA", focusNow())
+    }
+
+    /** Grace S8 / S12 / S14: after the snackbar timed out with focus elsewhere, a later dismissal path does not drag focus to Apps. */
+    @Test fun focusThatLeftTheSnackbarBeforeItTimedOutIsNotMovedToApps() {
+        var leaves = 0
+        snackLeaveToTopSeen = { leaves++ }
+        removeAppAByAction()
+        focus("DockThree, dock")
+        tab()
+        assertEquals(undoLabel, focusNow())
+        tab(shift = true)
+        assertEquals("DockThree, dock", focusNow())
+        advance(UndoSnack.DURATION_MS + 2_000L)
+        assertFalse("timed out", snackShown())
+        frames(FOCUS_RESTORE_FRAMES + 4)
+        assertEquals("focus had left the snackbar, so nothing is sent to Apps", 0, leaves)
+        assertEquals("focus had left the snackbar, so it stays", "DockThree, dock", focusNow())
+    }
+
+    /** Grace S1: with no dock, the page's last stop leads (Tab) to Undo, and Shift+Tab from Undo goes back to it. */
+    @Test fun noDockTabFromThePagesLastStopGoesToUndoAndBack() {
+        removeAppAByAction()
+        focus("Needs OK, widget, needs your OK. Double-tap to review.")
+        tab()
+        assertEquals(undoLabel, focusNow())
+        tab()
+        assertEquals("✕", focusNow())
+        tab()
+        assertEquals(apps, focusNow())
+        tab(shift = true); tab(shift = true)
+        assertEquals(undoLabel, focusNow())
+        tab(shift = true)
+        assertEquals("Needs OK, widget, needs your OK. Double-tap to review.", focusNow())
+    }
+
+    /** Grace S10: once the snackbar has gone, it is out of the Tab order: with no dock, Shift+Tab from Apps goes to the page's last stop. */
+    @Test fun noDockAfterTheSnackbarTimedOutShiftTabFromAppsSkipsIt() {
+        removeAppAByAction()
+        advance(UndoSnack.DURATION_MS + 2_000L)
+        assertFalse("timed out", snackShown())
+        focus("Needs OK, widget, needs your OK. Double-tap to review.")
+        var n = 0
+        while (focusNow() != apps && n++ < 12) tab()
+        assertEquals(apps, focusNow())
+        tab(shift = true)
+        assertEquals("Needs OK, widget, needs your OK. Double-tap to review.", focusNow())
+    }
+
+    /** Grace S15: Undo of a removed dock item, pressed from the snackbar, returns focus to the restored dock item. */
+    @Test fun undoOfADockItemFromTheSnackbarReturnsFocusToTheRestoredDockItem() {
+        compose.mainClock.autoAdvance = false
+        removeViaTalkBackAction("DockTwo, dock")
+        assertTrue("snackbar shown", snackShown())
+        focus("DockThree, dock")
+        tab()
+        assertEquals(undoLabel, focusNow())
+        compose.onNodeWithText(undoLabel, useUnmergedTree = true).performClick()
+        var f = 0
+        while (!present("DockTwo, dock") && f++ < 600) { frames(1); Thread.sleep(4) }
+        frames(GONE_WAIT_FRAMES + FOCUS_RESTORE_FRAMES + 8)
+        assertTrue("the dock item is back", present("DockTwo, dock"))
+        assertEquals("DockTwo, dock", focusNow())
+    }
+
+    /** Grace F2: a card already gone when Remove is chosen is a removal: the sheet's focus return is marked removed. */
+    @Test fun removeFromTheCardSheetWhenTheCardIsAlreadyGoneMarksTheStopRemoved() {
+        val seen = mutableListOf<FocusReturn>()
+        restoreFocusSeen = { seen += it }
+        try {
+            compose.mainClock.autoAdvance = false
+            openCardSheetFromKeyboard()
+            val app = ctx as dev.nasawa.configlauncher.ConfigLauncherApp
+            runBlocking { app.store.tryEdit(dev.nasawa.configlauncher.model.Edit.RemoveElement("w-usage")) }
+            settleGone(card)
+            compose.onNodeWithText(s(R.string.action_remove_home)).performClick()
+            settleWrite()
+            assertTrue("the focus return is marked removed: " + seen.map { it.key + "=" + it.removed }, seen.any { it.removed })
+        } finally { restoreFocusSeen = null }
+    }
 }
+
