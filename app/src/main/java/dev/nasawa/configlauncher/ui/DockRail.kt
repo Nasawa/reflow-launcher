@@ -53,6 +53,8 @@ internal fun DockRail(
     val res = androidx.compose.ui.platform.LocalResources.current
     val widthDp = HomeGeometry.railWidthDp(headLabelWidthDp)
     val scroll = rememberScrollState()
+    // #449: dock items are focus-return stops (`d:<id>`), in dock order.
+    androidx.compose.runtime.SideEffect { tab?.setDock(items.map { it.item.id }) }
     Column(
         Modifier
             .testTag("dockRail")
@@ -82,6 +84,8 @@ internal fun DockRail(
             )
             Column(colMod, horizontalAlignment = Alignment.CenterHorizontally) {
                 items.forEachIndexed { index, r ->
+                    // #449: keyed by id, so removing an item does not reuse the next item's node (its focus-return id stays attached).
+                    androidx.compose.runtime.key(r.item.id) {
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -103,11 +107,12 @@ internal fun DockRail(
                                     .semantics {
                                         contentDescription = res.getString(R.string.a11y_dock_item, Labels.clean(r.title))
                                     }
-                                    .tileKeys({ onOpen(r) }, { onLong(r) }, tab?.dockItem(index, items.size) ?: Modifier),
+                                    .tileKeys({ onOpen(r) }, { onLong(r) }, tab?.dockItem(index, items.size, r.item.id) ?: Modifier),
                                 showLabel = false,
                                 iconDp = iconDp,
                             )
                         }
+                    }
                     }
                 }
                 if (items.isEmpty()) {

@@ -26,13 +26,14 @@ data class UndoSnack(val text: String, val undo: Edit, val label: String) {
 }
 
 @Composable
-fun UndoSnackbar(u: UndoSnack, onUndo: () -> Unit, onDismiss: () -> Unit) {
-    LaunchedEffect(u) { kotlinx.coroutines.delay(UndoSnack.DURATION_MS); onDismiss() }
+internal fun UndoSnackbar(u: UndoSnack, onUndo: () -> Unit, onDismiss: () -> Unit, tab: HomeTab? = null) {
+    // #448: a Tab stop after the dock; the timeout pauses while focus is on Undo or ✕.
+    val focus = UndoSnackTimeout(tab, u, UndoSnack.DURATION_MS, onDismiss)
     Snackbar(
         // TalkBack reads the same text (R3).
         Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite },
-        action = { TextButton(onUndo, colors = snackbarActionColors()) { Text(stringResource(R.string.merge_undo)) } },
-        dismissAction = { TextButton(onDismiss, colors = snackbarActionColors()) { Text("✕") } },
+        action = { TextButton(onUndo, focus.button(tab, undo = true), colors = snackbarActionColors()) { Text(stringResource(R.string.merge_undo)) } },
+        dismissAction = { TextButton(onDismiss, focus.button(tab, undo = false), colors = snackbarActionColors()) { Text("✕") } },
     ) { Text(u.text) }
 }
 

@@ -130,6 +130,30 @@ internal class HomeTab {
     var rail = false
     /** The dock has an item to land on; an empty dock leaves Tab to the tree. */
     var hasDock = false
+    /**
+     * #448: the Undo snackbar (icon, folder, dock item, card or hosted widget) is a Tab stop while it is shown: after
+     * the last dock item (or the page's last stop with no dock), before the wrap to the first top-bar button.
+     * Undo comes first, then ✕. Focus never moves onto it by itself.
+     */
+    val snackUndo = FocusRequester()
+    val snackDismiss = FocusRequester()
+    var snackShown by androidx.compose.runtime.mutableStateOf(false)
+    /** The snackbar had keyboard focus when it left (dismissed or timed out, not undone): focus goes on to [top]. */
+    var snackHeldFocus = false
+    /** The snackbar went away because Undo was pressed: the restore-focus rule applies instead. */
+    var snackUndone = false
+
+    /** #449: dock items by stop key (`d:<id>`), in dock order, for focus return after a dock-item removal. */
+    private val dockKeys = mutableListOf<String>()
+    private val dockReqs = mutableMapOf<String, FocusRequester>()
+    fun setDock(ids: List<String>) { dockKeys.clear(); ids.mapTo(dockKeys) { DOCK + it } }
+    fun dockReq(key: String): FocusRequester = dockReqs.getOrPut(key) { FocusRequester() }
+    private fun afterDock(): FocusRequester? = if (snackShown) snackUndo else top
+    private fun beforeTop(): FocusRequester = when {
+        snackShown -> snackDismiss
+        hasDock -> dockLast
+        else -> currentPage()?.let { pages[it]?.last } ?: FocusRequester.Default
+    }
     private val pages = mutableMapOf<String, TabChain>()
     var currentPage: () -> String? = { null }
 
@@ -146,11 +170,20 @@ internal class HomeTab {
     fun setHostView(key: String, v: android.view.View?) { if (v == null) hostViews.remove(key) else hostViews[key] = v }
     fun hostView(key: String): android.view.View? = hostViews[key]?.takeIf { it.isAttachedToWindow }
 
+    /**
+     * #478: take focus off a bound widget's views before the widget is removed. A focused view inside an AndroidView
+     * that leaves the tree makes the platform move focus while Compose is detaching nodes, and the next layout pass can
+     * then place a node that is no longer attached ("LayoutNode should be attached to an owner"). Cleared here, on the
+     * main thread outside composition and layout, focus is restored by the usual focus return once the write lands.
+     */
+    fun releaseHostFocus(key: String) { hostView(key)?.findFocus()?.clearFocus() }
+
     /** The input-focus requester of a stop on any page that is on screen. */
     fun entry(key: String): FocusRequester? = pages.values.firstNotNullOfOrNull { it.entry(key) }
+        ?: dockReqs[key]?.takeIf { key in dockKeys }
 
     /** [key] is a stop of a page that is on screen. */
-    fun has(key: String): Boolean = pages.values.any { key in it.keys }
+    fun has(key: String): Boolean = pages.values.any { key in it.keys } || key in dockKeys
 
     /** The page label, as a focus-return fallback ([PAGE]) and with its semantics id. */
     fun pageStop(): Modifier = Modifier
@@ -176,6 +209,12 @@ internal class HomeTab {
 
     /** The stops around [key] on its page, nearest first: those after it, then those before it, going back. */
     fun neighbours(key: String): List<String> {
+        // #449: a dock item's neighbours are the other dock items, next first, then previous.
+        if (key.startsWith(DOCK)) {
+            val i = dockKeys.indexOf(key)
+            if (i < 0) return emptyList()
+            return dockKeys.drop(i + 1) + dockKeys.take(i).reversed()
+        }
         val keys = pages.values.firstOrNull { key in it.keys }?.keys ?: return emptyList()
         val i = keys.indexOf(key)
         return keys.drop(i + 1) + keys.take(i).reversed()
@@ -187,10 +226,12 @@ internal class HomeTab {
         const val DOTS = "dots"
         /** #455: the last fallback, the top bar's first button (`Apps`), for TalkBack when a page has no label and no dots. */
         const val TOP = "top"
+        /** #449: prefix of a dock item's focus-return key. */
+        const val DOCK = "d:"
     }
 
     fun register(pageId: String, chain: TabChain) {
-        pages[pageId] = chain; chain.after = { if (hasDock) dockFirst else top }; chain.before = ::headBefore
+        pages[pageId] = chain; chain.after = { if (hasDock) dockFirst else if (snackShown) snackUndo else top }; chain.before = ::headBefore
     }
 
     /**
@@ -210,11 +251,27 @@ internal class HomeTab {
     fun unregister(pageId: String, chain: TabChain) { if (pages[pageId] === chain) pages.remove(pageId) }
 
     /** For dock item [index] of [count]: the first goes back (Shift+Tab) to the page's last stop, the last wraps to the top bar. */
-    fun dockItem(index: Int, count: Int): Modifier {
+    fun dockItem(index: Int, count: Int, id: String? = null): Modifier {
         var m: Modifier = Modifier
         if (index == 0) m = m.focusProperties { previous = currentPage()?.let { pages[it]?.last } ?: FocusRequester.Default }.focusRequester(dockFirst)
-        if (index == count - 1 && count > 0) m = m.focusProperties { next = top }.focusRequester(dockLast)
+        if (index == count - 1 && count > 0) m = m.focusProperties { next = afterDock() ?: FocusRequester.Default }.focusRequester(dockLast)
+        if (id != null) {
+            val key = DOCK + id
+            m = m.focusRequester(dockReq(key)).semanticsId(holder(key))
+        }
         return m
+    }
+
+    /** #448: the snackbar's Undo button. */
+    fun snackUndoStop(): Modifier = Modifier.focusRequester(snackUndo).focusProperties {
+        next = snackDismiss
+        previous = if (hasDock) dockLast else currentPage()?.let { pages[it]?.last } ?: FocusRequester.Default
+    }
+
+    /** #448: the snackbar's ✕ button, the last stop before the wrap to the top bar. */
+    fun snackDismissStop(): Modifier = Modifier.focusRequester(snackDismiss).focusProperties {
+        next = top
+        previous = snackUndo
     }
 
     /**
@@ -222,7 +279,7 @@ internal class HomeTab {
      * to the dock's last item (or the page's last stop when there is no dock).
      */
     fun topStop(): Modifier = Modifier.focusProperties {
-        previous = if (hasDock) dockLast else currentPage()?.let { pages[it]?.last } ?: FocusRequester.Default
+        previous = beforeTop()
     }.focusRequester(top).semanticsId(holder(TOP))
 }
 
