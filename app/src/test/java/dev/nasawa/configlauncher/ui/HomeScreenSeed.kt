@@ -49,6 +49,8 @@ internal object HomeScreenSeed {
         pageItemsFor: ((String) -> List<JsonObject>)? = null,
         /** More bound widgets (id to appWidgetId) beside [boundWidget], each bound to the same provider. */
         moreBound: List<Pair<String, Int>> = emptyList(),
+        /** The installed provider's minWidth × minHeight in px (default 100 × 100). */
+        providerMinPx: Pair<Int, Int> = 100 to 100,
     ): TestRule = object : TestRule {
         override fun apply(base: Statement, d: Description) = object : Statement() {
             override fun evaluate() {
@@ -63,7 +65,7 @@ internal object HomeScreenSeed {
                 el["x"] = JsonPrimitive(cx); el["y"] = JsonPrimitive(cy); el["w"] = JsonPrimitive(2); el["h"] = JsonPrimitive(2)
                 if (layouts != null) { el.remove("summary"); el["layouts"] = Json.parseToJsonElement(layouts) }
                 json["elements"] = JsonArray(listOf(JsonObject(el)) + (extraElementsFor?.invoke(d.methodName) ?: extraElements))
-                if (hostedProvider) installProvider(app, boundId = boundWidget?.second, moreBoundIds = moreBound.map { it.second })
+                if (hostedProvider) installProvider(app, minW = providerMinPx.first, minH = providerMinPx.second, boundId = boundWidget?.second, moreBoundIds = moreBound.map { it.second })
                 if (boundWidget != null) {
                     val w = File(app.filesDir, "widgets"); w.mkdirs()
                     val bindings = (listOf(boundWidget) + moreBound).joinToString(",") { (id, wid) ->

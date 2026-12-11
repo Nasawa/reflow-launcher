@@ -352,7 +352,7 @@ class Run:
         o = self.obj(e, "")
         if o is None:
             return
-        self.keys(o, "", {"$schema", "schemaVersion", "revision", "grid", "pages", "dock", "drawer", "elements", "unsorted"}, ["schemaVersion", "pages"])
+        self.keys(o, "", {"$schema", "schemaVersion", "revision", "grid", "pages", "dock", "drawer", "elements", "unsorted", "cellCap"}, ["schemaVersion", "pages"])
         self.str(o, "$schema", "")
         if "schemaVersion" in o and not (isinstance(o["schemaVersion"], Num) and o["schemaVersion"] == "1"):
             self.err("schemaVersion", "must be 1")

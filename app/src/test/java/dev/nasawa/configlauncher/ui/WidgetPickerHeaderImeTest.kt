@@ -171,4 +171,16 @@ class WidgetPickerHeaderImeTest {
         ime(584)
         assertChrome(title = false, recipeHeader = false, groupHeader = false, case = "landscape, keyboard up, no recipes")
     }
+
+    /**
+     * Grace #476 K2: the keyboard condition is "inset above 0 OR the platform reports the IME visible". Every other
+     * keyboard-up test sets both, so a condition that read only the visible flag passed. Here the inset is above 0 and the
+     * flag is false (a window that is resized or panned for the keyboard): landscape still collapses.
+     */
+    @Test @Config(sdk = [30, 33, 35], qualifiers = "w914dp-h411dp-land-420dpi")
+    fun landscapeImeInsetAboveZeroWithTheVisibleFlagFalseCollapsesTitleAndHeaders() {
+        show()
+        ime(584, visible = false)
+        assertChrome(title = false, recipeHeader = false, groupHeader = false, case = "landscape, IME inset 584 px, visible flag false")
+    }
 }

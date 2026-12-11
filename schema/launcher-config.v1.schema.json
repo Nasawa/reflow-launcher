@@ -91,6 +91,10 @@
         }
       },
       "deprecated": true
+    },
+    "cellCap": {
+      "description": "DEPRECATED (#466): accepted and ignored, whatever its value. It never affects the cell pitch, which fills the page, or anything else, and the launcher never writes it.",
+      "deprecated": true
     }
   },
   "$defs": {

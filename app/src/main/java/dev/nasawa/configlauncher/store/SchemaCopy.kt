@@ -28,6 +28,7 @@ object SchemaCopy {
         "5b83a41fee39a38ae6ea678a26cec9869ee0076dc6ba69482dd5499e4b3446a6",   // #361 data.asOf
         "7ec382323b8fa75dbfa7901389b63d740348f2ce557a23bfd807cbe4df7a2059",   // #364 ui.openDrawer
         "f2ff178f1a7c51fa440f291da1332af94871d08ee9351e8482a63e1061b4f5e8",   // #366 M2 net.fetch, data.sources, auth, headers (FL_FETCH = 7)
+        "5518d5c5214aebdcf2d7f7bf34cb726601dcd769071497de87083452e23b5905",   // #466 cellCap deprecated: accepted and ignored
     )
 
     enum class Outcome { WROTE, UPDATED, UP_TO_DATE, USER_CHANGED, FAILED }

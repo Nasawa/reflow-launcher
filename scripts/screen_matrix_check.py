@@ -285,6 +285,19 @@ def rail_end_edge(panel, slots, head, tiles, W, safe, rtl, tol):
     return ok, side, detail
 
 
+def page_slot_box(nodes, col_l, col_r, tile_boxes, H):
+    """The pager slot (the grid's page area) from the dump: the smallest node that spans the page column
+    horizontally (window − safeDrawing − rail) and contains every grid tile / card. None if there is none."""
+    cands = []
+    for n in nodes:
+        b = n.b
+        if abs(b[0] - col_l) > 2 or abs(b[2] - col_r) > 2 or b[3] - b[1] >= H - 2:
+            continue
+        if all(b[0] <= t[0] and b[1] <= t[1] and b[2] >= t[2] and b[3] >= t[3] for t in tile_boxes):
+            cands.append(b)
+    return min(cands, key=lambda b: (b[3] - b[1], b[2] - b[0])) if cands else None
+
+
 def page_column_box(W, H, safe, dock, nodes=None):
     """Content box for the page column: window − safeDrawing − rail (ux.md §1.5)."""
     sl, st, sr, sb = safe if safe else (0, 0, 0, 0)
@@ -1391,47 +1404,60 @@ def run_checks(d):
                 f'pitch {pitchW:.0f}×{pitchH:.0f} dp; rtl={rtl_lay}; mismatches {bad[:4] or "none"}',
                 'ux.md §1.5; test-plan §20 L2')
 
-        # L3: cap and centring on Medium/Expanded (width ≥ 600 dp) — #197 / test-plan §20 L3
-        # Aspect in px with +1 px slack: W ≤ 1.25·H + 1 and H ≤ 1.5·W + 1.
-        # Margins within 1 px inside WindowInsets.safeDrawing (from insets.txt / dumpsys window).
+        # L3: the pitch fills the page on Medium/Expanded (and phone landscape) — #466 / test-plan §20 L3.
+        # pitchW = page width ÷ columns and pitchH = page height ÷ rows, for the active orientation, so the grid
+        # block is the whole page area (the pager slot: page column horizontally, below the title bar / notice row
+        # and above the page indicator). No 144 dp width cap, no 1.25 : 1 / 1.5 : 1 aspect cap, no centring.
+        # Compact width keeps its 8 dp pad inside the block and is not checked here (PhoneOutputGoldenTest).
+        # Tolerance 1 px on each block edge.
         insets_txt = read(os.path.join(d, 'insets.txt'))
         safe = parse_safe_drawing_insets(insets_txt, W or 1, H or 1)
         insets_note = (f'safeDrawing L/T/R/B={safe[0]}/{safe[1]}/{safe[2]}/{safe[3]} px'
-                       if insets_txt.strip() else 'insets.txt missing (margins fall back to raw edge)')
+                       if insets_txt.strip() else 'insets.txt missing (page column falls back to raw edge)')
+        L3_NAME = 'Pitch fills the page (Medium/Expanded)'
+        L3_SPEC = 'ux.md §1.5 Q-L2 (#466); test-plan §20 L3'
         if width_dp < 600:
-            add('L3', 'Cell cap and centring (Medium/Expanded)', None,
-                f'Compact width {width_dp:.0f} dp (cap is a no-op; PhoneOutputGoldenTest covers Compact); {insets_note}',
-                'ux.md §1.5 Q-L2; test-plan §20 L3 (#197)')
+            add('L3', L3_NAME, None,
+                f'Compact width {width_dp:.0f} dp (8 dp pad inside the block; PhoneOutputGoldenTest covers Compact); {insets_note}',
+                L3_SPEC)
         elif not pitch:
-            add('L3', 'Cell cap and centring (Medium/Expanded)', None,
-                f'no pitch; {insets_note}', 'ux.md §1.5 Q-L2; test-plan §20 L3 (#197)')
+            add('L3', L3_NAME, None, f'no pitch; {insets_note}', L3_SPEC)
         else:
-            pitchW, pitchH, block_left, block_top = pitch
-            cell_w_px, cell_h_px = cell_size_px(tile_nodes, pitchW, pitchH, s)
-            ok_cap = pitchW <= 144.5
-            ok_aspect = (cell_w_px <= 1.25 * cell_h_px + 1) and (cell_h_px <= 1.5 * cell_w_px + 1)
-            # Page column = window − safeDrawing − rail. Margins from *column centres* (#197),
-            # not outer tile/label edges (fold-open-v1 was a false 11 px asym on edges).
+            pitchW, pitchH, block_left, _block_top = pitch
             col_l, col_t, col_r, col_b = page_column_box(W or 0, H or 0, safe, dock, nodes=nodes)
-            # Span the full fixture grid.columns (not only occupied tile centres) so a
-            # sparse page like cards-large (icons in cols 0–1 of 4) does not report
-            # asymmetric L/R margins (#205).
-            n_cols = grid_columns or 1
-            left_centre = block_left + pitchW * s / 2
-            right_centre = block_left + pitchW * s / 2 + (n_cols - 1) * pitchW * s
-            left_m_px = left_centre - col_l
-            right_m_px = col_r - right_centre
-            ok_margin = abs(left_m_px - right_m_px) <= 1
-            ok = ok_cap and ok_aspect and ok_margin
-            rail_note = ''
-            rg = rail_geom(dock, W or 1, H or 1, nodes=nodes)
-            if rg[0]:
-                rail_note = f'; pageCol {col_l:.0f}..{col_r:.0f} (rail {rg[1]})'
-            add('L3', 'Cell cap and centring (Medium/Expanded)', ok,
-                f'pitchW {pitchW:.1f} dp (≤144); cell {cell_w_px:.1f}×{cell_h_px:.1f} px '
-                f'(W≤1.25·H+1 / H≤1.5·W+1); col-centre margins L/R {left_m_px:.1f}/{right_m_px:.1f} px '
-                f'(≤1 px in page column); {insets_note}{rail_note}',
-                'ux.md §1.5 Q-L2; test-plan §20 L3 (#197)')
+            tiles_all = [n.b for n in tile_nodes] + [n.b for n in card_nodes]
+            slot = page_slot_box(nodes, col_l, col_r, tiles_all, H or 0)
+            cols_fx, rows_fx = fixture_grid(fixture) if fixture else (None, None)
+            n_cols = cols_fx or grid_columns or 1
+            n_rows = rows_fx
+            if slot is None or not n_rows:
+                add('L3', L3_NAME, None,
+                    f'page slot not found' if slot is None else 'fixture rows unknown', L3_SPEC)
+            else:
+                sl, st, sr, sb = slot
+                exp_w = (sr - sl) / n_cols
+                exp_h = (sb - st) / n_rows
+                got_w = pitchW * s
+                got_h = pitchH * s
+                block_r = block_left + n_cols * got_w
+                # Measured pitch vs page slot ÷ columns / rows (±1 px), and the block's left / right edges on the
+                # page slot's left / right edges (±1 px). The vertical origin is not compared: block_top is backed
+                # out of tile tops, and a tile's semantics bounds sit a few px inside its cell.
+                checks = {
+                    'pitchW': got_w - exp_w, 'pitchH': got_h - exp_h,
+                    'left': block_left - sl, 'right': block_r - sr,
+                }
+                ok = all(abs(v) <= 1 for v in checks.values())
+                rail_note = ''
+                rg = rail_geom(dock, W or 1, H or 1, nodes=nodes)
+                if rg[0]:
+                    rail_note = f'; rail {rg[1]}'
+                add('L3', L3_NAME, ok,
+                    f'pitch {got_w / s:.1f}×{got_h / s:.1f} dp vs page slot ÷ {n_cols}×{n_rows} = '
+                    f'{exp_w / s:.1f}×{exp_h / s:.1f} dp (Δ {checks["pitchW"]:+.1f}/{checks["pitchH"]:+.1f} px); '
+                    f'block L/R edges vs page slot L/R {checks["left"]:+.1f}/{checks["right"]:+.1f} px '
+                    f'(≤1 px); slot {sl:.0f},{st:.0f}..{sr:.0f},{sb:.0f}; {insets_note}{rail_note}',
+                    L3_SPEC)
 
         # L4: ladder-aware minimum + labels whole or absent — #197 / test-plan §20 L4
         # Step 1 pass floor: pitchH ≥ 84 dp on t7/t10-land @ font 1.0 once the end-edge rail (L5) is present.
