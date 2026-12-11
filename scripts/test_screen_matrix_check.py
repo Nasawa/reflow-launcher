@@ -153,6 +153,22 @@ def shrink_width_xml(xml: str, factor: float) -> str:
     return re.sub(r'bounds="\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]"', f, xml)
 
 
+def map_slot_xml(xml: str, fx=lambda x: x, fy=lambda y: y) -> str:
+    """Map the x / y of every node inside the pager slot (the same nodes as fill_page_xml) through [fx] / [fy]."""
+    import re
+    slot = FILL_SLOT
+
+    def f(mm):
+        x1, y1, x2, y2 = map(int, mm.groups())
+        inside = (y1 >= slot[1] - 1 and y2 <= slot[3] + 1 and x1 >= slot[0] and x2 <= slot[2]
+                  and not (x1 <= slot[0] + 1 and x2 >= slot[2] - 1))
+        if not inside:
+            return mm.group(0)
+        return f'bounds="[{round(fx(x1))},{round(fy(y1))}][{round(fx(x2))},{round(fy(y2))}]"'
+    return re.sub(r'bounds="\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]"', f, xml)
+
+
+
 class PitchFillsThePageL3(unittest.TestCase):
     """#466 L3: pitchW = page width ÷ columns, pitchH = page height ÷ rows; no 144 dp or aspect cap, no centring."""
 
@@ -186,6 +202,45 @@ class PitchFillsThePageL3(unittest.TestCase):
     def test_filled_page_with_width_capped_block_fails(self):
         ch = self._check("t7-land-v1", lambda x: shrink_width_xml(fill_page_xml(x), 0.8))["L3"]
         self.assertEqual(ch["status"], "FAIL", ch.get("detail"))
+
+    @staticmethod
+    def _deltas(detail):
+        """(Δ pitchW px, Δ pitchH px, left px, right px) from an L3 detail line."""
+        import re
+        mm = re.search(r"\(Δ ([+-][\d.]+)/([+-][\d.]+) px\); block L/R edges vs page slot L/R ([+-][\d.]+)/([+-][\d.]+) px", detail)
+        assert mm, detail
+        return tuple(float(g) for g in mm.groups())
+
+    def test_height_only_error_fails_on_pitch_h_alone(self):
+        # Rows squeezed to 80 % about the slot top: pitchH is wrong, pitchW and both edges are right.
+        top = FILL_SLOT[1]
+        ch = self._check("t7-land-v1", lambda x: map_slot_xml(fill_page_xml(x), fy=lambda y: top + (y - top) * 0.8))["L3"]
+        self.assertEqual(ch["status"], "FAIL", ch.get("detail"))
+        dw, dh, left, right = self._deltas(ch["detail"])
+        self.assertLessEqual(abs(dw), 1, ch["detail"])
+        self.assertLessEqual(abs(left), 1, ch["detail"])
+        self.assertLessEqual(abs(right), 1, ch["detail"])
+        self.assertGreater(abs(dh), 1, ch["detail"])
+
+    def test_width_only_error_fails_on_pitch_w(self):
+        # Columns squeezed to 80 % about the slot's left edge: the left edge and pitchH are right, pitchW is wrong
+        # (and with it the right edge, since right = left + columns × pitchW).
+        left_edge = FILL_SLOT[0]
+        ch = self._check("t7-land-v1", lambda x: map_slot_xml(fill_page_xml(x), fx=lambda v: left_edge + (v - left_edge) * 0.8))["L3"]
+        self.assertEqual(ch["status"], "FAIL", ch.get("detail"))
+        dw, dh, left, _right = self._deltas(ch["detail"])
+        self.assertGreater(abs(dw), 1, ch["detail"])
+        self.assertLessEqual(abs(dh), 1, ch["detail"])
+        self.assertLessEqual(abs(left), 1, ch["detail"])
+
+    def test_horizontal_shift_with_the_pitch_unchanged_fails_on_the_edges_only(self):
+        ch = self._check("t7-land-v1", lambda x: map_slot_xml(fill_page_xml(x), fx=lambda v: v + 40))["L3"]
+        self.assertEqual(ch["status"], "FAIL", ch.get("detail"))
+        dw, dh, left, right = self._deltas(ch["detail"])
+        self.assertLessEqual(abs(dw), 1, ch["detail"])
+        self.assertLessEqual(abs(dh), 1, ch["detail"])
+        self.assertGreater(left, 1, ch["detail"])
+        self.assertGreater(right, 1, ch["detail"])
 
     def test_pre_466_captures_fail_the_fill_rule(self):
         # Captured with the old capped, centred pitch (t7-land pitchW 116 dp of a 220 dp page-slot share).

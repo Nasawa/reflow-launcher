@@ -152,6 +152,24 @@ class HomeGeometryTest {
         assertEquals(2f * cellH, hNone, 0.01f)
     }
 
+    /**
+     * Grace #476 A6: each axis uses its own provider minimum. The numbers differ per axis and the minimums sit between
+     * the visual cap (240) and the span on one axis, so a height that read the width minimum (or the reverse) differs.
+     */
+    @Test fun eachAxisUsesItsOwnProviderMinimum() {
+        val cellW = 200f // 2 cells: 400 dp span, cap 240
+        val cellH = 150f // 2 cells: 300 dp span, cap 240
+        val (w, h) = HomeGeometry.widgetHostSizeDp(2, 2, cellW, cellH, providerMinWDp = 300f, providerMinHDp = 270f)
+        assertEquals("width: its own minimum 300 (not the height's 270)", 300f, w, 0.01f)
+        assertEquals("height: its own minimum 270 (not the width's 300)", 270f, h, 0.01f)
+        val (w2, h2) = HomeGeometry.widgetHostSizeDp(2, 2, cellW, cellH, providerMinWDp = 100f, providerMinHDp = 270f)
+        assertEquals("a small width minimum leaves the visual cap on the width", 240f, w2, 0.01f)
+        assertEquals("height still 270", 270f, h2, 0.01f)
+        val (w3, h3) = HomeGeometry.widgetHostSizeDp(2, 2, cellW, cellH, providerMinWDp = 330f, providerMinHDp = 100f)
+        assertEquals("width 330", 330f, w3, 0.01f)
+        assertEquals("a small height minimum leaves the visual cap on the height", 240f, h3, 0.01f)
+    }
+
     @Test fun widgetHostUncappedWhenPitchUnderKMax() {
         // Compact phone pitch 80×80: span × pitch stays under the cap.
         val (w, h) = HomeGeometry.widgetHostSizeDp(2, 2, 80f, 80f)
