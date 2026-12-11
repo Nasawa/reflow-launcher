@@ -175,8 +175,22 @@ internal class HomeTab {
      * that leaves the tree makes the platform move focus while Compose is detaching nodes, and the next layout pass can
      * then place a node that is no longer attached ("LayoutNode should be attached to an owner"). Cleared here, on the
      * main thread outside composition and layout, focus is restored by the usual focus return once the write lands.
+     * True when a view of the widget held focus and it was cleared (the caller may need to put focus back).
      */
-    fun releaseHostFocus(key: String) { hostView(key)?.findFocus()?.clearFocus() }
+    fun releaseHostFocus(key: String): Boolean {
+        val held = hostView(key)?.findFocus() ?: return false
+        held.clearFocus()
+        hostFocusReleased?.invoke(key)
+        return true
+    }
+
+    /**
+     * #479: the same for every bound widget on screen, before a page turn takes pages out of the tree (a widget's page
+     * leaves composition while one of its views holds focus). Cheap: a widget with no focused view is skipped.
+     */
+    fun releaseAllHostFocus() {
+        hostViews.keys.toList().forEach { releaseHostFocus(it) }
+    }
 
     /** The input-focus requester of a stop on any page that is on screen. */
     fun entry(key: String): FocusRequester? = pages.values.firstNotNullOfOrNull { it.entry(key) }
@@ -221,6 +235,9 @@ internal class HomeTab {
     }
 
     companion object {
+        /** Test hook (#479): the stop key of a widget whose views just had focus cleared by [releaseHostFocus]. */
+        internal var hostFocusReleased: ((String) -> Unit)? = null
+
         /** #443: fallback stops once a page has no stop left: the page label, then its dots (TalkBack only). */
         const val PAGE = "page"
         const val DOTS = "dots"

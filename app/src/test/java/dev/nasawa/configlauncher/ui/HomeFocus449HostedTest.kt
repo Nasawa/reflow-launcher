@@ -24,6 +24,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -52,7 +53,7 @@ class HomeFocus449HostedTest {
     )
     @get:Rule val chain: RuleChain = RuleChain.outerRule(seed).around(compose)
 
-    @After fun clearHook() { ElementRemoveFailure.failNext = false }
+    @After fun clearHook() { ElementRemoveFailure.failNext = false; HomeTab.hostFocusReleased = null }
 
     private fun s(id: Int) = compose.activity.getString(id)
 
@@ -78,7 +79,7 @@ class HomeFocus449HostedTest {
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
     }
 
-    private fun openSheetOnB1() {
+    private fun focusB1() {
         compose.waitForIdle()
         val host = hostView()
         assertNotNull("the widget is bound and its host view is on screen", host)
@@ -90,6 +91,10 @@ class HomeFocus449HostedTest {
             compose.onAllNodes(isRoot()).onFirst().performKeyInput { pressKey(Key.Tab) }
             compose.waitForIdle()
         }
+    }
+
+    private fun openSheetOnB1() {
+        focusB1()
         compose.runOnUiThread { hostView()!!.performLongClick() }
         compose.waitForIdle()
         assertTrue("the item sheet is open", compose.onAllNodesWithText(s(R.string.action_remove_home)).fetchSemanticsNodes().isNotEmpty())
@@ -105,6 +110,45 @@ class HomeFocus449HostedTest {
         settle()
         assertNotNull("the widget stays", hostView())
         assertTrue("focus stays on the widget, was ${focused()}", focused() in listOf("B1", "B2", "B3"))
+    }
+
+    /** #479 (Grace's #478 nit): the widget's views are off focus the moment Remove is chosen, before any write or restore. */
+    @Test fun removeTakesFocusOffTheWidgetsViewsBeforeTheWriteLands() {
+        openSheetOnB1()
+        ElementRemoveFailure.failNext = true   // nothing is written, so the state right after the click is the state before any write
+        val released = mutableListOf<String>()
+        HomeTab.hostFocusReleased = { released += it }
+        assertNotNull("a control of the widget holds focus first", hostView()!!.findFocus())
+        compose.onNodeWithText(s(R.string.action_remove_home)).performClick()
+        assertEquals("the widget's focus was released", listOf("h:w-gal"), released)
+        assertNotNull("the widget is still there (no write landed)", hostView())
+        assertNull("no view of the widget holds focus right after Remove was chosen", hostView()!!.findFocus())
+    }
+
+    private fun removeByAccessibilityAction() {
+        val remove = hostView()!!.a11yActions.first { it.first == s(R.string.action_remove_home) }.second
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { remove() }
+    }
+
+    /** #479 (Grace's #478 nit): the accessibility-action Remove has no sheet to restore focus, so a failed write must do it. */
+    @Test fun failedRemoveByAccessibilityActionPutsFocusBackOnTheWidget() {
+        focusB1()
+        ElementRemoveFailure.failNext = true
+        removeByAccessibilityAction()
+        settle()
+        assertNotNull("the widget stays", hostView())
+        assertTrue("focus is back on the widget, was ${focused()}", focused() in listOf("B1", "B2", "B3"))
+    }
+
+    @Test fun successfulRemoveByAccessibilityActionGoesToANeighbour() {
+        focusB1()
+        removeByAccessibilityAction()
+        var f = 0
+        while (hostView() != null && f++ < 600) { frame(); Thread.sleep(3) }
+        assertTrue("the widget was removed", hostView() == null)
+        settle()
+        assertEquals("AppC", focused())
     }
 
     @Test fun successfulRemoveFromTheHostedSheetStillGoesToANeighbour() {
