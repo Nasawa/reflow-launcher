@@ -270,6 +270,14 @@ fun HomeScreen(vm: HomeViewModel) {
             homeTab.snackLeaveTo(homeTab.top)
         }
     }
+    // #469: the permissions banner's `×` was pressed with keyboard focus on it: the banner is gone, focus goes on to the page.
+    LaunchedEffect(homeTab.bannerShown) {
+        if (!homeTab.bannerShown && homeTab.bannerHeldFocus) {
+            homeTab.bannerHeldFocus = false
+            withFrameNanos { }
+            homeTab.bannerLeaveTo()
+        }
+    }
     var focusReturn by remember { mutableStateOf<FocusReturn?>(null) }
     var focusWasOpen by remember { mutableStateOf(false) }
     val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
@@ -772,7 +780,9 @@ fun HomeScreen(vm: HomeViewModel) {
                 ContentWidthBox(chromeContent) {
                     if (ui.load.conflict) ConflictBanner(ui.load.pendingEdits, onUseFile = vm.store::useFile, onKeepMine = vm.store::keepMine)
                     // B9 is the lowest-priority notice: only when no other banner is up. `×` collapses it to the chip.
-                    if (b9) B9Banner(reviewCount, onReview = { b9DismissedAt = reviewCount; reviewOpen = true }, onDismiss = { b9DismissedAt = reviewCount })
+                    // #469: Review and × are Tab stops (HomeTab); × pressed from the keyboard hands focus on to the page.
+                    if (b9) B9Banner(reviewCount, onReview = { b9DismissedAt = reviewCount; reviewOpen = true },
+                        onDismiss = { homeTab.bannerHeldFocus = homeTab.bannerHasFocus(); b9DismissedAt = reviewCount }, tab = homeTab)
                     ui.load.issue?.let { IssueBanner(it, ui.load.reconnectable, kept = BannerNotes.keptTemps(it, keptTemps), locate = vm.store.engine::locateErrors, onReconnect = { moving = false; pickFolder.launch(null) }, onCreate = vm.store::createFromCurrentLayout, onUseAppStorage = { vm.store.useAppStorage() }, onRetry = vm.store::retrySave) }
                 }
                 pages.getOrNull(pager.currentPage).let { p ->
@@ -796,7 +806,7 @@ fun HomeScreen(vm: HomeViewModel) {
                         TitleBarRow(titleBar, pages, pager.settledPage, enabled = drag.dragged == null, labelBackdrop = backdrop, pageColumnHeightDp = pageColH,
                             // #459 / #443: the first `{page}` button is the PAGE stop when there is no page label.
                             // #461: its previous is `⋮`/`Done`, so a rail (head after the pager) still Shift+Tabs to the head.
-                            pageFocus = Modifier.focusProperties { previous = homeTab.headLast }
+                            pageFocus = Modifier.focusProperties { previous = homeTab.beforePage() }
                                 .focusRequester(homeTab.pageLabel).semanticsId(homeTab.holder(HomeTab.PAGE)),
                             onFit = { titleFit = it }) { pageList = true }
                     } else {

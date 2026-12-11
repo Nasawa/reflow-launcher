@@ -6,6 +6,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.indication
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -13,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.draw.drawWithContent
@@ -82,7 +86,11 @@ internal fun Shield(color: Color, iconSize: androidx.compose.ui.unit.Dp = 24.dp,
  */
 @Composable
 fun ConsentTile(tile: ConsentUi.Tile, onReview: () -> Unit, modifier: Modifier = Modifier, onLongPress: () -> Unit = {},
-                actions: List<CustomAccessibilityAction> = emptyList()) {
+                actions: List<CustomAccessibilityAction> = emptyList(),
+                /** #469: where the touch press / release / cancel goes; the tile's ripple is drawn from it. Tests pass their own to watch it. */
+                pressSource: MutableInteractionSource = remember { MutableInteractionSource() },
+                /** #469: what draws the pressed state ([consentRipple]); tests pass a probe to read where it is clipped. */
+                pressIndication: androidx.compose.foundation.Indication = remember { consentRipple() }) {
     val reason = reasonText(tile.reason)
     // title is optional (#160): an untitled card is named by its id, on screen and in TalkBack.
     val title = consentText(tile.title) ?: tile.id
@@ -105,7 +113,16 @@ fun ConsentTile(tile: ConsentUi.Tile, onReview: () -> Unit, modifier: Modifier =
                 drawRoundRect(outline, cornerRadius = CornerRadius(r, r),
                     style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))))
             }
-            .pointerInput(Unit) { detectTapGestures(onTap = { reviewClick() }, onLongPress = { long() }) }
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    // #469: pressed feedback from finger-down until up or cancel, for a short tap and a long-press hold alike.
+                    onPress = { offset ->
+                        val press = PressInteraction.Press(offset)
+                        pressSource.emit(press)
+                        pressSource.emit(if (tryAwaitRelease()) PressInteraction.Release(press) else PressInteraction.Cancel(press))
+                    },
+                    onTap = { reviewClick() }, onLongPress = { long() })
+            }
             .then(if (focused) Modifier.focusRing() else Modifier)
             .onKeyEvent(keys::onKey)
             .focusable(interactionSource = focus)
@@ -115,10 +132,25 @@ fun ConsentTile(tile: ConsentUi.Tile, onReview: () -> Unit, modifier: Modifier =
                 onLongClick { onLongPress(); true }
                 // #303 §16.7.3: Review, then Move to…, Remove from home.
                 customActions = listOf(CustomAccessibilityAction(review) { onReview(); true }) + actions
-            }
-            .padding(6.dp),
+            },
         contentAlignment = Alignment.Center,
     ) {
+        // #469 (Pragma): a bounded white ripple clipped to the 12 dp frame, inside the 2 dp outer padding so it stays inside the
+        // dashed outline. Its own layer under the content: the focus ring and the dashed outline are drawn outside the clip.
+        Box(Modifier.matchParentSize().clip(ConsentTileShape).indication(pressSource, pressIndication))
+        Box(Modifier.fillMaxSize().padding(6.dp), contentAlignment = Alignment.Center) { ConsentTileContent(tile, title, reason) }
+    }
+}
+
+/** #469: the consent tile's frame. */
+internal val ConsentTileShape = RoundedCornerShape(12.dp)
+
+/** #469: the pressed state of a consent tile: white (the tile frame is always translucent white over the wallpaper), bounded to the tile. */
+internal fun consentRipple() = ripple(bounded = true, color = Color.White)
+
+@Composable
+private fun ConsentTileContent(tile: ConsentUi.Tile, title: String?, reason: String) {
+    run {
         val p = tile.placement
         // #158 (Pragma): security UI must read on any wallpaper: home-label shadow, plus the 60 % scrim with Label backdrop on.
         val shadowed = androidx.compose.ui.text.TextStyle(shadow = LabelShadow.shadow)

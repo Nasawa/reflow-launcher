@@ -95,22 +95,39 @@ object B9Colors {
     val review = Color(0xFFD0BCFF)
 }
 
-/** B9: lowest-priority notice, `Review` · `×` (collapses to the chip). Polite live region, announced once. */
+/**
+ * B9: lowest-priority notice, `Review` · `×` (collapses to the chip). Polite live region, announced once.
+ *
+ * #469: with [tab], `Review` then `×` are Tab stops in the page walk (after the top bar, before the page). The row is its
+ * own TalkBack traversal group read in order: the text, `Review`, then `×`. Without it TalkBack sorts the row by screen
+ * position, which in a right-to-left locale read `×`, `Review`, then the text.
+ */
 @Composable
-fun B9Banner(count: Int, onReview: () -> Unit, onDismiss: () -> Unit) {
+internal fun B9Banner(count: Int, onReview: () -> Unit, onDismiss: () -> Unit, tab: HomeTab? = null) {
+    if (tab != null) androidx.compose.runtime.DisposableEffect(tab) {
+        tab.bannerShown = true
+        onDispose { tab.bannerLeft() }
+    }
     Row(
         Modifier.fillMaxWidth().padding(8.dp).background(B9Colors.background, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp)
-            .semantics { liveRegion = LiveRegionMode.Polite },
+            .semantics { liveRegion = LiveRegionMode.Polite; isTraversalGroup = true },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Shield(Color.White, 18.dp)
         Spacer(Modifier.width(8.dp))
-        Text(localQuantityBidi(R.plurals.b9_widgets_review, count), color = Color.White, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-        TextButton(onReview, colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = B9Colors.review)) { Text(stringResource(R.string.b9_review)) }
+        Text(localQuantityBidi(R.plurals.b9_widgets_review, count), color = Color.White,
+            modifier = Modifier.weight(1f).semantics { traversalIndex = B9_TEXT_TRAVERSAL }, style = MaterialTheme.typography.bodySmall)
+        TextButton(onReview, (tab?.bannerReviewStop() ?: Modifier).semantics { traversalIndex = B9_REVIEW_TRAVERSAL },
+            colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = B9Colors.review)) { Text(stringResource(R.string.b9_review)) }
         val dismiss = stringResource(R.string.b9_dismiss_a11y)
-        TextButton(onDismiss, Modifier.semantics { contentDescription = dismiss }) { Text("×", color = Color.White) }
+        TextButton(onDismiss, (tab?.bannerDismissStop() ?: Modifier).semantics { contentDescription = dismiss; traversalIndex = B9_DISMISS_TRAVERSAL }) { Text("×", color = Color.White) }
     }
 }
+
+/** #469: the banner's TalkBack order inside its row, whatever the layout direction. */
+internal const val B9_TEXT_TRAVERSAL = 0f
+internal const val B9_REVIEW_TRAVERSAL = 1f
+internal const val B9_DISMISS_TRAVERSAL = 2f
 
 /**
  * Count chip: 20 dp pill at the top end of the banner slot, shield + number, tap → review list. The tap target is the
