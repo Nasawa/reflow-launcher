@@ -122,6 +122,17 @@ object HomeGeometry {
     }
 
     /**
+     * #482: the chrome width for the rows above and below the grid, from the **measured** page column ([pageAreaW], the
+     * pager slot's width) and the grid's own pitch: `columns × pitchW`, floored at 576 dp and capped to the page column
+     * ([contentWidthDp]). Null on Compact, where the chrome keeps the full width. Never feed it `screenWidthDp`.
+     */
+    fun chromeWidthDp(pageAreaW: Float, columns: Int, widthClass: WidthClass): Float? {
+        if (widthClass == WidthClass.Compact) return null
+        val blockW = columns.coerceAtLeast(1) * pitch(pageAreaW, 0f, columns, 1, widthClass).pitchW
+        return contentWidthDp(pageAreaW, blockW, widthClass)
+    }
+
+    /**
      * Rail slot height (dp). Prefer 64; if count×64 doesn't fit, shrink toward 48; below that the rail scrolls
      * (caller uses [needsRailScroll]).
      */

@@ -599,21 +599,8 @@ fun HomeScreen(vm: HomeViewModel) {
                 // Label backdrop adds 6 dp a side around the text inside the button.
                 textDp + if (backdrop) 12f else 0f
             }
-            val railWidthDp = if (useRail) HomeGeometry.railWidthDp(headLabelWidthDp) else 0f
-            // Page column = window minus the rail inside safeDrawing; chrome centres inside this, not the window.
-            // #201: minus the horizontal safeDrawing insets rootMod applies, and blockW = columns × the cell cap.
-            val sideInsetsDp = with(density) {
-                val ld = androidx.compose.ui.platform.LocalLayoutDirection.current
-                (homeDrawingInsets.getLeft(this, ld) + homeDrawingInsets.getRight(this, ld)).toDp().value
-            }
-            val pageAreaW = (winW - sideInsetsDp - railWidthDp).coerceAtLeast(0f)
-            // #466 follow-up (Archimedes): the chrome width follows the grid pitch (columns × cell pitch), not
-            // columns × 144 dp. The pitch fills the page column, so this is the page column's width.
-            val chromeBlockW = ui.layout.grid.columns * HomeGeometry.pitch(
-                pageAreaW, 0f, ui.layout.grid.columns, 1, widthClass,
-            ).pitchW
-            val chromeWidth = HomeGeometry.contentWidthDp(pageAreaW, chromeBlockW, widthClass)
-            val chromeContent = chromeWidth.takeIf { widthClass != HomeGeometry.WidthClass.Compact }
+            // #482: the chrome width is worked out inside HomeBody from the measured page column (the pager slot), not here
+            // from screenWidthDp less the insets and the rail, which drifted from the grid by the bars and cutout.
 
             // Book: the start half only; the window otherwise. Tabletop splits inside HomeBody.
             val rootMod = (if (book != null) Modifier.fillMaxHeight().width(with(density) { book.startPx.toDp() }) else Modifier.fillMaxSize())
@@ -634,6 +621,9 @@ fun HomeScreen(vm: HomeViewModel) {
             val topInsetPx = homeDrawingInsets.getTop(density)
             val topHalf = tabletop?.let { with(density) { (it.hingeTopPx - topInsetPx).coerceAtLeast(0).toDp() } }
             val pageColH = topHalf?.value ?: maxHeight.value.let { if (it.isFinite()) it else 0f }
+            // #482: the page column's measured width is the pager slot's width (the pager fills it), so the chrome is exactly as wide
+            // as the grid (columns x the grid's cell pitch). Compact keeps the full width (null).
+            val chromeContent = HomeGeometry.chromeWidthDp(maxWidth.value.let { if (it.isFinite()) it else 0f }, ui.layout.grid.columns, widthClass)
             // #480: in landscape (the rail) the snackbars overlay the bottom of the page column instead of taking height from
             // it, so the grid's cells keep their size while one is up and nothing in the grid is clipped or re-created when it leaves.
             Box(Modifier.fillMaxSize()) {
