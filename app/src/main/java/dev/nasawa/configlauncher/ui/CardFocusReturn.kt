@@ -70,7 +70,7 @@ internal suspend fun HomeTab.restoreFocus(fr: FocusReturn, accessibility: Boolea
 }
 
 internal const val FOCUS_RESTORE_FRAMES = 8
-private const val GONE_WAIT_FRAMES = 90
+internal const val GONE_WAIT_FRAMES = 90
 
 /**
  * #459: wait until the pager has settled on [want], or give up. An interrupted page turn must not restore focus later

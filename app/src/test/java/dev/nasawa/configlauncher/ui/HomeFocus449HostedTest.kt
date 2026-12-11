@@ -93,7 +93,7 @@ class HomeFocus449HostedTest {
         compose.mainClock.autoAdvance = false
     }
 
-    private fun settle() { repeat(60) { frame(); Thread.sleep(3) }; repeat(FOCUS_RESTORE_FRAMES + 4) { frame() } }
+    private fun settle() { repeat(60) { frame(); Thread.sleep(3) }; repeat(GONE_WAIT_FRAMES + FOCUS_RESTORE_FRAMES + 4) { frame() } }
 
     @Test fun failedRemoveFromTheHostedSheetKeepsFocusOnTheWidget() {
         openSheetOnB1()

@@ -143,7 +143,8 @@ class HomeFocus448Test {
     private fun removeViaKeyboardSheet(desc: String) {
         holdEnter(desc)
         compose.onNodeWithText(s(R.string.action_remove_home)).performClick()
-        frames(FOCUS_RESTORE_FRAMES + 8)
+        // Long enough for a wrongly-marked removal to give up waiting for the card to go and move focus away.
+        frames(GONE_WAIT_FRAMES + FOCUS_RESTORE_FRAMES + 8)
     }
 
     private fun removeViaTalkBackAction(desc: String) {
@@ -152,7 +153,8 @@ class HomeFocus448Test {
             x.config.getOrNull(SemanticsActions.CustomActions)?.any { it.label == label } == true && labels(x).any { desc in it }
         }, useUnmergedTree = true).fetchSemanticsNodes().first()
         compose.runOnUiThread { n.config.getOrNull(SemanticsActions.CustomActions)!!.first { it.label == label }.action() }
-        frames(FOCUS_RESTORE_FRAMES + 8)
+        // Long enough for a wrongly-marked removal to give up waiting for the card to go and move focus away.
+        frames(GONE_WAIT_FRAMES + FOCUS_RESTORE_FRAMES + 8)
     }
 
     private fun enableTalkBack() {
@@ -228,7 +230,8 @@ class HomeFocus448Test {
         frames(3)
         var f = 0
         while (compose.onAllNodes(hasText("AppA"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty() && f++ < 600) { frames(1); Thread.sleep(4) }
-        frames(FOCUS_RESTORE_FRAMES + 8)
+        // Long enough for a wrongly-marked removal to give up waiting for the card to go and move focus away.
+        frames(GONE_WAIT_FRAMES + FOCUS_RESTORE_FRAMES + 8)
         assertFalse(snackShown())
         assertEquals("AppA", focusNow())
     }
@@ -288,7 +291,8 @@ class HomeFocus448Test {
         node("DockThree, dock").performSemanticsAction(SemanticsActions.OnLongClick)
         frames(3)
         compose.onNodeWithText(s(R.string.action_remove_home)).performClick()
-        frames(FOCUS_RESTORE_FRAMES + 8)
+        // Long enough for a wrongly-marked removal to give up waiting for the card to go and move focus away.
+        frames(GONE_WAIT_FRAMES + FOCUS_RESTORE_FRAMES + 8)
         assertEquals("DockTwo, dock", talkBackFocus())
     }
 
@@ -335,7 +339,8 @@ class HomeFocus448Test {
 
     private fun settleWrite() {
         repeat(30) { frames(1); Thread.sleep(4) }
-        frames(FOCUS_RESTORE_FRAMES + 8)
+        // Long enough for a wrongly-marked removal to give up waiting for the card to go and move focus away.
+        frames(GONE_WAIT_FRAMES + FOCUS_RESTORE_FRAMES + 8)
     }
 
     // ---------- #449: empty dock, rail ----------
