@@ -160,16 +160,18 @@ class R1Mirror(unittest.TestCase):
         self.assertIsNotNone(r); self.assertEqual(r['status'], 'PASS', r['detail'])
 
 
-    # L2/L3 must map physical → logical columns in RTL (PR #210 rtl-t7-* false FAIL).
+    # L2 must map physical → logical columns in RTL (PR #210 rtl-t7-* false FAIL). L3 (#466: the pitch fills the
+    # page) must give the same verdict in LTR and in the mirrored RTL dump: FAIL here, because t7-land-v1 was
+    # captured with the old capped, centred pitch.
     def test_l2_l3_ltr_pass(self):
         r = self._run(False, ids=('L2', 'L3'))
-        for i in ('L2', 'L3'):
-            self.assertEqual(r[i]['status'], 'PASS', r[i]['detail'])
+        self.assertEqual(r['L2']['status'], 'PASS', r['L2']['detail'])
+        self.assertEqual(r['L3']['status'], 'FAIL', r['L3']['detail'])
 
     def test_l2_l3_rtl_mirrored_pass(self):
         r = self._run(True, ids=('L2', 'L3'))
-        for i in ('L2', 'L3'):
-            self.assertEqual(r[i]['status'], 'PASS', r[i]['detail'])
+        self.assertEqual(r['L2']['status'], 'PASS', r['L2']['detail'])
+        self.assertEqual(r['L3']['status'], 'FAIL', r['L3']['detail'])
 
     def test_l2_rtl_unmirrored_fails(self):
         r = self._run(True, ids=('L2',), mirror=False)

@@ -542,6 +542,13 @@
     "note": "the only fixture with a valid unsorted block"
   },
   {
+    "file": "valid/cellcap-deprecated.json",
+    "expect": "valid; deprecated cellCap accepted and ignored (#466)",
+    "layer": "both",
+    "ref": "#466",
+    "note": "root cellCap"
+  },
+  {
     "file": "invalid/unsorted-mode-bad.json",
     "expect": "invalid, B2",
     "layer": "both",

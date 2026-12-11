@@ -1265,6 +1265,28 @@ class StandaloneValidate(unittest.TestCase):
         finally:
             V.SCHEMA = old
 
+class CellCapDeprecated(unittest.TestCase):
+    """#466: the layout-overrides `cellCap` is deprecated: accepted and ignored, whatever its value."""
+    plain = '{"schemaVersion":1,"grid":{"columns":4,"rows":5},"pages":[{"id":"home","items":[]}]}'
+
+    def _with(self, v):
+        return (self.plain[:-1] + ',"cellCap":' + v + '}').encode()
+
+    def test_cellcap_accepted_whatever_its_value(self):
+        for v in ['{"maxWidthDp":160}', '{"enabled":false,"maxWidthDp":64,"maxAspect":1.0}', 'true', '7', '"wide"', 'null', '[]', '{"bogus":1}']:
+            _tree, errs = V.validate(self._with(v), use_schema=True)
+            self.assertEqual([], errs, v)
+
+    def test_cellcap_not_written_by_canonical(self):
+        tree, errs = V.validate(self._with('{"maxWidthDp":160}'), use_schema=False)
+        self.assertEqual([], errs)
+        self.assertNotIn('cellCap', V.canonical(tree))
+
+    def test_other_unknown_root_keys_still_errors(self):
+        _tree, errs = V.validate(self._with('1')[:-1] + b',"cellCaps":1}', use_schema=False)
+        self.assertTrue(any('unknown key "cellCaps"' in e for e in errs), errs)
+
+
 
 if __name__ == "__main__":
     unittest.main()

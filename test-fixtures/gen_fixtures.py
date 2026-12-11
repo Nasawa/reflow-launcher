@@ -92,6 +92,8 @@ add(I,'revision-negative.json',m(lambda c:c.__setitem__('revision',-1)),'invalid
 # AF-2: `unsorted` is deprecated (accepted, type-checked, ignored; never written). Exactly one VALID fixture keeps the
 # block so "accepted and ignored" stays tested; no other generated fixture carries it (#100).
 add(V,'unsorted-deprecated.json',m(lambda c:c.__setitem__('unsorted',{'mode':'drawer','pageTitle':'Unsorted'})),'valid; deprecated unsorted block accepted and ignored (apps stay in the drawer; dropped on the next write)','both','A§18.5 AF-2, #100','the only fixture with a valid unsorted block')
+# #466: the layout-overrides cellCap is deprecated like unsorted: accepted, type-checked, ignored, never written.
+add(V,'cellcap-deprecated.json',m(lambda c:c.__setitem__('cellCap',{'enabled':True,'maxWidthDp':160,'maxAspect':1.25})),'valid; deprecated cellCap accepted and ignored (#466)','both','#466','root cellCap')
 add(I,'unsorted-mode-bad.json',m(lambda c:c.__setitem__('unsorted',{'mode':'page2'})),'invalid, B2','both','§15 OQ-25','')
 def many(c):
     c['grid']={'columns':12,'rows':12}

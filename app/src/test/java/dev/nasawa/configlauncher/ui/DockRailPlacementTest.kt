@@ -37,6 +37,8 @@ import java.util.Locale
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35])
 class DockRailPlacementTest {
+    private companion object { const val FIXED_CHROME_W_DP = 500f }
+
     @get:Rule val rule = createComposeRule()
 
     private val dock = (0 until 4).map { ResolvedItem(AppItem("d$it", "dock.$it", label = "Dock $it"), null) }
@@ -50,13 +52,10 @@ class DockRailPlacementTest {
                 Box(Modifier.size(w, h).testTag("window")) {
                     Row(Modifier.fillMaxSize()) {
                         Box(Modifier.weight(1f).fillMaxHeight().testTag("page")) {
-                            val pageW = w.value - HomeGeometry.railWidthDp(headLabelWidthDp)
-                            val chrome = HomeGeometry.contentWidthDp(
-                                pageW,
-                                minOf(pageW, 4 * HomeGeometry.CAP_WIDTH_DP),
-                                HomeGeometry.widthClass(w.value),
-                            )
-                            ContentWidthBox(chrome.takeIf { HomeGeometry.widthClass(w.value) != HomeGeometry.WidthClass.Compact }) {
+                            // An explicit fixed width, narrower than every page column used below: this pins how ContentWidthBox
+                            // places a given width in the page column. HomeScreen derives the real width from the grid pitch
+                            // (columns × cell pitch, see HomeLandscapeCellTest.titleBarChromeWidthFollowsTheGridPitch).
+                            ContentWidthBox(FIXED_CHROME_W_DP) {
                                 Box(Modifier.fillMaxSize().testTag("chrome"))
                             }
                         }
@@ -136,13 +135,13 @@ class DockRailPlacementTest {
     }
 
     @Test @Config(qualifiers = "w960dp-h600dp-mdpi")
-    fun chromeCentresInPageColumnLtr() {
+    fun contentWidthBoxCentresAFixedWidthInPageColumnLtr() {
         place(960.dp, 600.dp, rtl = false, headLabelWidthDp = 0f)
         assertChromeCentredInPageColumn(rtl = false)
     }
 
     @Test @Config(qualifiers = "w960dp-h600dp-mdpi")
-    fun chromeCentresInPageColumnRtl() {
+    fun contentWidthBoxCentresAFixedWidthInPageColumnRtl() {
         place(960.dp, 600.dp, rtl = true, headLabelWidthDp = 0f)
         assertChromeCentredInPageColumn(rtl = true)
     }
@@ -152,7 +151,8 @@ class DockRailPlacementTest {
         val chrome = rule.onNodeWithTag("contentWidthInner").getBoundsInRoot()
         val pageW = page.right.value - page.left.value
         val chromeW = chrome.right.value - chrome.left.value
-        assertTrue("chrome narrower than page column: chrome=$chromeW page=$pageW rtl=$rtl", chromeW < pageW - 1f)
+        assertEquals("the box is exactly the fixed width it was given (rtl=$rtl)", FIXED_CHROME_W_DP, chromeW, 0.5f)
+        assertTrue("narrower than the page column: chrome=$chromeW page=$pageW rtl=$rtl", chromeW < pageW - 1f)
         val leftGap = chrome.left.value - page.left.value
         val rightGap = page.right.value - chrome.right.value
         assertTrue("centred in page column (±2 dp) rtl=$rtl left=$leftGap right=$rightGap", kotlin.math.abs(leftGap - rightGap) <= 2f)
