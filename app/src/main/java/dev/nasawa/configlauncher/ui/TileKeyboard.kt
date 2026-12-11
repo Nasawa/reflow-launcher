@@ -170,6 +170,14 @@ internal class HomeTab {
     fun setHostView(key: String, v: android.view.View?) { if (v == null) hostViews.remove(key) else hostViews[key] = v }
     fun hostView(key: String): android.view.View? = hostViews[key]?.takeIf { it.isAttachedToWindow }
 
+    /**
+     * #478: take focus off a bound widget's views before the widget is removed. A focused view inside an AndroidView
+     * that leaves the tree makes the platform move focus while Compose is detaching nodes, and the next layout pass can
+     * then place a node that is no longer attached ("LayoutNode should be attached to an owner"). Cleared here, on the
+     * main thread outside composition and layout, focus is restored by the usual focus return once the write lands.
+     */
+    fun releaseHostFocus(key: String) { hostView(key)?.findFocus()?.clearFocus() }
+
     /** The input-focus requester of a stop on any page that is on screen. */
     fun entry(key: String): FocusRequester? = pages.values.firstNotNullOfOrNull { it.entry(key) }
         ?: dockReqs[key]?.takeIf { key in dockKeys }

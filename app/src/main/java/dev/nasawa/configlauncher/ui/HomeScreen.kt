@@ -373,6 +373,8 @@ fun HomeScreen(vm: HomeViewModel) {
         val name = elementName(id)
         val back = key?.takeIf { homeTab.has(it) }?.let { homeTab.focusReturnFor(it).removing() }
         if (fromSheet) sheetRemovePending = true
+        // #478: a hosted widget's own views must not hold focus when the write removes it (see HomeTab.releaseHostFocus).
+        homeTab.releaseHostFocus("h:" + id)
         vm.store.launch {
             val wasThere = ElementEdits.index(vm.store.shownConfig(), id) >= 0
             val removed = if (wasThere && !ElementRemoveFailure.failNext) elementUndo.remove(id) else null

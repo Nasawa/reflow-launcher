@@ -73,17 +73,9 @@ class HomeFocus449HostedTest {
         return find(compose.activity.window.decorView)
     }
 
-    /**
-     * Guarded: advancing a frame while a removed widget's node is being disposed can hit the known intermittent
-     * Robolectric Compose error ("LayoutNode should be attached to an owner"). Only that error is ignored.
-     */
     private fun frame() {
-        try {
-            compose.mainClock.advanceTimeByFrame()
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-        } catch (e: Throwable) {
-            if (generateSequence(e) { it.cause }.none { it is IllegalStateException && it.message == "LayoutNode should be attached to an owner" }) throw e
-        }
+        compose.mainClock.advanceTimeByFrame()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
     }
 
     private fun openSheetOnB1() {
