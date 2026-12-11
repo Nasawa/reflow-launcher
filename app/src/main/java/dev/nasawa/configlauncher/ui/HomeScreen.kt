@@ -311,7 +311,9 @@ fun HomeScreen(vm: HomeViewModel) {
     // #445: an icon gets the same `Removed "…" from home.` and Undo as a folder or a card (existing strings).
     // #443: focus goes to the next stop on the page once the icon is gone (see [FocusReturn.order]).
     val removeItem = { r: ResolvedItem ->
-        val key = "i:" + r.item.id
+        // #449: a dock item is a focus-return stop too (`d:<id>`): next dock item, else previous, else the #447 fallbacks.
+        val dockKey = HomeTab.DOCK + r.item.id
+        val key = if (ui.layout.dock.any { it.item.id == r.item.id }) dockKey else "i:" + r.item.id
         val back = if (homeTab.has(key)) homeTab.focusReturnFor(key).removing() else null
         val undo = Edits.undoRemove(vm.store.shownConfig(), r.item.id)
         vm.store.edit(Edit.Remove(r.item.id))
@@ -351,12 +353,25 @@ fun HomeScreen(vm: HomeViewModel) {
         val i = ui.layout.pages.indexOfFirst { it.id == pageId }
         return ui.layout.pages.getOrNull(i)?.let(PageList::title) ?: ResourceLocale.string(ctx, R.string.page_untitled, i + 1)
     }
+    /**
+     * #449: a Remove from the card or hosted sheet is in flight. Its close does not restore focus yet; the result does:
+     * removed (or already gone) marks the stop removed, any other failure leaves it, so focus stays on the item.
+     */
+    var sheetRemovePending by remember { mutableStateOf(false) }
     /** [key]: the stop to move focus away from when Remove came from a custom action on it (a sheet's own close restores focus). */
-    fun removeElement(id: String, key: String? = null) {
+    fun removeElement(id: String, key: String? = null, fromSheet: Boolean = false) {
         val name = elementName(id)
         val back = key?.takeIf { homeTab.has(it) }?.let { homeTab.focusReturnFor(it).removing() }
+        if (fromSheet) sheetRemovePending = true
         vm.store.launch {
-            val removed = elementUndo.remove(id) ?: return@launch
+            val wasThere = ElementEdits.index(vm.store.shownConfig(), id) >= 0
+            val removed = if (wasThere && !ElementRemoveFailure.failNext) elementUndo.remove(id) else null
+            if (fromSheet) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                // Removed, or already gone: a removal. Otherwise the write failed and the item stays: keep focus on it.
+                if (removed != null || !wasThere) focusReturn = focusReturn?.removing()
+                sheetRemovePending = false
+            }
+            if (removed == null) return@launch
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 if (back != null) scope.launch { restoreFocusTo(back) }
                 val snack = ElementSnack(removed, name, bidi(R.string.removed_element, name))
@@ -484,7 +499,7 @@ fun HomeScreen(vm: HomeViewModel) {
     homeTab.currentPage = { pages.getOrNull(pager.currentPage)?.id }
     // #439/#443: a sheet, detail page, prompt, or Move/Resize dialog closing returns focus to the stop that opened it.
     val focusOpen = focusReturn != null && (widgetSheet != null || hostedSheet != null || detailFor != null || consentOpen != null ||
-        elementMove != null || elementResize != null || moveFor != null)
+        elementMove != null || elementResize != null || moveFor != null || sheetRemovePending)
     LaunchedEffect(focusOpen) {
         val was = focusWasOpen
         focusWasOpen = focusOpen
@@ -815,12 +830,15 @@ fun HomeScreen(vm: HomeViewModel) {
                     }
                     undoWaiting?.let { t -> Snackbar(Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite }) { Text(t) } }
                     elementSnack?.let { u ->
-                        ElementUndoSnackbar(u, undoWindowMs, onUndo = { undoElement(u) },
+                        ElementUndoSnackbar(u, undoWindowMs, tab = homeTab, onUndo = { homeTab.snackUndone = true; undoElement(u) },
                             onDismiss = { if (elementSnack == u) { elementSnack = null; u.job?.cancel() } })
                     }
                     undoSnack?.let { u ->
-                        UndoSnackbar(u, onUndo = {
+                        UndoSnackbar(u, tab = homeTab, onUndo = {
                             undoSnack = null
+                            // #448: Undo pressed from the snackbar: focus goes to the restored item, not on to Apps.
+                            val undoFromSnack = homeTab.snackShown
+                            homeTab.snackUndone = true
                             // Restore only fails when home has no room left; say so instead of doing nothing (Grace, #70).
                             // #469 item 4: Undo reads the file as it is now (after a reload too). Already-back is the
                             // existing path and changes nothing; otherwise Restore applies to this file, never rewriting others.
@@ -830,6 +848,11 @@ fun HomeScreen(vm: HomeViewModel) {
                                 undo !is Edit.Restore || Edits.apply(cfg, undo).applied -> vm.store.edit(undo)
                                 cfg.allItems().none { it.id == undo.item.id } -> toast(res.getString(R.string.undo_no_room, u.label))
                                 else -> note(bidi(R.string.undo_element_back, u.label))
+                            }
+                            val r = undo as? Edit.Restore
+                            if (undoFromSnack && r != null) {
+                                val k = if (r.dockIndex != null) HomeTab.DOCK + r.item.id else "i:" + r.item.id
+                                scope.launch { restoreFocusTo(FocusReturn(k, if (r.dockIndex != null) emptyList() else listOf("i:" + r.item.id), arriving = true)) }
                             }
                         }, onDismiss = { if (undoSnack == u) undoSnack = null })
                     }
@@ -1058,7 +1081,7 @@ fun HomeScreen(vm: HomeViewModel) {
                 onDismiss = { hostedSheet = null },
                 onReconfigure = if (t.state == dev.nasawa.configlauncher.hosted.HostedWidgets.State.BOUND &&
                     widgets.info(t.pkg, t.cls)?.let(widgets::target)?.reconfigurable == true) { { hostedSheet = null; widgets.flow.reconfigure(t.id) } } else null,
-                onRemove = { hostedSheet = null; focusReturn = focusReturn?.removing(); removeElement(t.id) },
+                onRemove = { sheetRemovePending = focusReturn != null; hostedSheet = null; removeElement(t.id, fromSheet = true) },
                 onResize = { hostedSheet = null; resizeFromSheet(t.id, sheetAssisted) },
                 onMove = if (sheetAssisted) { { hostedSheet = null; moveElement(t.id) } } else null)
         }
@@ -1119,13 +1142,15 @@ fun HomeScreen(vm: HomeViewModel) {
                 resize = (w.tile?.id ?: w.live?.id) != null, move = sheetAssisted && (w.tile?.id ?: w.live?.id) != null, onAction = { a ->
                 widgetSheet = null
                 // #439: a removed card's focus goes to a neighbour; the card is gone once the write lands.
-                if (a == ConsentUi.SheetAction.REMOVE) focusReturn = focusReturn?.removing()
+                // #449: the removed mark waits for the write (see removeElement).
+                if (a == ConsentUi.SheetAction.REMOVE && focusReturn != null) sheetRemovePending = true
                 when (a) {
                     ConsentUi.SheetAction.RELOAD -> w.live?.id?.let { cards.reload(it) }
                     ConsentUi.SheetAction.EDIT_LAYOUT -> editing = true
                     ConsentUi.SheetAction.RESIZE -> (w.tile?.id ?: w.live?.id)?.let { resizeFromSheet(it, sheetAssisted) }
                     ConsentUi.SheetAction.MOVE_TO -> (w.tile?.id ?: w.live?.id)?.let { moveElement(it) }
-                    ConsentUi.SheetAction.REMOVE -> (w.tile?.id ?: w.live?.id)?.let(::removeElement)
+                    ConsentUi.SheetAction.REMOVE -> (w.tile?.id ?: w.live?.id)?.let { removeElement(it, fromSheet = true) }
+                        ?: run { sheetRemovePending = false }
                     ConsentUi.SheetAction.PERMISSIONS -> detailFor = w.live?.id
                     ConsentUi.SheetAction.REVIEW -> w.tile?.let { t -> if (t.reason == ConsentUi.Reason.Update) updateHint = true else openPrompt(t.id ?: "") }
                 }
@@ -1676,15 +1701,20 @@ internal fun PageDots(count: Int, current: Int, modifier: Modifier = Modifier) {
 @Composable
 internal fun Dock(items: List<ResolvedItem>, apps: InstalledApps, drag: DragController, onOpen: (ResolvedItem) -> Unit, onLong: (ResolvedItem) -> Unit, a11y: (ResolvedItem, TilePlace) -> List<CustomAccessibilityAction>, tab: HomeTab? = null) {
     val res = androidx.compose.ui.platform.LocalResources.current
+    // #449: dock items are focus-return stops (`d:<id>`), in dock order.
+    androidx.compose.runtime.SideEffect { tab?.setDock(items.map { it.item.id }) }
     Row(
         Modifier.fillMaxWidth().padding(8.dp).heightIn(min = 64.dp).onGloballyPositioned { drag.dockRect = it.boundsInRoot() }.background(Color(0x22FFFFFF), RoundedCornerShape(20.dp)).padding(6.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
-        items.forEachIndexed { index, r -> Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { with(drag) { Tile(r, apps, Modifier.tile(r, canDrag = true, onClick = { onOpen(r) }, onLongClick = { onLong(r) }, actions = a11y(r, TilePlace.DOCK),
+        items.forEachIndexed { index, r ->
+            // #449: keyed by id, so removing an item does not reuse the next item's node (its focus-return id stays attached).
+            androidx.compose.runtime.key(r.item.id) { Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { with(drag) { Tile(r, apps, Modifier.tile(r, canDrag = true, onClick = { onOpen(r) }, onLongClick = { onLong(r) }, actions = a11y(r, TilePlace.DOCK),
                     visual = { Tile(r, apps, Modifier.fillMaxSize(), showLabel = false, iconDp = HomeGeometry.ICON_DP) })
                     .semantics { contentDescription = res.getString(R.string.a11y_dock_item, Labels.clean(r.title)) }
                     // #440: keyboard-focusable, in Tab order after the grid (the first item is where the grid's last stop leads).
-                    .tileKeys({ onOpen(r) }, { onLong(r) }, tab?.dockItem(index, items.size) ?: Modifier), showLabel = false, iconDp = HomeGeometry.ICON_DP) } } }
+                    .tileKeys({ onOpen(r) }, { onLong(r) }, tab?.dockItem(index, items.size, r.item.id) ?: Modifier), showLabel = false, iconDp = HomeGeometry.ICON_DP) } } }
+            }
         if (items.isEmpty()) Text(stringResource(R.string.dock_empty), color = Color.Gray, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.CenterVertically))
     }
 }

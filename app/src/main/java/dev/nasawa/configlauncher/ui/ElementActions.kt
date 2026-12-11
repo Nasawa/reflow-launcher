@@ -406,8 +406,9 @@ class ElementSnack(val removed: ElementUndo.Removed, val name: String, val text:
 class ElementNote(val text: String)
 
 @Composable
-fun ElementUndoSnackbar(u: ElementSnack, windowMs: Long, onUndo: () -> Unit, onDismiss: () -> Unit) {
-    LaunchedEffect(u) { kotlinx.coroutines.delay(windowMs); onDismiss() }
+internal fun ElementUndoSnackbar(u: ElementSnack, windowMs: Long, onUndo: () -> Unit, onDismiss: () -> Unit, tab: HomeTab? = null) {
+    // #448: a Tab stop after the dock; the timeout pauses while focus is on Undo or ✕.
+    val focus = UndoSnackTimeout(tab, u, windowMs, onDismiss)
     val undo = stringResource(R.string.merge_undo)
     androidx.compose.material3.Snackbar(
         // §16.7.1: Undo is also a TalkBack custom action on the snackbar.
@@ -416,7 +417,15 @@ fun ElementUndoSnackbar(u: ElementSnack, windowMs: Long, onUndo: () -> Unit, onD
             liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite
             customActions = listOf(androidx.compose.ui.semantics.CustomAccessibilityAction(undo) { onUndo(); true })
         },
-        action = { TextButton(onUndo, colors = snackbarActionColors()) { Text(undo) } },
-        dismissAction = { TextButton(onDismiss, colors = snackbarActionColors()) { Text("✕") } },
+        action = { TextButton(onUndo, focus.button(tab, undo = true), colors = snackbarActionColors()) { Text(undo) } },
+        dismissAction = { TextButton(onDismiss, focus.button(tab, undo = false), colors = snackbarActionColors()) { Text("✕") } },
     ) { Text(u.text) }
+}
+
+/**
+ * #449 test hook: when true, the next element Remove is treated as a failed write and changes nothing, so the item
+ * stays on home. Always false outside tests.
+ */
+internal object ElementRemoveFailure {
+    var failNext = false
 }
