@@ -634,7 +634,61 @@ fun HomeScreen(vm: HomeViewModel) {
             val topInsetPx = homeDrawingInsets.getTop(density)
             val topHalf = tabletop?.let { with(density) { (it.hingeTopPx - topInsetPx).coerceAtLeast(0).toDp() } }
             val pageColH = topHalf?.value ?: maxHeight.value.let { if (it.isFinite()) it else 0f }
-            Column(Modifier.fillMaxSize()) {
+            // #481: in landscape (the rail) the snackbars overlay the bottom of the page column, outside the page column's
+            // traversal group (1), so their own group (3) is sorted with the rail head (0), the page column (1) and the rail
+            // dock (2): right after the dock. Inside the group they would be read with the page, before the dock.
+            Box(Modifier.fillMaxSize()) {
+            val snackbars: @Composable () -> Unit = {
+                // #481: one TalkBack traversal group right after the dock (2), matching the Tab order: the message, Undo, then ×.
+                ContentWidthBox(chromeContent, Modifier.homeTraversalGroup(HOME_SNACKBAR_TRAVERSAL)) {
+                    ui.load.merge?.let { m ->
+                        MergeSnackbar(m, onUndo = { vm.store.undoMerge() }.takeIf { m.undo && ui.load.mergeUndo },
+                            onDismiss = { vm.store.engine.dismissMergeUndo() })
+                    }
+                    if (agentSnack) AgentDocsSnackbar { agentSnack = false }
+                    cards.SnackbarHost()
+                    changedSnack?.let { t ->
+                        // #142: Allow was refused because the card changed while the sheet was open. Polite live region (TalkBack).
+                        LaunchedEffect(t) { kotlinx.coroutines.delay(SHORT_SNACK_MS); if (changedSnack == t) changedSnack = null }
+                        // Over the review list or detail page when one is open (they're full-screen dialogs), else here.
+                        if (!reviewOpen && detailFor == null) Snackbar(Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite }) { Text(t) }
+                    }
+                    consentSnacks.forHome(detailFor, reviewOpen)?.let { ConsentSnackbar(it, consentSnacks::undo, Modifier.padding(8.dp)) }
+                    elementNote?.let { n ->
+                        LaunchedEffect(n) { kotlinx.coroutines.delay(SHORT_SNACK_MS); if (elementNote == n) elementNote = null }
+                        Snackbar(Modifier.padding(8.dp)) { Text(n.text) }
+                    }
+                    undoWaiting?.let { t -> Snackbar(Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite }) { Text(t) } }
+                    elementSnack?.let { u ->
+                        ElementUndoSnackbar(u, undoWindowMs, tab = homeTab, onUndo = { homeTab.snackUndone = true; undoElement(u) },
+                            onDismiss = { if (elementSnack == u) { elementSnack = null; u.job?.cancel() } })
+                    }
+                    undoSnack?.let { u ->
+                        UndoSnackbar(u, tab = homeTab, onUndo = {
+                            undoSnack = null
+                            // #448: Undo pressed from the snackbar: focus goes to the restored item, not on to Apps.
+                            val undoFromSnack = homeTab.snackShown
+                            homeTab.snackUndone = true
+                            // Restore only fails when home has no room left; say so instead of doing nothing (Grace, #70).
+                            // #469 item 4: Undo reads the file as it is now (after a reload too). Already-back is the
+                            // existing path and changes nothing; otherwise Restore applies to this file, never rewriting others.
+                            val cfg = vm.store.shownConfig()
+                            val undo = u.undo
+                            when {
+                                undo !is Edit.Restore || Edits.apply(cfg, undo).applied -> vm.store.edit(undo)
+                                cfg.allItems().none { it.id == undo.item.id } -> toast(res.getString(R.string.undo_no_room, u.label))
+                                else -> note(bidi(R.string.undo_element_back, u.label))
+                            }
+                            val r = undo as? Edit.Restore
+                            if (undoFromSnack && r != null) {
+                                val k = if (r.dockIndex != null) HomeTab.DOCK + r.item.id else "i:" + r.item.id
+                                scope.launch { restoreFocusTo(FocusReturn(k, if (r.dockIndex != null) emptyList() else listOf("i:" + r.item.id), arriving = true)) }
+                            }
+                        }, onDismiss = { if (undoSnack == u) undoSnack = null })
+                    }
+                }
+            }
+            Column(if (railHead) Modifier.fillMaxSize().homeTraversalGroup(HOME_PAGER_TRAVERSAL) else Modifier.fillMaxSize()) {
             // Same structure in every posture (only modifiers change), so saved state keeps its keys.
             Column(if (topHalf != null) Modifier.fillMaxWidth().height(topHalf) else Modifier.fillMaxWidth().weight(1f)) {
                 // #75: the edit bar takes the top row's place at the same height, so the grid doesn't jump under the finger.
@@ -822,54 +876,10 @@ fun HomeScreen(vm: HomeViewModel) {
                     )
                 }
                 // §1.5: snackbars sit at the bottom of the page column (content-width on Medium/Expanded).
-                ContentWidthBox(chromeContent) {
-                    ui.load.merge?.let { m ->
-                        MergeSnackbar(m, onUndo = { vm.store.undoMerge() }.takeIf { m.undo && ui.load.mergeUndo },
-                            onDismiss = { vm.store.engine.dismissMergeUndo() })
-                    }
-                    if (agentSnack) AgentDocsSnackbar { agentSnack = false }
-                    cards.SnackbarHost()
-                    changedSnack?.let { t ->
-                        // #142: Allow was refused because the card changed while the sheet was open. Polite live region (TalkBack).
-                        LaunchedEffect(t) { kotlinx.coroutines.delay(SHORT_SNACK_MS); if (changedSnack == t) changedSnack = null }
-                        // Over the review list or detail page when one is open (they're full-screen dialogs), else here.
-                        if (!reviewOpen && detailFor == null) Snackbar(Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite }) { Text(t) }
-                    }
-                    consentSnacks.forHome(detailFor, reviewOpen)?.let { ConsentSnackbar(it, consentSnacks::undo, Modifier.padding(8.dp)) }
-                    elementNote?.let { n ->
-                        LaunchedEffect(n) { kotlinx.coroutines.delay(SHORT_SNACK_MS); if (elementNote == n) elementNote = null }
-                        Snackbar(Modifier.padding(8.dp)) { Text(n.text) }
-                    }
-                    undoWaiting?.let { t -> Snackbar(Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite }) { Text(t) } }
-                    elementSnack?.let { u ->
-                        ElementUndoSnackbar(u, undoWindowMs, tab = homeTab, onUndo = { homeTab.snackUndone = true; undoElement(u) },
-                            onDismiss = { if (elementSnack == u) { elementSnack = null; u.job?.cancel() } })
-                    }
-                    undoSnack?.let { u ->
-                        UndoSnackbar(u, tab = homeTab, onUndo = {
-                            undoSnack = null
-                            // #448: Undo pressed from the snackbar: focus goes to the restored item, not on to Apps.
-                            val undoFromSnack = homeTab.snackShown
-                            homeTab.snackUndone = true
-                            // Restore only fails when home has no room left; say so instead of doing nothing (Grace, #70).
-                            // #469 item 4: Undo reads the file as it is now (after a reload too). Already-back is the
-                            // existing path and changes nothing; otherwise Restore applies to this file, never rewriting others.
-                            val cfg = vm.store.shownConfig()
-                            val undo = u.undo
-                            when {
-                                undo !is Edit.Restore || Edits.apply(cfg, undo).applied -> vm.store.edit(undo)
-                                cfg.allItems().none { it.id == undo.item.id } -> toast(res.getString(R.string.undo_no_room, u.label))
-                                else -> note(bidi(R.string.undo_element_back, u.label))
-                            }
-                            val r = undo as? Edit.Restore
-                            if (undoFromSnack && r != null) {
-                                val k = if (r.dockIndex != null) HomeTab.DOCK + r.item.id else "i:" + r.item.id
-                                scope.launch { restoreFocusTo(FocusReturn(k, if (r.dockIndex != null) emptyList() else listOf("i:" + r.item.id), arriving = true)) }
-                            }
-                        }, onDismiss = { if (undoSnack == u) undoSnack = null })
-                    }
-                }
+                if (!railHead) snackbars()
             }
+            if (railHead) Box(Modifier.align(Alignment.BottomCenter)) { snackbars() }
+            } // overlay Box
             } // BoxWithConstraints (page column measure)
             } // HomeBody
 
@@ -877,7 +887,9 @@ fun HomeScreen(vm: HomeViewModel) {
             if (useRail) {
                 Row(rootMod) {
                     HomeBody(
-                        Modifier.weight(1f).fillMaxHeight().homeTraversalGroup(HOME_PAGER_TRAVERSAL),
+                        // #481: the page column's group (1) is on the inner Column, so the landscape snackbar overlay beside it
+                        // is not inside it.
+                        Modifier.weight(1f).fillMaxHeight(),
                         railHead = true,
                     )
                     val hint = stringResource(R.string.a11y_open_drawer_hint)
@@ -1840,11 +1852,13 @@ data class WidgetSheetFor(val tile: ConsentUi.Tile?, val live: ConsentUi.Live?) 
  */
 internal fun gridTraversalIndex(x: Int, y: Int, columns: Int): Float = (y * columns + x).toFloat()
 
-/** #429: chrome traversal groups. Top bar first, then the pager, page dots, then the dock last. */
+/** #429: chrome traversal groups. Top bar first, then the pager, page dots, then the dock; #481: then the snackbars. */
 internal const val HOME_TOP_BAR_TRAVERSAL = 0f
 internal const val HOME_PAGER_TRAVERSAL = 1f
 internal const val HOME_PAGE_DOTS_TRAVERSAL = 1.5f
 internal const val HOME_DOCK_TRAVERSAL = 2f
+/** #481: the snackbars (the Undo snackbar's message, Undo and ×) right after the dock, as in the Tab order. */
+internal const val HOME_SNACKBAR_TRAVERSAL = 3f
 
 /** Marks a home chrome region as one TalkBack traversal group at [index]. */
 internal fun Modifier.homeTraversalGroup(index: Float): Modifier = this.semantics {
