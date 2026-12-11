@@ -18,7 +18,7 @@ object HomeGeometry {
         else -> WidthClass.Expanded
     }
 
-    /** Cap defaults from §1.5 (overrideable later via windowOverrides.cellCap). */
+    /** Old §1.5 cap defaults. Since #466 they no longer cap the pitch (it fills the page); `cellCap` is deprecated. */
     const val CAP_WIDTH_DP = 144f
     const val MIN_CELL_DP = 64f
     const val MAX_W_OVER_H = 1.25f

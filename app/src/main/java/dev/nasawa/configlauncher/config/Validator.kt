@@ -105,7 +105,7 @@ object Validator {
 
         fun root(e: JsonElement) {
             val o = obj(e, "") ?: return
-            keys(o, "", setOf("\$schema", "schemaVersion", "revision", "grid", "pages", "dock", "drawer", "elements", "unsorted"), setOf("schemaVersion", "pages"))
+            keys(o, "", setOf("\$schema", "schemaVersion", "revision", "grid", "pages", "dock", "drawer", "elements", "unsorted", "cellCap"), setOf("schemaVersion", "pages"))
             str(o, "\$schema", "")
             o["schemaVersion"]?.let { if ((it as? JsonPrimitive)?.content != "1" || it.isString) err("schemaVersion", "must be 1") }
             int(o, "revision", "", 0)

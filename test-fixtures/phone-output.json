@@ -857,6 +857,9 @@
   "valid/card-usage.json": {
     "canonicalSha256": "4f98b7aa89ee88d4bd4f7bd74d1e40e7c291f10cefcc728346d56097b89fa952"
   },
+  "valid/cellcap-deprecated.json": {
+    "canonicalSha256": "d0391dfa528a863a6fcefc53211172a82bb00c7dbc9ff37cae48bf3a91bfb800"
+  },
   "valid/drawer-rules-key-order.json": {
     "canonicalSha256": "44d8f9807adf1cea56c04b3ff8f311e9e6fd6f385007f40558ad1603f753f07e"
   },

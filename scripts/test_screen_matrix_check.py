@@ -108,37 +108,92 @@ class FindEmptyPageColumn(unittest.TestCase):
                 self.assertGreater(x, rr, f"{name}: empty ({x},{y}) must be right of rail@{rr}")
 
 
-class PageColumnL3(unittest.TestCase):
-    """Bugs 4–5: L3 column-centre margins in page column; fold 11 px → PASS."""
+# #466: synthetic "pitch fills the page" dumps. The matrix testdata was captured before #466 (the old 144 dp /
+# aspect-capped, centred pitch), so a filled-page dump is made from t7-land-v1 by mapping every node inside the
+# pager slot from the old block (left 416 px, pitch 232 × 185 px) onto the slot (0,168..1760,1096; 4 × 5 →
+# 440 × 185.6 px). Geometry only; no device.
+FILL_OLD = (416.0, 232.0, 183.0, 185.0)
+FILL_SLOT = (0, 168, 1760, 1096)
 
-    def _check(self, name):
+
+def fill_page_xml(xml: str, cols: int = 4, rows: int = 5) -> str:
+    import re
+    slot = FILL_SLOT
+    old_left, old_pw, old_top, old_ph = FILL_OLD
+    new_pw = (slot[2] - slot[0]) / cols
+    new_ph = (slot[3] - slot[1]) / rows
+
+    def f(mm):
+        x1, y1, x2, y2 = map(int, mm.groups())
+        inside = (y1 >= slot[1] - 1 and y2 <= slot[3] + 1 and x1 >= slot[0] and x2 <= slot[2]
+                  and not (x1 <= slot[0] + 1 and x2 >= slot[2] - 1))
+        if not inside:
+            return mm.group(0)
+        nx1 = slot[0] + (x1 - old_left) * new_pw / old_pw
+        nx2 = slot[0] + (x2 - old_left) * new_pw / old_pw
+        ny1 = slot[1] + (y1 - old_top) * new_ph / old_ph
+        ny2 = slot[1] + (y2 - old_top) * new_ph / old_ph
+        return f'bounds="[{round(nx1)},{round(ny1)}][{round(nx2)},{round(ny2)}]"'
+    return re.sub(r'bounds="\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]"', f, xml)
+
+
+def shrink_width_xml(xml: str, factor: float) -> str:
+    """Scale the x of every node inside the pager slot about the slot centre (a width-capped, centred block)."""
+    import re
+    slot = FILL_SLOT
+    cx = (slot[0] + slot[2]) / 2
+
+    def f(mm):
+        x1, y1, x2, y2 = map(int, mm.groups())
+        inside = (y1 >= slot[1] - 1 and y2 <= slot[3] + 1 and x1 >= slot[0] and x2 <= slot[2]
+                  and not (x1 <= slot[0] + 1 and x2 >= slot[2] - 1))
+        if not inside:
+            return mm.group(0)
+        return f'bounds="[{round(cx + (x1 - cx) * factor)},{y1}][{round(cx + (x2 - cx) * factor)},{y2}]"'
+    return re.sub(r'bounds="\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]"', f, xml)
+
+
+class PitchFillsThePageL3(unittest.TestCase):
+    """#466 L3: pitchW = page width ÷ columns, pitchH = page height ÷ rows; no 144 dp or aspect cap, no centring."""
+
+    def _check(self, name, edit=None):
         d = _point(name)
         td = tempfile.mkdtemp()
         try:
             for f in os.listdir(d):
                 shutil.copy(os.path.join(d, f), td)
+            if edit is not None:
+                x = open(os.path.join(td, "home1.xml"), encoding="utf-8").read()
+                open(os.path.join(td, "home1.xml"), "w", encoding="utf-8").write(edit(x))
             meta = open(os.path.join(td, "meta.txt")).read()
             if "gate=" not in meta:
                 open(os.path.join(td, "meta.txt"), "a").write("\ngate=dev8\n")
-            c.cmd_check(td)
+            import io
+            from contextlib import redirect_stdout
+            with redirect_stdout(io.StringIO()):
+                c.cmd_check(td)
             res = json.load(open(os.path.join(td, "result.json")))
             return {x["id"]: x for x in res["checks"]}
         finally:
             shutil.rmtree(td, ignore_errors=True)
 
-    def test_fold_l3_pass(self):
-        ch = self._check("fold-open-v1")["L3"]
-        self.assertEqual(ch["status"], "PASS", ch.get("detail"))
+    def test_filled_page_passes(self):
+        ch = self._check("t7-land-v1", fill_page_xml)
+        self.assertEqual(ch["L3"]["status"], "PASS", ch["L3"].get("detail"))
+        self.assertIn("220.0×92.8 dp", ch["L3"]["detail"])
+        self.assertEqual(ch["L2"]["status"], "PASS", ch["L2"].get("detail"))
 
-    def test_t7_land_l3_equal_centres(self):
-        ch = self._check("t7-land-v1")["L3"]
-        self.assertEqual(ch["status"], "PASS", ch.get("detail"))
-        self.assertIn("532.0/532.0", ch["detail"])
+    def test_filled_page_with_width_capped_block_fails(self):
+        ch = self._check("t7-land-v1", lambda x: shrink_width_xml(fill_page_xml(x), 0.8))["L3"]
+        self.assertEqual(ch["status"], "FAIL", ch.get("detail"))
 
-    def test_phone_land_l3_equal_centres(self):
-        ch = self._check("phone-land-v1")["L3"]
-        self.assertEqual(ch["status"], "PASS", ch.get("detail"))
-        self.assertIn("264.0/264.0", ch["detail"])
+    def test_pre_466_captures_fail_the_fill_rule(self):
+        # Captured with the old capped, centred pitch (t7-land pitchW 116 dp of a 220 dp page-slot share).
+        for name in ("t7-land-v1", "fold-open-v1", "phone-land-v1"):
+            ch = self._check(name)["L3"]
+            self.assertEqual(ch["status"], "FAIL", f"{name}: {ch.get('detail')}")
+            self.assertIn("page slot ÷", ch["detail"])
+            self.assertNotIn("≤144", ch["detail"])
 
 
 class G5bBarIdentity(unittest.TestCase):
@@ -221,9 +276,8 @@ class CardsLargeL2L3(unittest.TestCase):
     def test_cards_t10_land_l2_l3_pass(self):
         ch = self._check("cards-t10-land-v1")
         self.assertEqual(ch["L2"]["status"], "PASS", ch["L2"].get("detail"))
-        self.assertEqual(ch["L3"]["status"], "PASS", ch["L3"].get("detail"))
-        # Occupied cols were only 0–1 of 4; harness must expand to grid.columns → equal margins.
-        self.assertIn("768.0/768.0", ch["L3"]["detail"])
+        # #466: captured before the pitch filled the page (pitchW 144 dp of a 300 dp page-slot share).
+        self.assertEqual(ch["L3"]["status"], "FAIL", ch["L3"].get("detail"))
 
 
 class D1ShortPaneFloor(unittest.TestCase):
