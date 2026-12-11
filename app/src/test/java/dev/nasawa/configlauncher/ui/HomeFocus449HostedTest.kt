@@ -73,8 +73,18 @@ class HomeFocus449HostedTest {
         return find(compose.activity.window.decorView)
     }
 
-    /** Guarded: advancing a frame while a removed widget's node is being disposed can throw the known LayoutNode error. */
-    private fun frame() { try { compose.mainClock.advanceTimeByFrame(); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle() } catch (e: Throwable) { println("FRAMEERR $e") } }
+    /**
+     * Guarded: advancing a frame while a removed widget's node is being disposed can hit the known intermittent
+     * Robolectric Compose error ("LayoutNode should be attached to an owner"). Only that error is ignored.
+     */
+    private fun frame() {
+        try {
+            compose.mainClock.advanceTimeByFrame()
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        } catch (e: Throwable) {
+            if (generateSequence(e) { it.cause }.none { it is IllegalStateException && it.message == "LayoutNode should be attached to an owner" }) throw e
+        }
+    }
 
     private fun openSheetOnB1() {
         compose.waitForIdle()
@@ -110,7 +120,7 @@ class HomeFocus449HostedTest {
         compose.onNodeWithText(s(R.string.action_remove_home)).performClick()
         var f = 0
         while (hostView() != null && f++ < 600) {
-            try { frame() } catch (e: IllegalStateException) { println("FRAMEERR $e") }
+            frame()
             Thread.sleep(3)
         }
         assertTrue("the widget was removed", hostView() == null)
