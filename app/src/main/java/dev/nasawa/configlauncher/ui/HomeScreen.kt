@@ -634,10 +634,12 @@ fun HomeScreen(vm: HomeViewModel) {
             val topInsetPx = homeDrawingInsets.getTop(density)
             val topHalf = tabletop?.let { with(density) { (it.hingeTopPx - topInsetPx).coerceAtLeast(0).toDp() } }
             val pageColH = topHalf?.value ?: maxHeight.value.let { if (it.isFinite()) it else 0f }
-            // #481: in landscape (the rail) the snackbars overlay the bottom of the page column, outside the page column's
-            // traversal group (1), so their own group (3) is sorted with the rail head (0), the page column (1) and the rail
-            // dock (2): right after the dock. Inside the group they would be read with the page, before the dock.
+            // #480: in landscape (the rail) the snackbars overlay the bottom of the page column instead of taking height from
+            // it, so the grid's cells keep their size while one is up and nothing in the grid is clipped or re-created when it leaves.
             Box(Modifier.fillMaxSize()) {
+            // #481: the landscape overlay is a sibling of the page column, outside the page column's traversal group (1),
+            // so the snackbars' own group (3) is sorted with the rail head (0), the page column (1) and the rail dock (2):
+            // right after the dock. Inside the group they would be read with the page, before the dock.
             val snackbars: @Composable () -> Unit = {
                 // #481: one TalkBack traversal group right after the dock (2), matching the Tab order: the message, Undo, then ×.
                 ContentWidthBox(chromeContent, Modifier.homeTraversalGroup(HOME_SNACKBAR_TRAVERSAL)) {
