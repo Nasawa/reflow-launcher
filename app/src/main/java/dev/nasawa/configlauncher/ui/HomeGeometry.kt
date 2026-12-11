@@ -230,19 +230,36 @@ object HomeGeometry {
      * Each axis is min(span × cellPitch, span × 80 × 1.5) so a larger Medium/Expanded pitch
      * (rail freeing height) cannot stretch cards past the k ≤ 1.5 cap.
      */
-    fun widgetHostSizeDp(spanW: Int, spanH: Int, cellW: Float, cellH: Float): Pair<Float, Float> {
+    fun widgetHostSizeDp(
+        spanW: Int,
+        spanH: Int,
+        cellW: Float,
+        cellH: Float,
+        providerMinWDp: Float = 0f,
+        providerMinHDp: Float = 0f,
+    ): Pair<Float, Float> {
         val sw = spanW.coerceAtLeast(1)
         val sh = spanH.coerceAtLeast(1)
         val maxW = sw * CELL_REF_DP * WIDGET_K_MAX
         val maxH = sh * CELL_REF_DP * WIDGET_K_MAX
-        return min(cellW * sw, maxW) to min(cellH * sh, maxH)
+        // #466 follow-up (Archimedes): a hosted widget's drawn tile is never smaller than the provider's minimum in dp,
+        // and never larger than the cells it spans: size = min(span × pitch, max(visual cap, provider min)). Visual only.
+        fun axis(span: Float, cap: Float, providerMin: Float) = min(span, max(min(span, cap), providerMin.coerceAtLeast(0f)))
+        return axis(cellW * sw, maxW, providerMinWDp) to axis(cellH * sh, maxH, providerMinHDp)
     }
 
     /** Offset to centre a capped widget host inside its span × pitch area. */
-    fun widgetHostOffsetDp(spanW: Int, spanH: Int, cellW: Float, cellH: Float): Pair<Float, Float> {
+    fun widgetHostOffsetDp(
+        spanW: Int,
+        spanH: Int,
+        cellW: Float,
+        cellH: Float,
+        providerMinWDp: Float = 0f,
+        providerMinHDp: Float = 0f,
+    ): Pair<Float, Float> {
         val sw = spanW.coerceAtLeast(1)
         val sh = spanH.coerceAtLeast(1)
-        val (hw, hh) = widgetHostSizeDp(sw, sh, cellW, cellH)
+        val (hw, hh) = widgetHostSizeDp(sw, sh, cellW, cellH, providerMinWDp, providerMinHDp)
         return ((cellW * sw - hw) / 2f).coerceAtLeast(0f) to ((cellH * sh - hh) / 2f).coerceAtLeast(0f)
     }
 

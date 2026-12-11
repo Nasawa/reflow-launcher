@@ -580,11 +580,12 @@ fun HomeScreen(vm: HomeViewModel) {
                 (homeDrawingInsets.getLeft(this, ld) + homeDrawingInsets.getRight(this, ld)).toDp().value
             }
             val pageAreaW = (winW - sideInsetsDp - railWidthDp).coerceAtLeast(0f)
-            val chromeWidth = HomeGeometry.contentWidthDp(
-                pageAreaW,
-                minOf(pageAreaW, ui.layout.grid.columns * HomeGeometry.CAP_WIDTH_DP),
-                widthClass,
-            )
+            // #466 follow-up (Archimedes): the chrome width follows the grid pitch (columns × cell pitch), not
+            // columns × 144 dp. The pitch fills the page column, so this is the page column's width.
+            val chromeBlockW = ui.layout.grid.columns * HomeGeometry.pitch(
+                pageAreaW, 0f, ui.layout.grid.columns, 1, widthClass,
+            ).pitchW
+            val chromeWidth = HomeGeometry.contentWidthDp(pageAreaW, chromeBlockW, widthClass)
             val chromeContent = chromeWidth.takeIf { widthClass != HomeGeometry.WidthClass.Compact }
 
             // Book: the start half only; the window otherwise. Tabletop splits inside HomeBody.
@@ -1616,8 +1617,10 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                 val hostKey = "h:" + t.id
                 // A placeholder is a Compose tab stop and can take focus; a bound view starts unfocusable until it reports a control.
                 if (!bound) stops?.setCanFocus(hostKey, true)
-                val (hostW, hostH) = HomeGeometry.widgetHostSizeDp(p.w, p.h, cellWDp.value, cellHDp.value)
-                val (offX, offY) = HomeGeometry.widgetHostOffsetDp(p.w, p.h, cellWDp.value, cellHDp.value)
+                // #466 follow-up: the drawn tile is at least the provider's minimum in dp (never more than its cells).
+                val (provMinW, provMinH) = runtime?.providerMinDp(t.pkg, t.cls) ?: (0f to 0f)
+                val (hostW, hostH) = HomeGeometry.widgetHostSizeDp(p.w, p.h, cellWDp.value, cellHDp.value, provMinW, provMinH)
+                val (offX, offY) = HomeGeometry.widgetHostOffsetDp(p.w, p.h, cellWDp.value, cellHDp.value, provMinW, provMinH)
                 HostedWidgetCell(t, runtime, hostW, hostH, onLong = { onHostedLong(t) }, onTap = onHostedTap(t),
                     modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp)
                         .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) }

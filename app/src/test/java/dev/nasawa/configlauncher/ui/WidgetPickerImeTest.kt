@@ -48,6 +48,8 @@ class WidgetPickerImeTest {
         assertTrue("the picker has a list", list.boundsInRoot.height > 0f)
         val bottom = list.boundsInWindow.bottom
         assertTrue("the list bottom ($bottom) is above the keyboard top (${windowH - imePx}, window $windowH)", bottom <= windowH - imePx + 1f)
-        compose.onNodeWithText("Widgets").assertExists()
+        // #466 follow-up (Archimedes): in landscape with the keyboard up the title row is left out too, so a full 48 dp
+        // result row fits above the keyboard. (Was `assertExists` before that change.)
+        compose.onNodeWithText("Widgets").assertDoesNotExist()
     }
 }

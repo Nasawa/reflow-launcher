@@ -27,9 +27,14 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w914dp-h411dp-land-420dpi")
 class HomeLandscapeCellTest {
     private val compose = createAndroidComposeRule<MainActivity>()
+
+    private val bar = kotlinx.serialization.json.Json.parseToJsonElement(
+        """{"id":"t-main","type":"titleBar","anchor":"top","content":{"slots":{"start":"{page}","center":"{page}","end":"{page}"}},"style":{"size":"large","color":"light"}}"""
+    ) as kotlinx.serialization.json.JsonObject
     private val seed = HomeScreenSeed.rule(
         pageItems = listOf(HomeScreenSeed.app("a-a", "AppA", 0, 0, HomeScreenSeed.ABSENT)),
         hostedProvider = true,
+        extraElements = listOf(bar),
     )
     @get:Rule val chain: RuleChain = RuleChain.outerRule(seed).around(compose)
 
@@ -53,8 +58,11 @@ class HomeLandscapeCellTest {
         val (cw, ch) = rt.cellDp!!
         assertTrue("four columns of the landscape window, not a portrait one (cell $cw × $ch)", cw * 4 <= 914f && cw > 60f)
         assertTrue("five rows of the landscape height (cell $cw × $ch)", ch * 5 <= 411f)
-        // #466: the pitch fills the page slot, so landscape cells are wider than tall.
-        assertTrue("landscape cells are wider than tall once the pitch fills the page (cell $cw × $ch)", cw > ch)
+        // #466 (Grace #473 nit): an exact bound instead of `cw > ch`: the cell width is the page column ÷ 4 columns.
+        // Landscape with the rail: the page column is the 914 dp window minus the 80 dp rail (the system bars are top
+        // and bottom here).
+        val pageColumnW = 914f - HomeGeometry.railWidthDp(0f)
+        assertEquals("cell width = page column ÷ 4 columns", pageColumnW / 4f, cw, 0.5f)
         insets(450)
         val (cw2, ch2) = rt.cellDp!!
         assertEquals("an open keyboard does not change the cell width", cw, cw2, 0.01f)
@@ -130,5 +138,25 @@ class HomeLandscapeCellTest {
         insets(fullH - windowH)
         val (pw, ph) = rt.cellDp!!
         assertTrue("adjust=pan: no add-back (cell $pw × $ph, full $cw × $ch)", ph < ch - 1f)
+    }
+
+    /**
+     * #466 follow-up (Archimedes): the title-bar chrome width follows the grid pitch (columns × cell pitch), not
+     * columns × 144 dp. Landscape with the rail: the page column is the 914 dp window minus the 80 dp rail, and the
+     * pitch fills it, so the chrome (`contentWidthInner`) is the whole page column, not 4 × 144 = 576 dp.
+     */
+    @Test fun titleBarChromeWidthFollowsTheGridPitch() {
+        compose.waitForIdle()
+        insets(0)
+        val chrome = compose.onAllNodes(androidx.compose.ui.test.hasTestTag("contentWidthInner")).fetchSemanticsNodes()
+        assertTrue("the chrome is composed", chrome.isNotEmpty())
+        val d = compose.activity.resources.displayMetrics.density
+        val pageColumnW = 914f - HomeGeometry.railWidthDp(0f)
+        for (n in chrome) {
+            // The laid-out size: in this fixture the title-bar chrome has zero bounds in the root (nothing drawn in it).
+            val w = n.size.width / d
+            println("QA466CHROME chrome=$w pageColumn=$pageColumnW")
+            assertEquals("chrome width = columns × cell pitch = the page column", pageColumnW, w, 1f)
+        }
     }
 }
