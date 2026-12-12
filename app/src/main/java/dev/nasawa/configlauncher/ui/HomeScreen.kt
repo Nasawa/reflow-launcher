@@ -372,6 +372,20 @@ fun HomeScreen(vm: HomeViewModel) {
         return ui.layout.pages.getOrNull(i)?.let(PageList::title) ?: ResourceLocale.string(ctx, R.string.page_untitled, i + 1)
     }
     /**
+     * #489: the Undo window of [snack] is over (the snackbar timed out, was dismissed, was replaced, or home went away): free its
+     * held binding unless an Undo succeeded or is still writing ([ElementSnack.windowEnded], [ElementSnack.endUndo]). The window is
+     * exactly the time the snackbar is on screen. It used to have a 10 s timer of its own on the store's scope that kept running
+     * while the snackbar's own timeout was paused by focus on Undo or ✕, so a later Undo found the widget's id already deleted and
+     * restored a `Tap to set up` placeholder. Runs on the store's scope (a binder call and a file write).
+     */
+    fun endUndoWindow(snack: ElementSnack) {
+        if (!snack.windowEnded()) return
+        elementWindowReleaseSeen?.invoke(snack.removed.id)
+        vm.store.launch { elementUndo.release(snack.removed) }
+    }
+    // Home leaves the composition (the activity is recreated): its snackbar goes with it, so the window ends too.
+    DisposableEffect(Unit) { onDispose { elementSnack?.let(::endUndoWindow) } }
+    /**
      * #449: a Remove from the card or hosted sheet is in flight. Its close does not restore focus yet; the result does:
      * removed (or already gone) marks the stop removed, any other failure leaves it, so focus stays on the item.
      */
@@ -401,12 +415,11 @@ fun HomeScreen(vm: HomeViewModel) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 if (back != null) scope.launch { restoreFocusTo(back) }
                 val snack = ElementSnack(removed, name, bidi(R.string.removed_element, name))
+                // A snackbar this one replaces can no longer be undone: its window ends now (#489).
+                elementSnack?.let(::endUndoWindow)
                 elementSnack = snack
                 // #457: the snackbar's polite live region reads `Removed "…" from home.`, as it does for an icon, a folder or a dock item; no second, different announcement.
-                // The window (10 s or the user's accessibility timeout) ends → release, unless Undo succeeded.
-                snack.job = vm.store.launch {
-                    try { kotlinx.coroutines.delay(undoWindowMs) } finally { if (snack.windowEnded()) elementUndo.release(removed) }
-                }
+                // #489: the window ends with the snackbar (see [endUndoWindow]), never on a clock of its own.
             }
         }
     }
@@ -423,16 +436,15 @@ fun HomeScreen(vm: HomeViewModel) {
                 finally { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.Main) { waiting.cancel(); undoWaiting = null } }
             val restored = out is ElementUndo.Undone.Same || out is ElementUndo.Undone.Moved
             // The window may have ended while the Undo waited for its write: release now unless it was kept.
-            if (snack.endUndo(restored)) elementUndo.release(snack.removed)
+            if (snack.endUndo(restored)) { elementWindowReleaseSeen?.invoke(snack.removed.id); elementUndo.release(snack.removed) }
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 when (out) {
                     ElementUndo.Undone.Same -> {
-                        snack.job?.cancel()
                         // #469 nit 1: the card is back on this page: TalkBack (or the keyboard) goes to it, not to the top bar.
                         val id = snack.removed.id
                         scope.launch { restoreFocusTo(FocusReturn("l:$id", listOf("t:$id", "h:$id"), arriving = true)) }
                     }
-                    is ElementUndo.Undone.Moved -> { snack.job?.cancel(); note(bidi(R.string.undo_element_moved, snack.name, pageName(out.pageId))) }
+                    is ElementUndo.Undone.Moved -> { note(bidi(R.string.undo_element_moved, snack.name, pageName(out.pageId))) }
                     ElementUndo.Undone.Back -> note(bidi(R.string.undo_element_back, snack.name))
                     ElementUndo.Undone.NoRoom -> note(bidi(R.string.undo_element_no_room, snack.name))
                 }
@@ -674,7 +686,7 @@ fun HomeScreen(vm: HomeViewModel) {
                     undoWaiting?.let { t -> Snackbar(Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite }) { Text(t) } }
                     elementSnack?.let { u ->
                         ElementUndoSnackbar(u, undoWindowMs, tab = homeTab, onUndo = { homeTab.snackUndone = true; undoElement(u) },
-                            onDismiss = { if (elementSnack == u) { elementSnack = null; u.job?.cancel() } })
+                            onDismiss = { if (elementSnack == u) { elementSnack = null; endUndoWindow(u) } })
                     }
                     undoSnack?.let { u ->
                         UndoSnackbar(u, tab = homeTab, onUndo = {
