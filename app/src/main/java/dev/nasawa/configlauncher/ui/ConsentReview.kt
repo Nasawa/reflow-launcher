@@ -120,7 +120,11 @@ internal fun B9Banner(count: Int, onReview: () -> Unit, onDismiss: () -> Unit, t
         TextButton(onReview, (tab?.bannerReviewStop() ?: Modifier).semantics { traversalIndex = B9_REVIEW_TRAVERSAL },
             colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = B9Colors.review)) { Text(stringResource(R.string.b9_review)) }
         val dismiss = stringResource(R.string.b9_dismiss_a11y)
-        TextButton(onDismiss, (tab?.bannerDismissStop() ?: Modifier).semantics { contentDescription = dismiss; traversalIndex = B9_DISMISS_TRAVERSAL }) { Text("×", color = Color.White) }
+        // #492 item 6a: the glyph is cleared from the merged node, so TalkBack says "Dismiss" and not "Dismiss, Multiplication sign". The
+        // button keeps its role and its click action.
+        TextButton(onDismiss, (tab?.bannerDismissStop() ?: Modifier).semantics { contentDescription = dismiss; traversalIndex = B9_DISMISS_TRAVERSAL }) {
+            Text("×", Modifier.clearAndSetSemantics { }, color = Color.White)
+        }
     }
 }
 

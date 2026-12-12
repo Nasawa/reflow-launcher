@@ -16,8 +16,11 @@ import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitFirstDown
 
 /**
  * #440: keyboard Tab order on home. Compose walks Tab in composition order, which puts every card after every icon.
@@ -28,6 +31,8 @@ import androidx.compose.ui.input.key.onKeyEvent
 internal class TabChain(val keys: List<String>) {
     private val requesters = keys.associateWith { FocusRequester() }
     var after: () -> FocusRequester? = { null }
+    /** #491: told which stop has focus (the home screen's [HomeTab.noteFocus]). */
+    var note: (FocusRequester, Boolean) -> Unit = { _, _ -> }
     /** Where Shift+Tab goes before the first stop: the page label, or the last top-bar button (#453). */
     var before: () -> FocusRequester? = { null }
 
@@ -152,12 +157,65 @@ internal class HomeTab {
     var bannerShown by androidx.compose.runtime.mutableStateOf(false)
     private var reviewFocused = false
     private var dismissFocused = false
-    /** `×` was pressed with keyboard focus on the banner: focus goes on to the page once the banner is gone. */
+    /** The dismiss button was pressed with keyboard focus on the banner: focus goes on to the page once the banner is gone. */
     var bannerHeldFocus by androidx.compose.runtime.mutableStateOf(false)
+    /** #491: the dismiss button was pressed with focus elsewhere (a dock icon, a tile): focus stays on that stop once the banner is gone. */
+    var bannerKeepFocus by androidx.compose.runtime.mutableStateOf(false)
     /** Keyboard focus is on one of the banner's buttons right now. */
     fun bannerHasFocus() = reviewFocused || dismissFocused
     /** The banner left the screen (its composable left the composition). */
-    fun bannerLeft() { bannerShown = false; reviewFocused = false; dismissFocused = false }
+    fun bannerLeft() { bannerShown = false; reviewFocused = false; dismissFocused = false; bannerPressEnded() }
+
+    /**
+     * #491: the stop outside the banner that has keyboard focus right now (a grid stop, a dock item, the top bar's first button
+     * or the page label), noted by [noteFocus]. A touch on a banner button saves it as the finger goes down, so a touch that costs
+     * the keyboard its focus can give it back.
+     */
+    private var lastFocus: FocusRequester? = null
+    fun noteFocus(r: FocusRequester, focused: Boolean) { if (focused) lastFocus = r else if (lastFocus === r) lastFocus = null }
+    private var pressInside = false
+    private var pressSaved: FocusRequester? = null
+
+    /** Finger down on a banner button: was focus on the banner, and if not, which stop had it. */
+    fun bannerPressed() {
+        pressInside = bannerHasFocus()
+        pressSaved = if (pressInside) null else lastFocus
+    }
+
+    /** The touch that started in [bannerPressed] is over (after its click, if it was one): nothing is left over for a later click. */
+    fun bannerPressEnded() { pressInside = false; pressSaved = null }
+
+    /** Where focus goes once a banner button's action is done (#491). */
+    enum class BannerFocus { NONE, PAGE, KEEP }
+
+    /**
+     * A banner button was activated. Focus was on the banner (now, or when the finger went down): [BannerFocus.PAGE], the stop
+     * the banner led on to. Focus was elsewhere: [BannerFocus.KEEP], right where it was, even if the touch took it.
+     */
+    private var kept: FocusRequester? = null
+    fun bannerActed(): BannerFocus {
+        val focus = when {
+            pressInside || bannerHasFocus() -> BannerFocus.PAGE
+            pressSaved != null -> BannerFocus.KEEP
+            else -> BannerFocus.NONE
+        }
+        kept = pressSaved
+        bannerPressEnded()
+        return focus
+    }
+
+    /** The dismiss button: the banner collapses to the chip, then [bannerActed] decides where focus ends up. */
+    fun bannerDismissed() {
+        when (bannerActed()) {
+            BannerFocus.PAGE -> bannerHeldFocus = true
+            BannerFocus.KEEP -> bannerKeepFocus = true
+            BannerFocus.NONE -> Unit
+        }
+    }
+
+    /** #491: Review opened the review list from the banner; what to do with focus when the list closes. */
+    var reviewReturn = BannerFocus.NONE
+    fun bannerReviewOpened() { reviewReturn = bannerActed() }
 
     /** #449: dock items by stop key (`d:<id>`), in dock order, for focus return after a dock-item removal. */
     private val dockKeys = mutableListOf<String>()
@@ -218,7 +276,7 @@ internal class HomeTab {
     /** The page label, as a focus-return fallback ([PAGE]) and with its semantics id. */
     fun pageStop(): Modifier = Modifier
         .focusProperties { next = firstOfPage() ?: FocusRequester.Default; previous = beforePage() }
-        .focusRequester(pageLabel).semanticsId(holder(PAGE))
+        .focusRequester(pageLabel).onFocusChanged { noteFocus(pageLabel, it.isFocused) }.semanticsId(holder(PAGE))
 
     /** The stop Shift+Tab comes back to from the page: the banner's `×` while it is shown (#469), else the last top-bar button. */
     fun beforePage(): FocusRequester = if (bannerShown) bannerDismiss else headLast
@@ -260,6 +318,9 @@ internal class HomeTab {
     }
 
     companion object {
+        /** Test hook (#491): where focus was sent after a banner button was used: page, keep, or either marked (not focused). */
+        internal var bannerFocusSeen: ((String) -> Unit)? = null
+
         /** Test hook (#479): the stop key of a widget whose views just had focus cleared by [releaseHostFocus]. */
         internal var hostFocusReleased: ((String) -> Unit)? = null
 
@@ -273,7 +334,7 @@ internal class HomeTab {
     }
 
     fun register(pageId: String, chain: TabChain) {
-        pages[pageId] = chain; chain.after = { if (hasDock) dockFirst else if (snackShown) snackUndo else top }; chain.before = ::headBefore
+        pages[pageId] = chain; chain.note = ::noteFocus; chain.after = { if (hasDock) dockFirst else if (snackShown) snackUndo else top }; chain.before = ::headBefore
     }
 
     /**
@@ -287,15 +348,26 @@ internal class HomeTab {
         Modifier.focusProperties { next = if (bannerShown) bannerReview else intoPage() }.focusRequester(headLast)
 
     /** #469: the banner's `Review` button: after the top bar, before `×`. */
-    fun bannerReviewStop(): Modifier = Modifier.focusProperties { next = bannerDismiss; previous = headLast }
+    fun bannerReviewStop(): Modifier = Modifier.bannerTouch(this).focusProperties { next = bannerDismiss; previous = headLast }
         .focusRequester(bannerReview).onFocusChanged { reviewFocused = it.isFocused }
 
     /** #469: the banner's `×`: after `Review`, before the page. */
-    fun bannerDismissStop(): Modifier = Modifier.focusProperties { next = intoPage(); previous = bannerReview }
+    fun bannerDismissStop(): Modifier = Modifier.bannerTouch(this).focusProperties { next = intoPage(); previous = bannerReview }
         .focusRequester(bannerDismiss).onFocusChanged { dismissFocused = it.isFocused }
 
     /** #469: `×` took the banner away with focus on it: focus goes to the stop that followed it. */
     fun bannerLeaveTo(): Boolean = runCatching { intoPage().requestFocus(FocusDirection.Next) }.getOrDefault(false)
+
+    /** #491: sends focus where [BannerFocus] says once a banner button is done; reported to the test hook. */
+    fun bannerFocusTo(to: BannerFocus): Boolean {
+        val ok = when (to) { BannerFocus.PAGE -> bannerLeaveTo(); BannerFocus.KEEP -> bannerKeep(); BannerFocus.NONE -> return false }
+        val name = if (to == BannerFocus.PAGE) "page" else "keep"
+        bannerFocusSeen?.invoke(if (ok) name else "$name (not focused)")
+        return ok
+    }
+
+    /** #491: [bannerActed] came out [BannerFocus.KEEP]: the stop that had focus when the finger went down gets it back. */
+    fun bannerKeep(): Boolean = kept?.let { r -> runCatching { r.requestFocus() }.getOrDefault(false) } ?: false
     fun unregister(pageId: String, chain: TabChain) { if (pages[pageId] === chain) pages.remove(pageId) }
 
     /** For dock item [index] of [count]: the first goes back (Shift+Tab) to the page's last stop, the last wraps to the top bar. */
@@ -305,7 +377,8 @@ internal class HomeTab {
         if (index == count - 1 && count > 0) m = m.focusProperties { next = afterDock() ?: FocusRequester.Default }.focusRequester(dockLast)
         if (id != null) {
             val key = DOCK + id
-            m = m.focusRequester(dockReq(key)).semanticsId(holder(key))
+            val req = dockReq(key)
+            m = m.focusRequester(req).onFocusChanged { noteFocus(req, it.isFocused) }.semanticsId(holder(key))
         }
         return m
     }
@@ -328,7 +401,7 @@ internal class HomeTab {
      */
     fun topStop(): Modifier = Modifier.focusProperties {
         previous = beforeTop()
-    }.focusRequester(top).semanticsId(holder(TOP))
+    }.focusRequester(top).onFocusChanged { noteFocus(top, it.isFocused) }.semanticsId(holder(TOP))
 }
 
 /**
@@ -345,6 +418,25 @@ internal fun Modifier.tabStop(chain: TabChain?, key: String, card: Boolean = fal
             previous = chain.previous(key)
         }
         .focusRequester(entry)
+        .onFocusChanged { chain.note(entry, it.isFocused) }
+}
+
+/**
+ * #491: tells [tab] a finger went down on a banner button (before the button sees it; nothing is consumed), and when that
+ * touch is over. A touch can cost the keyboard its focus; [HomeTab.bannerPressed] remembers where it was.
+ */
+internal fun Modifier.bannerTouch(tab: HomeTab): Modifier = this.pointerInput(tab) {
+    while (true) {
+        awaitPointerEventScope {
+            awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+            tab.bannerPressed()
+            // Until every finger is up. (waitForUpOrCancellation would stop at the down's own Final pass: the button consumed it.)
+            do { val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final) } while (e.changes.any { it.pressed })
+        }
+        // The click is delivered after that pass, so the state is cleared a frame later (a press dragged off the button never clicks).
+        withFrameNanos { }
+        tab.bannerPressEnded()
+    }
 }
 
 /** Records the node's semantics id under [key] (#439), to ask TalkBack for focus on it later. */
