@@ -411,15 +411,20 @@ internal fun ElementUndoSnackbar(u: ElementSnack, windowMs: Long, onUndo: () -> 
     val focus = UndoSnackTimeout(tab, u, windowMs, onDismiss)
     val undo = stringResource(R.string.merge_undo)
     androidx.compose.material3.Snackbar(
-        // §16.7.1: Undo is also a TalkBack custom action on the snackbar.
-        // #314 review nit 1: merged, so the message text is on the node TalkBack and uiautomator see (Undo stays its own button).
-        Modifier.padding(8.dp).semantics(mergeDescendants = true) {
-            liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite
-            customActions = listOf(androidx.compose.ui.semantics.CustomAccessibilityAction(undo) { onUndo(); true })
-        },
+        // #490: not one merged node. A merged snackbar made the message the parent of Undo and ×, and TalkBack follows the swipe
+        // links between siblings only, so it fell back to the layout's child order (× before Undo, in a swipe and in the
+        // announcement). Like the icon snackbar (UndoSnackbar), the message, Undo and × are siblings, ordered by the group around them.
+        Modifier.padding(8.dp).undoSnackContainer(),
         action = { TextButton(onUndo, focus.button(tab, undo = true), colors = snackbarActionColors()) { Text(undo) } },
         dismissAction = { TextButton(onDismiss, focus.button(tab, undo = false), colors = snackbarActionColors()) { Text("✕") } },
-    ) { Text(u.text) }
+    ) {
+        // §16.7.1: Undo is also a TalkBack custom action, and the message is the polite live region (it announces just the message).
+        // #314 review nit 1: both are on the message's own node, so the text TalkBack and uiautomator see carries them.
+        Text(u.text, Modifier.testTag(UNDO_SNACK_TAG).semantics {
+            liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite
+            customActions = listOf(androidx.compose.ui.semantics.CustomAccessibilityAction(undo) { onUndo(); true })
+        })
+    }
 }
 
 /**
