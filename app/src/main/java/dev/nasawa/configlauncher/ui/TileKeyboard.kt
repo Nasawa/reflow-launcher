@@ -143,6 +143,22 @@ internal class HomeTab {
     /** The snackbar went away because Undo was pressed: the restore-focus rule applies instead. */
     var snackUndone = false
 
+    /**
+     * #469: the permissions banner (B9) is two Tab stops, `Review` then `×`, between the last top-bar button and the page
+     * (its label, or its first stop), while it is shown. Shift+Tab goes back the same way.
+     */
+    val bannerReview = FocusRequester()
+    val bannerDismiss = FocusRequester()
+    var bannerShown by androidx.compose.runtime.mutableStateOf(false)
+    private var reviewFocused = false
+    private var dismissFocused = false
+    /** `×` was pressed with keyboard focus on the banner: focus goes on to the page once the banner is gone. */
+    var bannerHeldFocus by androidx.compose.runtime.mutableStateOf(false)
+    /** Keyboard focus is on one of the banner's buttons right now. */
+    fun bannerHasFocus() = reviewFocused || dismissFocused
+    /** The banner left the screen (its composable left the composition). */
+    fun bannerLeft() { bannerShown = false; reviewFocused = false; dismissFocused = false }
+
     /** #449: dock items by stop key (`d:<id>`), in dock order, for focus return after a dock-item removal. */
     private val dockKeys = mutableListOf<String>()
     private val dockReqs = mutableMapOf<String, FocusRequester>()
@@ -201,8 +217,17 @@ internal class HomeTab {
 
     /** The page label, as a focus-return fallback ([PAGE]) and with its semantics id. */
     fun pageStop(): Modifier = Modifier
-        .focusProperties { next = firstOfPage() ?: FocusRequester.Default; previous = headLast }
+        .focusProperties { next = firstOfPage() ?: FocusRequester.Default; previous = beforePage() }
         .focusRequester(pageLabel).semanticsId(holder(PAGE))
+
+    /** The stop Shift+Tab comes back to from the page: the banner's `×` while it is shown (#469), else the last top-bar button. */
+    fun beforePage(): FocusRequester = if (bannerShown) bannerDismiss else headLast
+
+    /** Where Tab goes on from the top bar's last button or from the banner: the page label, or the page's first stop. */
+    private fun intoPage(): FocusRequester = when {
+        labelStop || pageSlot -> pageLabel
+        else -> firstOfPage() ?: FocusRequester.Default
+    }
 
     private fun firstOfPage(): FocusRequester? = currentPage()?.let { pages[it]?.first }
 
@@ -215,7 +240,7 @@ internal class HomeTab {
     fun headBefore(): FocusRequester = when {
         labelStop -> pageLabel
         pageSlot -> FocusRequester.Default
-        else -> headLast
+        else -> beforePage()
     }
 
     /** What [restoreFocus] asks for input focus for: a stop, or the page label. */
@@ -259,12 +284,18 @@ internal class HomeTab {
      * [pageLabel] (it is unattached); Tab goes to [firstOfPage] instead.
      */
     fun headLastStop(): Modifier =
-        Modifier.focusProperties {
-            next = when {
-                labelStop || pageSlot -> pageLabel
-                else -> firstOfPage() ?: FocusRequester.Default
-            }
-        }.focusRequester(headLast)
+        Modifier.focusProperties { next = if (bannerShown) bannerReview else intoPage() }.focusRequester(headLast)
+
+    /** #469: the banner's `Review` button: after the top bar, before `×`. */
+    fun bannerReviewStop(): Modifier = Modifier.focusProperties { next = bannerDismiss; previous = headLast }
+        .focusRequester(bannerReview).onFocusChanged { reviewFocused = it.isFocused }
+
+    /** #469: the banner's `×`: after `Review`, before the page. */
+    fun bannerDismissStop(): Modifier = Modifier.focusProperties { next = intoPage(); previous = bannerReview }
+        .focusRequester(bannerDismiss).onFocusChanged { dismissFocused = it.isFocused }
+
+    /** #469: `×` took the banner away with focus on it: focus goes to the stop that followed it. */
+    fun bannerLeaveTo(): Boolean = runCatching { intoPage().requestFocus(FocusDirection.Next) }.getOrDefault(false)
     fun unregister(pageId: String, chain: TabChain) { if (pages[pageId] === chain) pages.remove(pageId) }
 
     /** For dock item [index] of [count]: the first goes back (Shift+Tab) to the page's last stop, the last wraps to the top bar. */
