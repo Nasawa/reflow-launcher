@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -31,10 +32,10 @@ internal fun UndoSnackbar(u: UndoSnack, onUndo: () -> Unit, onDismiss: () -> Uni
     val focus = UndoSnackTimeout(tab, u, UndoSnack.DURATION_MS, onDismiss)
     Snackbar(
         // TalkBack reads the same text (R3).
-        Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite }.undoSnackContainer(),
         action = { TextButton(onUndo, focus.button(tab, undo = true), colors = snackbarActionColors()) { Text(stringResource(R.string.merge_undo)) } },
         dismissAction = { TextButton(onDismiss, focus.button(tab, undo = false), colors = snackbarActionColors()) { Text("✕") } },
-    ) { Text(u.text) }
+    ) { Text(u.text, Modifier.testTag(UNDO_SNACK_TAG)) }
 }
 
 /** One row of the interim Hidden apps sheet (§14 R8). [app] null = hidden but not installed: package only. */
