@@ -100,6 +100,12 @@ activity recreation on rotate, fold or resize (no `configChanges`, `AndroidManif
 bindings. Add `widgets/` to both exclusions in `data_extraction_rules.xml`: a widget ID is meaningless on another
 device unless D2 is chosen.
 
+The §16.5 size-check cache (`hosted/SizeChecks.kt`, #444) is device-local too: **built in #487 (#482)**, it is mirrored to
+app-private preferences (`widget_size_checks`), so it survives a process restart, and the UI thread and the status writer
+share it under one lock. It is keyed by the widget's `id`, its `w`×`h` and its provider. Unrelated saves, grid or cell-size
+changes and provider updates do not re-check a widget; a new write-time placement of that widget (pick, `Resize`, or an
+agent write) does, at the cell size at that moment (ux.md §16.5).
+
 ### 2.6 Superseded or dropped
 - Research §5.5 / ux §16.6 first-party `text`/`clock` widgets: **dropped from this milestone.** Cards (S3) cover
   config-defined widgets. The picker lists only Android providers.
