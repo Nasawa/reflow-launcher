@@ -12,14 +12,20 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 
 /**
  * #448: an Undo snackbar's place in the home Tab order and its timeout.
  *
  * While the snackbar is composed, [HomeTab.snackShown] puts its Undo and ✕ after the last dock item and before the
  * wrap to the first top-bar button. The timeout ([durationMs]) counts only frames in which neither button has focus,
- * so it pauses while focus is inside the snackbar. It runs on the composition's frame clock (the test clock in tests).
+ * so it pauses while focus is inside the snackbar. #490: TalkBack's accessibility focus on the message, Undo or ✕ pauses it too
+ * ([accessibilityFocusInSnack]); it resumes on the next tick once that focus has left. It runs on the composition's frame clock (the test clock in tests).
  *
  * When the snackbar leaves: if Undo was pressed, the restore-focus rule of the Undo applies; otherwise, if focus was
  * on the snackbar, focus goes to the stop that followed it (the first top-bar button, `Apps`).
@@ -31,6 +37,7 @@ internal fun UndoSnackTimeout(tab: HomeTab?, key: Any, durationMs: Long, onTimeo
     SideEffect { focus.tab = tab }
     val paused = rememberUpdatedState(inside)
     val timeout = rememberUpdatedState(onTimeout)
+    val view = LocalView.current
     if (tab != null) {
         SideEffect { tab.snackShown = true }
         DisposableEffect(tab, key) {
@@ -63,7 +70,8 @@ internal fun UndoSnackTimeout(tab: HomeTab?, key: Any, durationMs: Long, onTimeo
         var left = durationMs
         while (left > 0) {
             kotlinx.coroutines.delay(TICK_MS)
-            if (!paused.value) left -= TICK_MS
+            // #490: TalkBack's accessibility focus is not input focus (and Compose has no state for it), so it is asked each tick.
+            if (!paused.value && !accessibilityFocusInSnack(view)) left -= TICK_MS
         }
         timeout.value()
     }
@@ -81,11 +89,33 @@ internal class UndoSnackFocus {
 
     /** Goes on the Undo and ✕ buttons: the timeout pauses while either has focus. */
     fun button(tab: HomeTab?, undo: Boolean): Modifier = Modifier
+        .testTag(UNDO_SNACK_TAG)
         .then(tab?.let { if (undo) it.snackUndoStop() else it.snackDismissStop() } ?: Modifier)
         .onFocusChanged {
             inside.value = it.isFocused
             if (it.isFocused) { held = true; leftWhileShown = false } else if (held) leftWhileShown = true
         }
+}
+
+/**
+ * #490: the tag of the three nodes of an Undo snackbar that TalkBack can put accessibility focus on (the message, Undo and ✕).
+ * With [undoSnackContainer] on the snackbar it is also the node's resource id, which is how [accessibilityFocusInSnack] recognises them.
+ */
+internal const val UNDO_SNACK_TAG = "undoSnack"
+
+/** On the snackbar's container: its descendants' [UNDO_SNACK_TAG] is reported to accessibility as their view id resource name. */
+@OptIn(ExperimentalComposeUiApi::class)
+internal fun Modifier.undoSnackContainer(): Modifier = semantics { testTagsAsResourceId = true }
+
+/**
+ * #490: true when TalkBack (or another screen reader) has accessibility focus on the message, Undo or ✕ of an Undo snackbar.
+ * Compose has no state for accessibility focus, so it is read from the accessibility node provider (what TalkBack drives).
+ */
+internal fun accessibilityFocusInSnack(view: android.view.View): Boolean {
+    val am = view.context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+    if (am == null || !am.isEnabled) return false
+    val focused = view.accessibilityNodeProvider?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
+    return focused?.viewIdResourceName == UNDO_SNACK_TAG
 }
 
 /** Granularity of the pausable snackbar timeout (#448). */
