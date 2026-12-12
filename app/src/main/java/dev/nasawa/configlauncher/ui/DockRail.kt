@@ -27,6 +27,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
+import androidx.compose.ui.text.style.Hyphens
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.nasawa.configlauncher.R
 import dev.nasawa.configlauncher.apps.InstalledApps
@@ -116,11 +118,16 @@ internal fun DockRail(
                     }
                 }
                 if (items.isEmpty()) {
+                    // #482 (Pragma): the short rail-only hint, centred, with 4 dp side padding (64 dp of text on the 80 dp rail),
+                    // and automatic hyphenation so a long translated word or a 200% font hyphenates instead of breaking mid-word.
                     Text(
-                        stringResource(R.string.dock_empty),
+                        stringResource(R.string.dock_empty_rail),
                         color = Color.Gray,
-                        style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(8.dp),
+                        style = androidx.compose.material3.MaterialTheme.typography.labelSmall.copy(
+                            textAlign = TextAlign.Center,
+                            hyphens = Hyphens.Auto,
+                        ),
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
                     )
                 }
             }

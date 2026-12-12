@@ -127,6 +127,21 @@ class DockRailGeometryTest {
         assertEquals(500f, HomeGeometry.contentWidthDp(500f, 400f, HomeGeometry.WidthClass.Medium), 0.01f)
     }
 
+    /** #482 item 1: the chrome is the measured page column wide (columns × the grid's cell width), null on Compact. */
+    @Test fun chromeWidthIsTheMeasuredPageColumnOnMediumExpanded() {
+        assertNull("Compact keeps the full width", HomeGeometry.chromeWidthDp(400f, 4, HomeGeometry.WidthClass.Compact))
+        // A51 landscape (#482): the grid spans the 752.8 dp slot, so the chrome does too (it was 654 dp).
+        assertEquals(752.8f, HomeGeometry.chromeWidthDp(752.8f, 4, HomeGeometry.WidthClass.Expanded)!!, 0.01f)
+        // The grid's own pitch gives the same number: columns x pitchW of the same slot.
+        val slot = 752.8f
+        assertEquals(4 * HomeGeometry.pitch(slot, 254.9f, 4, 6, HomeGeometry.WidthClass.Expanded).pitchW,
+            HomeGeometry.chromeWidthDp(slot, 4, HomeGeometry.WidthClass.Expanded)!!, 0.01f)
+        // A narrower page column than the 576 dp floor is the page column.
+        assertEquals(500f, HomeGeometry.chromeWidthDp(500f, 3, HomeGeometry.WidthClass.Medium)!!, 0.01f)
+        // Not a 4-column file: still the page column, whatever the columns.
+        assertEquals(700f, HomeGeometry.chromeWidthDp(700f, 6, HomeGeometry.WidthClass.Expanded)!!, 0.01f)
+    }
+
     @Test fun verticalDockDropIndex() {
         // DragController: rail uses Y for the dock index.
         val drag = DragController({ error("unused") }) {}

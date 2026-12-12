@@ -38,11 +38,11 @@ class HomeLandscapeCellTest {
     )
     @get:Rule val chain: RuleChain = RuleChain.outerRule(seed).around(compose)
 
-    private fun insets(imePx: Int) {
+    private fun insets(imePx: Int, left: Int = 0, right: Int = 0) {
         val v = compose.onRoot().fetchSemanticsNode().root as android.view.View
         compose.runOnUiThread {
             val w = WindowInsetsCompat.Builder()
-                .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(0, 66, 0, 63))
+                .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(left, 66, right, 63))
                 .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, imePx))
                 .setVisible(WindowInsetsCompat.Type.ime(), imePx > 0)
                 .build().toWindowInsets() as android.view.WindowInsets
@@ -158,5 +158,47 @@ class HomeLandscapeCellTest {
             println("QA466CHROME chrome=$w pageColumn=$pageColumnW")
             assertEquals("chrome width = columns × cell pitch = the page column", pageColumnW, w, 1f)
         }
+    }
+
+    /**
+     * #482 item 1: the chrome width comes from the measured pager slot (the page column inside the rail and the side insets),
+     * not from `LocalConfiguration.screenWidthDp`. With non-zero side insets and the rail the chrome (`contentWidthInner`) is
+     * exactly the width the grid reports to the widget size math (columns × cell width), and it moves with the insets.
+     */
+    @Test fun titleBarChromeWidthIsTheMeasuredPagerSlotWithSideInsetsAndRail() {
+        compose.waitForIdle()
+        val rt = (compose.activity.application as ConfigLauncherApp).widgets
+        val d = compose.activity.resources.displayMetrics.density
+        for ((left, right) in listOf(0 to 0, 40 to 40, 90 to 20)) {
+            insets(0, left, right)
+            val (cw, _) = rt.cellDp!!
+            val slotW = cw * 4f
+            val expected = 914f - HomeGeometry.railWidthDp(0f) - (left + right) / d
+            assertEquals("the pager slot is the window minus the rail and the side insets ($left, $right)", expected, slotW, 1f)
+            val chrome = compose.onAllNodes(androidx.compose.ui.test.hasTestTag("contentWidthInner")).fetchSemanticsNodes()
+            assertTrue("the chrome is composed", chrome.isNotEmpty())
+            for (n in chrome) assertEquals("chrome width = the measured pager slot ($left, $right)", slotW, n.size.width / d, 1f)
+        }
+    }
+
+    /**
+     * #482 item 1: the chrome must not be derived from `LocalConfiguration.screenWidthDp`. A configuration whose width
+     * differs from the window the page column is laid out in (a device whose reported screen width excludes bars or a
+     * cutout the insets then remove again) used to move the chrome off the grid. Here the configuration is told 834 dp
+     * while the window and its page column stay 914 dp − rail: the chrome still equals the measured pager slot.
+     */
+    @Test fun titleBarChromeWidthIgnoresTheConfigurationWidth() {
+        compose.waitForIdle()
+        val rt = (compose.activity.application as ConfigLauncherApp).widgets
+        val d = compose.activity.resources.displayMetrics.density
+        insets(0, 33, 33)
+        val slotW = rt.cellDp!!.first * 4f
+        val skewed = android.content.res.Configuration(compose.activity.resources.configuration).apply { screenWidthDp = 834 }
+        val v = compose.onRoot().fetchSemanticsNode().root as android.view.View
+        compose.runOnUiThread { v.dispatchConfigurationChanged(skewed) }
+        compose.waitForIdle()
+        val chrome = compose.onAllNodes(androidx.compose.ui.test.hasTestTag("contentWidthInner")).fetchSemanticsNodes()
+        assertTrue("the chrome is composed", chrome.isNotEmpty())
+        for (n in chrome) assertEquals("chrome width = the measured pager slot, whatever the configuration says", slotW, n.size.width / d, 1f)
     }
 }

@@ -114,9 +114,13 @@ class WidgetRuntime(
      * widget's placement is written (pick, resize, or an agent write), against the cell size at that moment. A later
      * [setCell] alone keeps the result, and a change to another widget does not recompute this one. A result computed
      * with no provider facts is not cached, so a later install can still flag an oversize placement.
+     *
+     * #482: the result also survives a restart of the process (it is kept in app-private preferences, see [SizeChecks]),
+     * and the UI thread and the status writer share it under one lock. Before, a widget picked in portrait was
+     * re-checked against the landscape cells the first time it was seen after the process restarted (a crash, an update,
+     * the system) and so got a below-minimum frame and status line from a save that never touched it.
      */
-    private class SizeCheck(val cells: String, val range: HostedWidgets.Range?)
-    private val sizeChecks = HashMap<String, SizeCheck>()
+    private val sizeChecks = SizeChecks(runCatching { app.getSharedPreferences(SizeChecks.PREFS, Context.MODE_PRIVATE) }.getOrNull())
 
     fun tiles(c: LauncherConfig, pageId: String? = null): List<HostedWidgets.Tile> {
         val all = bindings?.all().orEmpty()
@@ -124,22 +128,25 @@ class WidgetRuntime(
             flow.hint(id) ?: BindFlow.Hint.BINDING.takeIf { flow.silentPending(id, info(pkg, cls)?.let(::target)) }
         }
         if (cellDp == null) return live
-        val ids = HashSet<String>(live.size)
-        val out = ArrayList<HostedWidgets.Tile>(live.size)
-        for (t in live) {
-            ids.add(t.id)
-            val cells = "${t.placement.w}x${t.placement.h}"
-            val cached = sizeChecks[t.id]
-            val range = if (cached != null && cached.cells == cells) cached.range else {
-                val hasFacts = t.state != HostedWidgets.State.NOT_INSTALLED && t.state != HostedWidgets.State.UNSUPPORTED
-                if (hasFacts) sizeChecks[t.id] = SizeCheck(cells, t.range) else sizeChecks.remove(t.id)
-                t.range
+        return synchronized(sizeChecks) {
+            val ids = HashSet<String>(live.size)
+            val out = ArrayList<HostedWidgets.Tile>(live.size)
+            for (t in live) {
+                ids.add(t.id)
+                // The provider is part of the key too: a different provider under the same id is a different widget.
+                val key = "${t.placement.w}x${t.placement.h}|${t.pkg}/${t.cls}"
+                val cached = sizeChecks.get(t.id)
+                val range = if (cached != null && cached.key == key) cached.range else {
+                    val hasFacts = t.state != HostedWidgets.State.NOT_INSTALLED && t.state != HostedWidgets.State.UNSUPPORTED
+                    if (hasFacts) sizeChecks.put(t.id, key, t.range) else sizeChecks.remove(t.id)
+                    t.range
+                }
+                out.add(if (t.range == range) t else t.copy(range = range))
             }
-            out.add(if (t.range == range) t else t.copy(range = range))
+            // A page-filtered call must not drop other pages' cache entries.
+            if (pageId == null) sizeChecks.retainAll(ids)
+            out
         }
-        // A page-filtered call must not drop other pages' cache entries.
-        if (pageId == null) sizeChecks.keys.retainAll(ids)
-        return out
     }
 
     override fun states(c: LauncherConfig) = HostedWidgets.states(tiles(c))

@@ -135,4 +135,96 @@ class WidgetLandscapeSizeTest {
         assertEquals("stepper width from the provider minimum to the grid", 2, b.minW); assertEquals(4, b.maxW)
         assertEquals("stepper height from the provider minimum to the grid", 2, b.minH); assertEquals(6, b.maxH)
     }
+
+    private fun cfgTwo(w: Int, h: Int, otherX: Int) = (ConfigCodec.decode(
+        """{"schemaVersion":1,"grid":{"columns":6,"rows":5},"pages":[{"id":"home","items":[]}],"elements":[${
+            WidgetPlacement.element("w-s", "home", 0, 0, w, h, "com.s", "com.s.Shortcuts")},${
+            WidgetPlacement.element("w-o", "home", otherX, 3, 3, 1, "com.s", "com.s.Shortcuts")}]}""") as ParseResult.Ok).config
+
+    private val portraitCell = 98f to 100f   // 250 × 56 dp needs 3 × 1 cells
+    private val landscapeCell = 62f to 50f    // 250 × 56 dp needs 5 × 2 cells
+
+    /**
+     * #482 item 2 (Archimedes' ruling against #466 item 3): a widget picked in portrait as 3×1 is not below its minimum
+     * after an unrelated save in landscape. The save moves another widget (an unrelated write); the 3×1 keeps its result.
+     */
+    @Test fun anUnrelatedSaveInLandscapeDoesNotReCheckAPortraitPickedWidget() {
+        val r = runtime()
+        r.setCell(portraitCell.first, portraitCell.second)
+        assertNull("in range when picked in portrait", r.tiles(cfgTwo(3, 1, 3)).single { it.id == "w-s" }.range)
+        r.setCell(landscapeCell.first, landscapeCell.second)
+        val saved = cfgTwo(3, 1, 2)                               // another widget moved: the file is saved, w-s is untouched
+        assertNull("no frame after the unrelated save", r.tiles(saved).single { it.id == "w-s" }.range)
+        assertTrue("no status line for w-s: ${r.warnings(saved)}", r.warnings(saved).none { "elements[0]" in it })
+        assertNull("the page-filtered read agrees", r.tiles(saved, "home").single { it.id == "w-s" }.range)
+    }
+
+    /** #482 item 2: the check still runs when the widget's own placement is written (a resize here), at the cells of that moment. */
+    @Test fun changingAWidgetsOwnPlacementStillRunsTheSizeCheck() {
+        val r = runtime()
+        r.setCell(portraitCell.first, portraitCell.second)
+        assertNull(r.tiles(cfgTwo(3, 1, 3)).single { it.id == "w-s" }.range)
+        r.setCell(landscapeCell.first, landscapeCell.second)
+        assertNull("unchanged: still cached", r.tiles(cfgTwo(3, 1, 2)).single { it.id == "w-s" }.range)
+        val resized = r.tiles(cfgTwo(4, 1, 2)).single { it.id == "w-s" }
+        assertTrue("a new placement is checked at the cells now", resized.range!!.below)
+        assertEquals(5, resized.range!!.limitW); assertEquals(2, resized.range!!.limitH)
+        assertTrue("status line for the written size", r.warnings(cfgTwo(4, 1, 2)).any { "size 4×1 is below the provider's minimum 5×2" in it })
+        assertNull("a placement that fits is clean", r.tiles(cfgTwo(5, 2, 2)).single { it.id == "w-s" }.range)
+    }
+
+    /**
+     * #482 item 2: the check survives a restart of the process. A second runtime over the same app-private preferences (what a
+     * crash, an update or the system's process kill leaves) starts in landscape and does not re-check the portrait pick,
+     * while a widget it has never seen is still checked at the cells where it is first seen.
+     */
+    @Test fun aProcessRestartInLandscapeKeepsThePortraitPicksResult() {
+        val first = runtime()
+        first.setCell(portraitCell.first, portraitCell.second)
+        assertNull(first.tiles(cfgTwo(3, 1, 3)).single { it.id == "w-s" }.range)
+        val second = runtime()
+        second.setCell(landscapeCell.first, landscapeCell.second)
+        val tiles = second.tiles(cfgTwo(3, 1, 3))
+        assertNull("the restarted process keeps w-s's portrait result", tiles.single { it.id == "w-s" }.range)
+        assertNull("so does w-o, also checked in portrait", tiles.single { it.id == "w-o" }.range)
+        assertTrue(second.warnings(cfgTwo(3, 1, 3)).isEmpty())
+        val unseen = (ConfigCodec.decode(
+            """{"schemaVersion":1,"grid":{"columns":6,"rows":5},"pages":[{"id":"home","items":[]}],"elements":[${
+                WidgetPlacement.element("w-new", "home", 0, 0, 3, 1, "com.s", "com.s.Shortcuts")}]}""") as ParseResult.Ok).config
+        assertTrue("a widget never checked is checked at the cells it is first seen at", second.tiles(unseen).single().range!!.below)
+    }
+
+    /** The persisted check round-trips a below, an above and an in-range result, and a removed widget is forgotten. */
+    @Test fun theStoredCheckRoundTripsAndForgetsARemovedWidget() {
+        val prefs = app.getSharedPreferences("size-checks-test", android.content.Context.MODE_PRIVATE)
+        val a = SizeChecks(prefs)
+        a.put("w1", "3x1|p/c", null)
+        a.put("w2", "4x1|p/c", HostedWidgets.Range(true, 5, 2))
+        a.put("w3", "9x9|p/c", HostedWidgets.Range(false, 6, 1))
+        val b = SizeChecks(prefs)
+        assertEquals("3x1|p/c", b.get("w1")!!.key); assertNull(b.get("w1")!!.range)
+        assertEquals(HostedWidgets.Range(true, 5, 2), b.get("w2")!!.range)
+        assertEquals(HostedWidgets.Range(false, 6, 1), b.get("w3")!!.range)
+        b.retainAll(setOf("w2"))
+        val c = SizeChecks(prefs)
+        assertNull(c.get("w1")); assertNull(c.get("w3")); assertNotNull(c.get("w2"))
+    }
+
+    /** The UI thread and the status writer read and write the cache at once without losing an entry or throwing. */
+    @Test fun concurrentReadersDoNotLoseACachedCheck() {
+        val r = runtime()
+        r.setCell(portraitCell.first, portraitCell.second)
+        val c = cfgTwo(3, 1, 3)
+        assertNull(r.tiles(c).single { it.id == "w-s" }.range)
+        r.setCell(landscapeCell.first, landscapeCell.second)
+        val failures = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+        val threads = (0 until 4).map { n ->
+            Thread {
+                runCatching { repeat(150) { if (n % 2 == 0) r.tiles(c) else r.warnings(c) } }.onFailure { failures.add(it) }
+            }
+        }
+        threads.forEach { it.start() }; threads.forEach { it.join() }
+        assertTrue("no thread threw: ${failures.firstOrNull()}", failures.isEmpty())
+        assertNull("the portrait result survived", r.tiles(c).single { it.id == "w-s" }.range)
+    }
 }

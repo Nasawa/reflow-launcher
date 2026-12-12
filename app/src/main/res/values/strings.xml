@@ -89,6 +89,8 @@
     <string name="search_hint">Search apps</string>
     <string name="search_no_match">No apps match \"%1$s\".</string>
     <string name="dock_empty">Dock: long-press an app and drop it here</string>
+    <!-- #482 (Pragma): the empty-dock hint on the landscape dock rail only. Translators: the rail is about 80 dp wide (64 dp of text), so keep it short; long words may hyphenate. dock_empty stays for the wide bottom dock. -->
+    <string name="dock_empty_rail">Dock: drop apps here</string>
     <string name="close">Close</string>
     <!-- Config folder (ux.md §8, #57) -->
     <string name="menu_config_folder">Config folder</string>
