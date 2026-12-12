@@ -374,7 +374,7 @@ fun HomeScreen(vm: HomeViewModel) {
         val back = key?.takeIf { homeTab.has(it) }?.let { homeTab.focusReturnFor(it).removing() }
         if (fromSheet) sheetRemovePending = true
         // #478: a hosted widget's own views must not hold focus when the write removes it (see HomeTab.releaseHostFocus).
-        homeTab.releaseHostFocus("h:" + id)
+        val releasedFocus = homeTab.releaseHostFocus("h:" + id)
         vm.store.launch {
             val wasThere = ElementEdits.index(vm.store.shownConfig(), id) >= 0
             val removed = if (wasThere && !ElementRemoveFailure.failNext) elementUndo.remove(id) else null
@@ -383,7 +383,13 @@ fun HomeScreen(vm: HomeViewModel) {
                 if (removed != null || !wasThere) focusReturn = focusReturn?.removing()
                 sheetRemovePending = false
             }
-            if (removed == null) return@launch
+            if (removed == null) {
+                // #479: the write failed (or the item was already gone) and [releaseHostFocus] had taken focus off the widget:
+                // put it back on the widget (the sheet's own close does that for the sheet path), or on a neighbour if it is gone.
+                val again = if (wasThere) key?.let { homeTab.focusReturnFor(it) } else back
+                if (!fromSheet && releasedFocus && again != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { scope.launch { restoreFocusTo(again) } }
+                return@launch
+            }
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 if (back != null) scope.launch { restoreFocusTo(back) }
                 val snack = ElementSnack(removed, name, bidi(R.string.removed_element, name))
@@ -550,6 +556,13 @@ fun HomeScreen(vm: HomeViewModel) {
     }
     // #328: after a turn, the cell under a resting finger is on the new page.
     LaunchedEffect(pager) { androidx.compose.runtime.snapshotFlow { pager.settledPage }.collect { drag.refreshTarget() } }
+    // #479: a page turn (swipe, jump or animation) takes pages out of the tree. A bound widget's view that still holds focus
+    // when its page leaves makes the platform move focus mid-detach (LayoutNode should be attached to an owner), so every
+    // widget's focus is released as soon as a turn starts; focus comes back through the usual page-label restore.
+    LaunchedEffect(pager) {
+        androidx.compose.runtime.snapshotFlow { pager.isScrollInProgress || pager.targetPage != pager.settledPage || pager.currentPage != pager.settledPage }
+            .collect { turning -> if (turning) homeTab.releaseAllHostFocus() }
+    }
     // #369 RW-9: what the fetch scheduler needs to know. Home started is the lifecycle; the page is the one that has settled; covered is the drawer or any sheet.
     androidx.lifecycle.compose.LifecycleStartEffect(vm) {
         vm.refreshGates.start(); vm.refreshSources()
@@ -1422,6 +1435,14 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
     }
     val chain = remember(stopKeys) { TabChain(stopKeys) }
     val stops = if (tab != null) chain else null
+    // #479: a widget that leaves this page (a launcher.json write moved or removed it) must not hold focus in one of its views
+    // when its composable goes. Its id is missing from this pass's list, so release it before the removal is applied.
+    if (tab != null) {
+        val shownHere = remember { HashSet<String>() }
+        val nowHere = hosted.mapTo(HashSet()) { it.id }
+        shownHere.filter { it !in nowHere }.forEach { tab.releaseHostFocus("h:$it") }
+        shownHere.clear(); shownHere.addAll(nowHere)
+    }
     // Recompose tab stops when a bound widget gains or loses a focusable control (#442 S1).
     stops?.canFocusTick
     if (tab != null) DisposableEffect(tab, page.id, chain) { tab.register(page.id, chain); onDispose { tab.unregister(page.id, chain) } }
@@ -1655,7 +1676,9 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
             // #300: hosted widgets, same capped host size; the cell size goes to status.json's §16.5 size check.
             val cellReport by rememberUpdatedState(onCell)
             LaunchedEffect(cellWDp, cellHDp) { cellReport(cellWDp.value, cellHDp.value) }
-            hosted.forEach { t ->
+            // #479: by id, not by position. Without a key, removing or moving one widget shifts the next one into its slot, which
+            // tears down that widget's view (and rebuilds it in the slot before) while focus is moving between them.
+            hosted.forEach { t -> key(t.id) {
                 val p = t.placement
                 // #442: a bound widget is a Tab stop too: the chain enters its view (see hostedEntry), not the cell.
                 val bound = t.state == dev.nasawa.configlauncher.hosted.HostedWidgets.State.BOUND && t.appWidgetId != null && runtime != null
@@ -1675,7 +1698,7 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                     after = Modifier.hostedEdge(stops, hostKey, forward = true),
                     onTabFocusable = { stops?.setCanFocus(hostKey, it) }, onPage = onPage,
                     onHostView = { v -> tab?.setHostView(hostKey, v) })
-            }
+            } }
             // #303 §16.7.2: in edit mode a widget or card is dragged by its whole span (on top, so the widget's own
             // touches pause while editing); it lands only on a fully free rectangle, in one write.
             if (editing) {
