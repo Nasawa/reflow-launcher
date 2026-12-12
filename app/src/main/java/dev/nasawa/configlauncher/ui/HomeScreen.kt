@@ -650,8 +650,12 @@ fun HomeScreen(vm: HomeViewModel) {
             // #480: in landscape (the rail) the snackbars overlay the bottom of the page column instead of taking height from
             // it, so the grid's cells keep their size while one is up and nothing in the grid is clipped or re-created when it leaves.
             Box(Modifier.fillMaxSize()) {
+            // #481: the landscape overlay is a sibling of the page column, outside the page column's traversal group (1),
+            // so the snackbars' own group (3) is sorted with the rail head (0), the page column (1) and the rail dock (2):
+            // right after the dock. Inside the group they would be read with the page, before the dock.
             val snackbars: @Composable () -> Unit = {
-                ContentWidthBox(chromeContent) {
+                // #481: one TalkBack traversal group right after the dock (2), matching the Tab order: the message, Undo, then ×.
+                ContentWidthBox(chromeContent, Modifier.homeTraversalGroup(HOME_SNACKBAR_TRAVERSAL)) {
                     ui.load.merge?.let { m ->
                         MergeSnackbar(m, onUndo = { vm.store.undoMerge() }.takeIf { m.undo && ui.load.mergeUndo },
                             onDismiss = { vm.store.engine.dismissMergeUndo() })
@@ -699,7 +703,7 @@ fun HomeScreen(vm: HomeViewModel) {
                     }
                 }
             }
-            Column(Modifier.fillMaxSize()) {
+            Column(if (railHead) Modifier.fillMaxSize().homeTraversalGroup(HOME_PAGER_TRAVERSAL) else Modifier.fillMaxSize()) {
             // Same structure in every posture (only modifiers change), so saved state keeps its keys.
             Column(if (topHalf != null) Modifier.fillMaxWidth().height(topHalf) else Modifier.fillMaxWidth().weight(1f)) {
                 // #75: the edit bar takes the top row's place at the same height, so the grid doesn't jump under the finger.
@@ -898,7 +902,9 @@ fun HomeScreen(vm: HomeViewModel) {
             if (useRail) {
                 Row(rootMod) {
                     HomeBody(
-                        Modifier.weight(1f).fillMaxHeight().homeTraversalGroup(HOME_PAGER_TRAVERSAL),
+                        // #481: the page column's group (1) is on the inner Column, so the landscape snackbar overlay beside it
+                        // is not inside it.
+                        Modifier.weight(1f).fillMaxHeight(),
                         railHead = true,
                     )
                     val hint = stringResource(R.string.a11y_open_drawer_hint)
@@ -1871,11 +1877,13 @@ data class WidgetSheetFor(val tile: ConsentUi.Tile?, val live: ConsentUi.Live?) 
  */
 internal fun gridTraversalIndex(x: Int, y: Int, columns: Int): Float = (y * columns + x).toFloat()
 
-/** #429: chrome traversal groups. Top bar first, then the pager, page dots, then the dock last. */
+/** #429: chrome traversal groups. Top bar first, then the pager, page dots, then the dock; #481: then the snackbars. */
 internal const val HOME_TOP_BAR_TRAVERSAL = 0f
 internal const val HOME_PAGER_TRAVERSAL = 1f
 internal const val HOME_PAGE_DOTS_TRAVERSAL = 1.5f
 internal const val HOME_DOCK_TRAVERSAL = 2f
+/** #481: the snackbars (the Undo snackbar's message, Undo and ×) right after the dock, as in the Tab order. */
+internal const val HOME_SNACKBAR_TRAVERSAL = 3f
 
 /** Marks a home chrome region as one TalkBack traversal group at [index]. */
 internal fun Modifier.homeTraversalGroup(index: Float): Modifier = this.semantics {
