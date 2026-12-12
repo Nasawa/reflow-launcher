@@ -43,6 +43,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
@@ -270,13 +271,28 @@ fun HomeScreen(vm: HomeViewModel) {
             homeTab.snackLeaveTo(homeTab.top)
         }
     }
-    // #469: the permissions banner's `×` was pressed with keyboard focus on it: the banner is gone, focus goes on to the page.
+    // #469 / #491: the permissions banner's dismiss button was used and the banner is gone. Keyboard focus was on the banner:
+    // it goes on to the page. Focus was elsewhere: it stays there, even if the touch on the button took it. Each handoff clears
+    // its flag first, so a banner that comes back and leaves again does not move focus.
     LaunchedEffect(homeTab.bannerShown) {
-        if (!homeTab.bannerShown && homeTab.bannerHeldFocus) {
-            homeTab.bannerHeldFocus = false
-            withFrameNanos { }
-            homeTab.bannerLeaveTo()
+        if (homeTab.bannerShown) return@LaunchedEffect
+        val to = when {
+            homeTab.bannerHeldFocus -> HomeTab.BannerFocus.PAGE
+            homeTab.bannerKeepFocus -> HomeTab.BannerFocus.KEEP
+            else -> return@LaunchedEffect
         }
+        homeTab.bannerHeldFocus = false
+        homeTab.bannerKeepFocus = false
+        withFrameNanos { }
+        homeTab.bannerFocusTo(to)
+    }
+    // #491 (the #488 nit): the review list opened from the banner's Review button closes (Back or the arrow): focus goes to the
+    // page (same stop as dismissing), or stays where it was when the touch was on Review with focus elsewhere. Not Apps.
+    LaunchedEffect(reviewOpen) {
+        if (reviewOpen) return@LaunchedEffect
+        val to = homeTab.reviewReturn.takeIf { it != HomeTab.BannerFocus.NONE } ?: return@LaunchedEffect
+        homeTab.reviewReturn = HomeTab.BannerFocus.NONE
+        repeat(FOCUS_RESTORE_FRAMES) { withFrameNanos { }; homeTab.bannerFocusTo(to) }
     }
     var focusReturn by remember { mutableStateOf<FocusReturn?>(null) }
     var focusWasOpen by remember { mutableStateOf(false) }
@@ -800,8 +816,8 @@ fun HomeScreen(vm: HomeViewModel) {
                     if (ui.load.conflict) ConflictBanner(ui.load.pendingEdits, onUseFile = vm.store::useFile, onKeepMine = vm.store::keepMine)
                     // B9 is the lowest-priority notice: only when no other banner is up. `×` collapses it to the chip.
                     // #469: Review and × are Tab stops (HomeTab); × pressed from the keyboard hands focus on to the page.
-                    if (b9) B9Banner(reviewCount, onReview = { b9DismissedAt = reviewCount; reviewOpen = true },
-                        onDismiss = { homeTab.bannerHeldFocus = homeTab.bannerHasFocus(); b9DismissedAt = reviewCount }, tab = homeTab)
+                    if (b9) B9Banner(reviewCount, onReview = { homeTab.bannerReviewOpened(); b9DismissedAt = reviewCount; reviewOpen = true },
+                        onDismiss = { homeTab.bannerDismissed(); b9DismissedAt = reviewCount }, tab = homeTab)
                     ui.load.issue?.let { IssueBanner(it, ui.load.reconnectable, kept = BannerNotes.keptTemps(it, keptTemps), locate = vm.store.engine::locateErrors, onReconnect = { moving = false; pickFolder.launch(null) }, onCreate = vm.store::createFromCurrentLayout, onUseAppStorage = { vm.store.useAppStorage() }, onRetry = vm.store::retrySave) }
                 }
                 pages.getOrNull(pager.currentPage).let { p ->
@@ -826,7 +842,7 @@ fun HomeScreen(vm: HomeViewModel) {
                             // #459 / #443: the first `{page}` button is the PAGE stop when there is no page label.
                             // #461: its previous is `⋮`/`Done`, so a rail (head after the pager) still Shift+Tabs to the head.
                             pageFocus = Modifier.focusProperties { previous = homeTab.beforePage() }
-                                .focusRequester(homeTab.pageLabel).semanticsId(homeTab.holder(HomeTab.PAGE)),
+                                .focusRequester(homeTab.pageLabel).onFocusChanged { homeTab.noteFocus(homeTab.pageLabel, it.isFocused) }.semanticsId(homeTab.holder(HomeTab.PAGE)),
                             onFit = { titleFit = it }) { pageList = true }
                     } else {
                         LaunchedEffect(Unit) { titleFit = null }

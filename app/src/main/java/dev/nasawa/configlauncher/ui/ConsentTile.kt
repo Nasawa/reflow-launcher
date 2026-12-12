@@ -138,7 +138,7 @@ fun ConsentTile(tile: ConsentUi.Tile, onReview: () -> Unit, modifier: Modifier =
         // #469 (Pragma): a bounded white ripple clipped to the 12 dp frame, inside the 2 dp outer padding so it stays inside the
         // dashed outline. Its own layer under the content: the focus ring and the dashed outline are drawn outside the clip.
         Box(Modifier.matchParentSize().clip(ConsentTileShape).indication(pressSource, pressIndication))
-        Box(Modifier.fillMaxSize().padding(6.dp), contentAlignment = Alignment.Center) { ConsentTileContent(tile, title, reason) }
+        ConsentTileContent(tile, title, reason)
     }
 }
 
@@ -148,16 +148,54 @@ internal val ConsentTileShape = RoundedCornerShape(12.dp)
 /** #469: the pressed state of a consent tile: white (the tile frame is always translucent white over the wallpaper), bounded to the tile. */
 internal fun consentRipple() = ripple(bounded = true, color = Color.White)
 
+/**
+ * #492 item 6b (Pragma, ux.md section 17.3): the tile's content fits the height it is given. The inner height is the tile's
+ * height inside its 6 dp padding.
+ *  - [CONSENT_STACKED_MIN] or more: the stacked column (24 dp shield, title except 1x1 and 2x1, reason except 1x1).
+ *  - Short but at least [CONSENT_ROW_MIN], two cells wide or more (a landscape 2x1 or 3x1): one centred row, an 18 dp shield, a
+ *    6 dp gap and one ellipsised line (the reason alone at 2x1; title, a dot and the reason from 3 wide), vertical padding 4 dp.
+ *  - Anything shorter, or one cell wide: the shield alone. TalkBack and the long-press sheet still say it all.
+ */
+internal enum class ConsentFit { Stacked, Row, ShieldOnly }
+
+internal val CONSENT_STACKED_MIN = 56.dp
+internal val CONSENT_ROW_MIN = 36.dp
+
+internal fun consentFit(innerHeight: androidx.compose.ui.unit.Dp, widthCells: Int): ConsentFit = when {
+    innerHeight >= CONSENT_STACKED_MIN -> ConsentFit.Stacked
+    innerHeight >= CONSENT_ROW_MIN && widthCells >= 2 -> ConsentFit.Row
+    else -> ConsentFit.ShieldOnly
+}
+
+/** The single line of the short row: the reason alone up to 2 cells wide, else "title · reason". */
+internal fun consentRowText(title: String?, reason: String, widthCells: Int): String =
+    if (widthCells <= 2 || title == null) reason else title + " · " + reason
+
 @Composable
 private fun ConsentTileContent(tile: ConsentUi.Tile, title: String?, reason: String) {
-    run {
-        val p = tile.placement
-        // #158 (Pragma): security UI must read on any wallpaper: home-label shadow, plus the 60 % scrim with Label backdrop on.
-        val shadowed = androidx.compose.ui.text.TextStyle(shadow = LabelShadow.shadow)
-        Column(LabelBackdrop.modifier(LocalLabelBackdrop.current), horizontalAlignment = Alignment.CenterHorizontally) {
-            Shield(Color.White, shadow = true)
-            if (title != null && !(p.h == 1 && p.w <= 2)) Text(title, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, style = shadowed)
-            if (!(p.w == 1 && p.h == 1)) Text(reason, color = Color(0xB3FFFFFF), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, style = shadowed)
+    val p = tile.placement
+    // #158 (Pragma): security UI must read on any wallpaper: home-label shadow, plus the 60 % scrim with Label backdrop on.
+    val shadowed = androidx.compose.ui.text.TextStyle(shadow = LabelShadow.shadow)
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val inner = maxHeight - 12.dp
+        val fit = consentFit(inner, p.w)
+        Box(Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = if (fit == ConsentFit.Row) 4.dp else 6.dp), contentAlignment = Alignment.Center) {
+            when (fit) {
+                ConsentFit.Stacked -> Column(LabelBackdrop.modifier(LocalLabelBackdrop.current), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Shield(Color.White, shadow = true)
+                    if (title != null && !(p.h == 1 && p.w <= 2)) Text(title, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, style = shadowed)
+                    if (!(p.w == 1 && p.h == 1)) Text(reason, color = Color(0xB3FFFFFF), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, style = shadowed)
+                }
+                ConsentFit.Row -> Row(LabelBackdrop.modifier(LocalLabelBackdrop.current), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                    Shield(Color.White, 18.dp, shadow = true)
+                    Spacer(Modifier.width(6.dp))
+                    Text(consentRowText(title, reason, p.w), color = Color.White, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false), style = shadowed)
+                }
+                ConsentFit.ShieldOnly -> Column(LabelBackdrop.modifier(LocalLabelBackdrop.current), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Shield(Color.White, if (inner >= 24.dp) 24.dp else 18.dp, shadow = true)
+                }
+            }
         }
     }
 }
