@@ -378,18 +378,26 @@ internal fun ElementDropPreview(drag: DragController, pageId: String, ownIds: Se
     if (t.pageId == pageId && t.id !in ownIds && drag.elementDragging == t.id) ElementOutline(t, cellW, cellH, baseX, baseY)
 }
 
-/** #303 §16.7.1: the `Removed "<name>" from home.` snackbar; [job] ends the Undo window (release unless [restored]). */
+/**
+ * #303 §16.7.1: the `Removed "<name>" from home.` snackbar's Undo window. It lasts as long as the snackbar is on screen
+ * (#489: no timer of its own; the snackbar's pausable timeout, ✕, a newer snackbar or home going away end it), and the
+ * binding is released once, unless an Undo succeeded.
+ */
 class ElementSnack(val removed: ElementUndo.Removed, val name: String, val text: String) {
     @Volatile var restored = false; private set
     private var undoing = false
     private var windowOver = false
-    var job: kotlinx.coroutines.Job? = null
+    private var released = false
 
-    /** The window ended (timeout, ✕, gone): true = release now. Not while an Undo waits for its write ([endUndo] does). */
-    @Synchronized fun windowEnded(): Boolean { windowOver = true; return !restored && !undoing }
-    @Synchronized fun beginUndo() { undoing = true }
+    /** True once: release now if nothing keeps the binding (not restored, no Undo waiting for its write, not released before). */
+    private fun claim(): Boolean = (!restored && !undoing && !released).also { if (it) released = true }
+
+    /** The window ended (timeout, ✕, replaced, gone): true = release now. Not while an Undo waits for its write ([endUndo] does). */
+    @Synchronized fun windowEnded(): Boolean { windowOver = true; return claim() }
+    /** Undo was pressed: the snackbar is gone from now on, so the window is over whatever the Undo does ([endUndo] releases if it fails). */
+    @Synchronized fun beginUndo() { undoing = true; windowOver = true }
     /** The Undo finished ([ok] = restored). True = the window already ended meanwhile, so release now. */
-    @Synchronized fun endUndo(ok: Boolean): Boolean { undoing = false; if (ok) restored = true; return !restored && windowOver }
+    @Synchronized fun endUndo(ok: Boolean): Boolean { undoing = false; if (ok) restored = true; return windowOver && claim() }
 
     companion object {
         const val BASE_MS = 10_000L
@@ -426,6 +434,10 @@ internal fun ElementUndoSnackbar(u: ElementSnack, windowMs: Long, onUndo: () -> 
         })
     }
 }
+
+/** #489 test hook: called with the element id each time an Undo window ends and its held binding is released (once per removal). */
+@androidx.annotation.VisibleForTesting
+internal var elementWindowReleaseSeen: ((String) -> Unit)? = null
 
 /**
  * #449 test hook: when true, the next element Remove is treated as a failed write and changes nothing, so the item
