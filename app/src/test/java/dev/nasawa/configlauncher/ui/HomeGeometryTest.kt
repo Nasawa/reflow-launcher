@@ -146,10 +146,21 @@ class HomeGeometryTest {
         val (wSmall, _) = HomeGeometry.widgetHostSizeDp(2, 2, cellW, cellH, providerMinWDp = 110f)
         assertEquals("visual cap when it is above the provider minimum", 240f, wSmall, 0.01f)
 
-        // No provider minimum (cards, consent tiles, provider not installed): unchanged visual cap.
+        // No provider minimum (cards, provider not installed): unchanged visual cap. (A consent tile has no cap: see consentTileSizeDp.)
         val (wNone, hNone) = HomeGeometry.widgetHostSizeDp(2, 2, cellW, cellH)
         assertEquals(240f, wNone, 0.01f)
         assertEquals(2f * cellH, hNone, 0.01f)
+    }
+
+    /** #498: a consent tile fills its whole span at any pitch; a card or widget host is held to span x 80 x 1.5. */
+    @Test fun aConsentTileFillsItsSpanWhereACardHostIsCapped() {
+        val cellW = 188f // a landscape 2x1 on the A51: two wide cells
+        val cellH = 48f
+        assertEquals(2f * cellW to cellH, HomeGeometry.consentTileSizeDp(2, 1, cellW, cellH))
+        assertEquals(3f * cellW to cellH, HomeGeometry.consentTileSizeDp(3, 1, cellW, cellH))
+        assertEquals("the card cap is still 240 for two cells", 240f, HomeGeometry.widgetHostSizeDp(2, 1, cellW, cellH).first, 0.01f)
+        assertEquals("a phone-sized span is the span either way", 2f * 90f to 2f * 90f, HomeGeometry.consentTileSizeDp(2, 2, 90f, 90f))
+        assertEquals("a zero or negative span counts as one cell", cellW to cellH, HomeGeometry.consentTileSizeDp(0, 0, cellW, cellH))
     }
 
     /**

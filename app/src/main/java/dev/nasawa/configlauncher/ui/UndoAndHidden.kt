@@ -22,7 +22,15 @@ import dev.nasawa.configlauncher.model.LauncherConfig
 import dev.nasawa.configlauncher.model.Profile
 
 /** ux.md §14 R3/R8: snackbar [text] with `Undo`, which queues [undo] as a normal edit (same hash-checked write path). */
-data class UndoSnack(val text: String, val undo: Edit, val label: String) {
+data class UndoSnack(
+    val text: String, val undo: Edit, val label: String,
+    /**
+     * The message is a polite live region (the default). #492 item 4: false for a removal from the keyboard's item sheet with TalkBack
+     * on, which says the line itself once the sheet's window and the focus move are done ([HomeScreen]'s removeItem): the live
+     * region fired while the sheet was still closing and its announcement was lost to the window and focus changes.
+     */
+    val live: Boolean = true,
+) {
     companion object { const val DURATION_MS = 10_000L }   // the §18.2 Undo window
 }
 
@@ -32,7 +40,7 @@ internal fun UndoSnackbar(u: UndoSnack, onUndo: () -> Unit, onDismiss: () -> Uni
     val focus = UndoSnackTimeout(tab, u, UndoSnack.DURATION_MS, onDismiss)
     Snackbar(
         // TalkBack reads the same text (R3).
-        Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite }.undoSnackContainer(),
+        Modifier.padding(8.dp).then(if (u.live) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier).undoSnackContainer(),
         action = { TextButton(onUndo, focus.button(tab, undo = true), colors = snackbarActionColors()) { Text(stringResource(R.string.merge_undo)) } },
         dismissAction = { TextButton(onDismiss, focus.button(tab, undo = false), colors = snackbarActionColors()) { Text("✕") } },
     ) { Text(u.text, Modifier.testTag(UNDO_SNACK_TAG)) }

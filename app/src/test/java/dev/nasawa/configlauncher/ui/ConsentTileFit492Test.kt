@@ -63,13 +63,23 @@ class ConsentTileFit492Test {
     private fun texts(s: String) = rule.onAllNodesWithText(s, useUnmergedTree = true).fetchSemanticsNodes()
     private val reason = "Needs your OK"
 
-    @Test fun theBoundariesAre36And56DpOfInnerHeight() {
-        assertEquals(ConsentFit.ShieldOnly, consentFit(35.9.dp, 2))
-        assertEquals(ConsentFit.Row, consentFit(36.dp, 2))
-        assertEquals(ConsentFit.Row, consentFit(55.9.dp, 3))
-        assertEquals(ConsentFit.Stacked, consentFit(56.dp, 2))
-        assertEquals("one cell wide never gets the row", ConsentFit.ShieldOnly, consentFit(40.dp, 1))
-        assertEquals("tall is stacked at any width", ConsentFit.Stacked, consentFit(80.dp, 1))
+    /** #498: the heights are the tile's inside its 2 dp frame padding; the row is measured inside its own 4 dp, the column inside 6 dp. */
+    @Test fun theBoundariesAre36DpInside4DpAnd56DpInside6DpWithAHalfDpTolerance() {
+        assertEquals("44 dp is 36 inside 4 dp: the row, at the boundary", ConsentFit.Row, consentFit(44.dp, 2))
+        assertEquals("a hair under, inside the tolerance", ConsentFit.Row, consentFit(43.6.dp, 2))
+        assertEquals("43.4 dp is 35.4 inside 4 dp", ConsentFit.ShieldOnly, consentFit(43.4.dp, 2))
+        assertEquals(ConsentFit.Row, consentFit(67.4.dp, 3))
+        assertEquals("68 dp is 56 inside 6 dp: stacked, at the boundary", ConsentFit.Stacked, consentFit(68.dp, 2))
+        assertEquals("a hair under, inside the tolerance", ConsentFit.Stacked, consentFit(67.6.dp, 2))
+        assertEquals("one cell wide never gets the row", ConsentFit.ShieldOnly, consentFit(50.dp, 1))
+        assertEquals("tall is stacked at any width", ConsentFit.Stacked, consentFit(92.dp, 1))
+    }
+
+    @Test fun aFortyEightDpTileIsTheRowAndFortySevenIsNot() {
+        // The tile node is its host less 2 dp frame padding either side: 48 dp (the A51's landscape 2x1) is 44 dp here.
+        assertEquals(ConsentFit.Row, consentFit(48.dp - 4.dp, 2))
+        assertEquals(ConsentFit.Row, consentFit(47.6.dp - 4.dp, 2))
+        assertEquals(ConsentFit.ShieldOnly, consentFit(47.dp - 4.dp, 2))
     }
 
     @Test fun theRowTextIsTheReasonAloneAtTwoWideAndTitleDotReasonFromThree() {
@@ -110,6 +120,38 @@ class ConsentTileFit492Test {
         val node = rule.onAllNodesWithText("A very long widget name that cannot fit here \u00b7 " + reason, useUnmergedTree = true).fetchSemanticsNodes().single()
         assertEquals("one line even when it does not fit", 1, lines(node))
         assertTrue("and it was cut", out(node))
+    }
+
+    /** #498: the A51's landscape cells are 48 dp tall (126 px at 2.625); the tile showed only the shield (inside 6 dp it was 32 dp). */
+    @Test fun aFortyEightDpTwoByOneTileIsTheRowWithTheReason() {
+        show(2, 1, 160, 48)
+        assertEquals("the reason is shown", 1, texts(reason).size)
+        assertEquals("the title is not", 0, texts("Gallery").size)
+        val node = texts(reason).single()
+        assertEquals(1, lines(node))
+        val tile = rule.onNodeWithTag("tile").fetchSemanticsNode().boundsInRoot
+        assertTrue("inside the tile vertically", node.boundsInRoot.top >= tile.top && node.boundsInRoot.bottom <= tile.bottom)
+    }
+
+    @Test fun aFortyEightDpThreeByOneTileIsTheRowWithTitleDotReason() {
+        show(3, 1, 240, 48)
+        assertEquals(1, texts("Gallery \u00b7 " + reason).size)
+        assertEquals(1, lines(texts("Gallery \u00b7 " + reason).single()))
+    }
+
+    @Test fun theA51sRealPixelsGiveTheRowToo() {
+        // 126 px at 2.625 px per dp is 48 dp, and the tile's own 2 dp padding is rounded to whole pixels.
+        rule.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(2.625f)) {
+                MaterialTheme {
+                    Box(Modifier.size(with(androidx.compose.ui.platform.LocalDensity.current) { 420.toDp() }, with(androidx.compose.ui.platform.LocalDensity.current) { 126.toDp() })) {
+                        ConsentTile(tile(2, 1), onReview = {}, modifier = Modifier.testTag("tile"))
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        assertEquals("the reason is shown at 126 px", 1, texts(reason).size)
     }
 
     @Test fun veryShortTilesShowOnlyTheShield() {
