@@ -94,7 +94,7 @@ reserved. This path is already shipped and tested.
 
 ### 2.5 Device-local state
 `filesDir/widgets/bindings.json`: `elementId → {appWidgetId, provider, profile, state}`, kept like `ConsentStore`
-(temp + rename, GC after a stable good load, held during the Remove-Undo window per ux §16.7.1). A provider change in
+(temp + rename, GC after a stable good load, held while the Remove-Undo snackbar is on screen per ux §16.7.1, #494). A provider change in
 the file → delete the old ID → `needsSetup`. The `AppWidgetHost` is **app-scoped** (in `ConfigLauncherApp`), so
 activity recreation on rotate, fold or resize (no `configChanges`, `AndroidManifest.xml:19-21`) rebuilds views, not
 bindings. Add `widgets/` to both exclusions in `data_extraction_rules.xml`: a widget ID is meaningless on another
