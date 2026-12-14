@@ -152,6 +152,22 @@ class ElementUndoTest {
         assertTrue(plain.windowEnded())
     }
 
+    @Test fun snackWindowReleasesOnceAndHasNoClockOfItsOwn_489() {
+        fun snack() = ElementSnack(ElementUndo.Removed("w-a", kotlinx.serialization.json.JsonObject(emptyMap()), 0), "A", "t")
+        // Whatever ends the window (timeout, ✕, a newer snackbar, home leaving) can arrive more than once: one release.
+        val s = snack()
+        assertTrue(s.windowEnded()); assertFalse(s.windowEnded()); assertFalse(s.endUndo(ok = false))
+        // Undo pressed: the snackbar is gone, so the window is over; a failed Undo (back / no room) releases once, a kept one never.
+        val failed = snack(); failed.beginUndo()
+        assertFalse("not while the Undo writes", failed.windowEnded())
+        assertTrue(failed.endUndo(ok = false)); assertFalse(failed.windowEnded())
+        val kept = snack(); kept.beginUndo()
+        assertFalse(kept.endUndo(ok = true)); assertFalse(kept.windowEnded())
+        // A window ended before an Undo that then succeeds (the Undo was already writing): kept, never released.
+        val late = snack(); late.beginUndo(); late.windowEnded()
+        assertFalse(late.endUndo(ok = true))
+    }
+
     @Test fun talkBackActionsFollowTheTable() {
         assertEquals(listOf(ElementAction.RESIZE, ElementAction.MOVE_TO, ElementAction.REMOVE), ElementActionList.of(ElementKind.APP_WIDGET))
         assertEquals(listOf(ElementAction.RESIZE, ElementAction.MOVE_TO, ElementAction.REMOVE), ElementActionList.of(ElementKind.LIVE_CARD))
