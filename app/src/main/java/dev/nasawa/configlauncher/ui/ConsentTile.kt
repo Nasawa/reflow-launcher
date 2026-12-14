@@ -150,9 +150,9 @@ internal fun consentRipple() = ripple(bounded = true, color = Color.White)
 
 /**
  * #492 item 6b (Pragma, ux.md section 17.3): the tile's content fits the height it is given. The inner height is the tile's
- * height inside its 6 dp padding.
- *  - [CONSENT_STACKED_MIN] or more: the stacked column (24 dp shield, title except 1x1 and 2x1, reason except 1x1).
- *  - Short but at least [CONSENT_ROW_MIN], two cells wide or more (a landscape 2x1 or 3x1): one centred row, an 18 dp shield, a
+ * height (inside its 2 dp frame padding) less the content padding of the layout in question ([consentFit]).
+ *  - [CONSENT_STACKED_MIN] or more inside 6 dp: the stacked column (24 dp shield, title except 1x1 and 2x1, reason except 1x1).
+ *  - Short but at least [CONSENT_ROW_MIN] inside the row's own 4 dp, two cells wide or more (a landscape 2x1 or 3x1): one centred row, an 18 dp shield, a
  *    6 dp gap and one ellipsised line (the reason alone at 2x1; title, a dot and the reason from 3 wide), vertical padding 4 dp.
  *  - Anything shorter, or one cell wide: the shield alone. TalkBack and the long-press sheet still say it all.
  */
@@ -160,10 +160,21 @@ internal enum class ConsentFit { Stacked, Row, ShieldOnly }
 
 internal val CONSENT_STACKED_MIN = 56.dp
 internal val CONSENT_ROW_MIN = 36.dp
+/** #498: a pixel-rounded tile a hair short of its dp height (the A51's 48 dp 2x1 is 126 px) must not fall to the next fit. */
+internal val CONSENT_FIT_TOLERANCE = 0.5.dp
+/** The tile's content padding above and below: 6 dp for the stacked column and the shield, 4 dp for the row. */
+internal val CONSENT_PAD = 6.dp
+internal val CONSENT_ROW_PAD = 4.dp
 
-internal fun consentFit(innerHeight: androidx.compose.ui.unit.Dp, widthCells: Int): ConsentFit = when {
-    innerHeight >= CONSENT_STACKED_MIN -> ConsentFit.Stacked
-    innerHeight >= CONSENT_ROW_MIN && widthCells >= 2 -> ConsentFit.Row
+/**
+ * [tileHeight] is the tile's height inside its 2 dp frame padding. Each fit is measured inside its own content padding, so the
+ * row's 4 dp (not the column's 6 dp) is what its 36 dp is measured inside: a 48 dp tile (2 dp frame padding either side) is 36 dp inside its 4 dp, and gets
+ * the row (#498; the A51's landscape 2x1 measured 32 dp inside 6 dp and fell to the shield). Both limits are inclusive, with a
+ * half-dp tolerance.
+ */
+internal fun consentFit(tileHeight: androidx.compose.ui.unit.Dp, widthCells: Int): ConsentFit = when {
+    tileHeight - CONSENT_PAD * 2 >= CONSENT_STACKED_MIN - CONSENT_FIT_TOLERANCE -> ConsentFit.Stacked
+    tileHeight - CONSENT_ROW_PAD * 2 >= CONSENT_ROW_MIN - CONSENT_FIT_TOLERANCE && widthCells >= 2 -> ConsentFit.Row
     else -> ConsentFit.ShieldOnly
 }
 
@@ -177,9 +188,10 @@ private fun ConsentTileContent(tile: ConsentUi.Tile, title: String?, reason: Str
     // #158 (Pragma): security UI must read on any wallpaper: home-label shadow, plus the 60 % scrim with Label backdrop on.
     val shadowed = androidx.compose.ui.text.TextStyle(shadow = LabelShadow.shadow)
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val inner = maxHeight - 12.dp
-        val fit = consentFit(inner, p.w)
-        Box(Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = if (fit == ConsentFit.Row) 4.dp else 6.dp), contentAlignment = Alignment.Center) {
+        // maxHeight is the tile inside its 2 dp frame padding (#498: the fit is asked of that height, see [consentFit]).
+        val inner = maxHeight - CONSENT_PAD * 2
+        val fit = consentFit(maxHeight, p.w)
+        Box(Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = if (fit == ConsentFit.Row) CONSENT_ROW_PAD else CONSENT_PAD), contentAlignment = Alignment.Center) {
             when (fit) {
                 ConsentFit.Stacked -> Column(LabelBackdrop.modifier(LocalLabelBackdrop.current), horizontalAlignment = Alignment.CenterHorizontally) {
                     Shield(Color.White, shadow = true)

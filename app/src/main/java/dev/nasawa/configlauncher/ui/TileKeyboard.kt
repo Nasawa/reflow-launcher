@@ -157,6 +157,13 @@ internal class HomeTab {
     var bannerShown by androidx.compose.runtime.mutableStateOf(false)
     private var reviewFocused = false
     private var dismissFocused = false
+    /** #497: a banner button gained or lost keyboard focus ([noteFocus] does the same for every stop outside the banner). */
+    fun noteBannerFocus(review: Boolean, focused: Boolean) {
+        val was = bannerHasFocus()
+        if (review) reviewFocused = focused else dismissFocused = focused
+        if (focused) lost = null
+        else if (was && nothingFocused()) lost = LostFocus(null, downs)
+    }
     /** The dismiss button was pressed with keyboard focus on the banner: focus goes on to the page once the banner is gone. */
     var bannerHeldFocus by androidx.compose.runtime.mutableStateOf(false)
     /** #491: the dismiss button was pressed with focus elsewhere (a dock icon, a tile): focus stays on that stop once the banner is gone. */
@@ -164,22 +171,45 @@ internal class HomeTab {
     /** Keyboard focus is on one of the banner's buttons right now. */
     fun bannerHasFocus() = reviewFocused || dismissFocused
     /** The banner left the screen (its composable left the composition). */
-    fun bannerLeft() { bannerShown = false; reviewFocused = false; dismissFocused = false; bannerPressEnded() }
+    fun bannerLeft() { bannerShown = false; reviewFocused = false; dismissFocused = false; if (lost?.stop == null) lost = null; bannerPressEnded() }
 
     /**
      * #491: the stop outside the banner that has keyboard focus right now (a grid stop, a dock item, the top bar's first button
      * or the page label), noted by [noteFocus]. A touch on a banner button saves it as the finger goes down, so a touch that costs
      * the keyboard its focus can give it back.
      */
-    private var lastFocus: FocusRequester? = null
-    fun noteFocus(r: FocusRequester, focused: Boolean) { if (focused) lastFocus = r else if (lastFocus === r) lastFocus = null }
+    private val focusedStops = LinkedHashSet<FocusRequester>()
+    private fun current(): FocusRequester? = focusedStops.lastOrNull()
+    private fun nothingFocused() = focusedStops.isEmpty() && !bannerHasFocus()
+
+    /**
+     * #497: the last stop to lose keyboard focus, when that left nothing focused, and how many touches had started by then
+     * ([downs]); [stop] is null when it was a banner button. On the A51 a finger going down costs the focused stop its focus
+     * BEFORE the first pointer event reaches the banner button, so [bannerPressed] finds nothing focused and has to look at what
+     * was lost a moment ago. It only counts while no touch has started since: a touch somewhere else that dropped focus earlier
+     * is a touch with nothing focused, and a banner touch after it moves nothing.
+     */
+    private class LostFocus(val stop: FocusRequester?, val atDown: Int)
+    private var lost: LostFocus? = null
+    private var downs = 0
+    /** A finger went down somewhere on the home screen (counted after the banner's own button has seen it, see [countTouches]). */
+    fun touchStarted() { downs++ }
+
+    fun noteFocus(r: FocusRequester, focused: Boolean) {
+        if (focused) { focusedStops.remove(r); focusedStops.add(r); lost = null }
+        else if (focusedStops.remove(r) && nothingFocused()) lost = LostFocus(r, downs)
+    }
     private var pressInside = false
     private var pressSaved: FocusRequester? = null
 
-    /** Finger down on a banner button: was focus on the banner, and if not, which stop had it. */
+    /**
+     * Finger down on a banner button: was focus on the banner, and if not, which stop had it. Focus lost by this very touch counts
+     * as held ([lost]); the banner is the only "inside".
+     */
     fun bannerPressed() {
-        pressInside = bannerHasFocus()
-        pressSaved = if (pressInside) null else lastFocus
+        val fresh = lost?.takeIf { it.atDown == downs }
+        pressInside = bannerHasFocus() || (focusedStops.isEmpty() && fresh != null && fresh.stop == null)
+        pressSaved = if (pressInside) null else current() ?: fresh?.stop
     }
 
     /** The touch that started in [bannerPressed] is over (after its click, if it was one): nothing is left over for a later click. */
@@ -321,6 +351,9 @@ internal class HomeTab {
         /** Test hook (#491): where focus was sent after a banner button was used: page, keep, or either marked (not focused). */
         internal var bannerFocusSeen: ((String) -> Unit)? = null
 
+        /** Test hook (#497): the home screen's focus manager, so a test can take focus away from every stop the way the A51's touch does. */
+        internal var focusManagerSeen: ((androidx.compose.ui.focus.FocusManager) -> Unit)? = null
+
         /** Test hook (#479): the stop key of a widget whose views just had focus cleared by [releaseHostFocus]. */
         internal var hostFocusReleased: ((String) -> Unit)? = null
 
@@ -346,27 +379,61 @@ internal class HomeTab {
      */
     fun headLastStop(): Modifier =
         Modifier.focusProperties { next = if (bannerShown) bannerReview else intoPage() }.focusRequester(headLast)
+            .onFocusChanged { noteFocus(headLast, it.isFocused) }
 
     /** #469: the banner's `Review` button: after the top bar, before `×`. */
     fun bannerReviewStop(): Modifier = Modifier.bannerTouch(this).focusProperties { next = bannerDismiss; previous = headLast }
-        .focusRequester(bannerReview).onFocusChanged { reviewFocused = it.isFocused }
+        .focusRequester(bannerReview).onFocusChanged { noteBannerFocus(review = true, focused = it.isFocused) }
 
     /** #469: the banner's `×`: after `Review`, before the page. */
     fun bannerDismissStop(): Modifier = Modifier.bannerTouch(this).focusProperties { next = intoPage(); previous = bannerReview }
-        .focusRequester(bannerDismiss).onFocusChanged { dismissFocused = it.isFocused }
+        .focusRequester(bannerDismiss).onFocusChanged { noteBannerFocus(review = false, focused = it.isFocused) }
 
     /** #469: `×` took the banner away with focus on it: focus goes to the stop that followed it. */
     fun bannerLeaveTo(): Boolean = runCatching { intoPage().requestFocus(FocusDirection.Next) }.getOrDefault(false)
 
-    /** #491: sends focus where [BannerFocus] says once a banner button is done; reported to the test hook. */
-    fun bannerFocusTo(to: BannerFocus): Boolean {
-        val ok = when (to) { BannerFocus.PAGE -> bannerLeaveTo(); BannerFocus.KEEP -> bannerKeep(); BannerFocus.NONE -> return false }
-        val name = if (to == BannerFocus.PAGE) "page" else "keep"
-        bannerFocusSeen?.invoke(if (ok) name else "$name (not focused)")
-        return ok
+    /**
+     * #491 / #497: one try at sending focus where [BannerFocus] says once a banner button is done. [fallback] lets a failed
+     * [BannerFocus.KEEP] (its stop is gone) end on the page, and a failed page end on the top bar's first button: never nothing.
+     * Returns the name of where it landed, or null when no request took.
+     */
+    fun bannerFocusTo(to: BannerFocus, fallback: Boolean = false): String? = when (to) {
+        BannerFocus.NONE -> null
+        BannerFocus.PAGE -> when {
+            bannerLeaveTo() -> "page"
+            fallback && runCatching { top.requestFocus() }.getOrDefault(false) -> "page (top)"
+            else -> null
+        }
+        BannerFocus.KEEP -> when {
+            bannerKeep() -> "keep"
+            fallback && bannerFocusTo(BannerFocus.PAGE, true) != null -> "keep (page)"
+            else -> null
+        }
+    }
+
+    /**
+     * #497: [bannerFocusTo] every frame until it takes (the banner's row, the page label's chip row or the kept stop may not be
+     * attached a frame after the banner left), allowing the fallbacks for the last two tries. The result goes to the test hook once.
+     */
+    suspend fun bannerHandOff(to: BannerFocus, persist: Boolean = false) {
+        if (to == BannerFocus.NONE) return
+        var told = false
+        repeat(FOCUS_RESTORE_FRAMES) { i ->
+            // The touch put the window in touch mode, where a focusable cannot take focus; the focus being given back is the keyboard's.
+            toKeyboardMode()
+            val landed = bannerFocusTo(to, fallback = i >= FOCUS_RESTORE_FRAMES - 2)
+            if (landed != null && !told) { told = true; bannerFocusSeen?.invoke(landed) }
+            // Persist: a window that closes moves focus itself a frame or two later, so go on asking each frame (#491).
+            if (landed != null && !persist) return
+            androidx.compose.runtime.withFrameNanos { }
+        }
+        if (!told) bannerFocusSeen?.invoke((if (to == BannerFocus.PAGE) "page" else "keep") + " (not focused)")
     }
 
     /** #491: [bannerActed] came out [BannerFocus.KEEP]: the stop that had focus when the finger went down gets it back. */
+    internal fun keptStop(): FocusRequester? = kept
+    /** #497: puts input back in keyboard mode, in which a stop can take focus again (set by the home screen from its input mode manager). */
+    var toKeyboardMode: () -> Unit = {}
     fun bannerKeep(): Boolean = kept?.let { r -> runCatching { r.requestFocus() }.getOrDefault(false) } ?: false
     fun unregister(pageId: String, chain: TabChain) { if (pages[pageId] === chain) pages.remove(pageId) }
 
@@ -436,6 +503,19 @@ internal fun Modifier.bannerTouch(tab: HomeTab): Modifier = this.pointerInput(ta
         // The click is delivered after that pass, so the state is cleared a frame later (a press dragged off the button never clicks).
         withFrameNanos { }
         tab.bannerPressEnded()
+    }
+}
+
+/**
+ * #497: counts every finger-down on the home screen for [HomeTab.touchStarted], in the Final pass (after every button under it,
+ * the banner's included, has seen the event), without consuming anything.
+ */
+internal fun Modifier.countTouches(tab: HomeTab): Modifier = this.pointerInput(tab) {
+    awaitPointerEventScope {
+        while (true) {
+            val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final)
+            if (e.changes.any { it.pressed && !it.previousPressed }) tab.touchStarted()
+        }
     }
 }
 

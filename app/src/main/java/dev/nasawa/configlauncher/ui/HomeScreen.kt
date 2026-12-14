@@ -261,6 +261,8 @@ fun HomeScreen(vm: HomeViewModel) {
     fun bidi(@androidx.annotation.StringRes id: Int, vararg args: Any) = ResourceLocale.stringBidi(ctx, id, rtl, *args)
     // #440: Tab order links the page's stops (icons, cards) in TalkBack's order and then the dock.
     val homeTab = remember { HomeTab() }
+    val homeFocusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    androidx.compose.runtime.SideEffect { HomeTab.focusManagerSeen?.invoke(homeFocusManager) }
     // #448: focus that was on the Undo snackbar when it left (dismissed or timed out, not undone) goes on to Apps.
     // This lives here, not in the snackbar: an effect inside the snackbar is cancelled when the snackbar leaves, so it
     // never ran, and the platform's own focus search picked the next focusable (Grace saw More options on a device).
@@ -284,7 +286,7 @@ fun HomeScreen(vm: HomeViewModel) {
         homeTab.bannerHeldFocus = false
         homeTab.bannerKeepFocus = false
         withFrameNanos { }
-        homeTab.bannerFocusTo(to)
+        homeTab.bannerHandOff(to)
     }
     // #491 (the #488 nit): the review list opened from the banner's Review button closes (Back or the arrow): focus goes to the
     // page (same stop as dismissing), or stays where it was when the touch was on Review with focus elsewhere. Not Apps.
@@ -292,11 +294,13 @@ fun HomeScreen(vm: HomeViewModel) {
         if (reviewOpen) return@LaunchedEffect
         val to = homeTab.reviewReturn.takeIf { it != HomeTab.BannerFocus.NONE } ?: return@LaunchedEffect
         homeTab.reviewReturn = HomeTab.BannerFocus.NONE
-        repeat(FOCUS_RESTORE_FRAMES) { withFrameNanos { }; homeTab.bannerFocusTo(to) }
+        withFrameNanos { }
+        homeTab.bannerHandOff(to, persist = true)
     }
     var focusReturn by remember { mutableStateOf<FocusReturn?>(null) }
     var focusWasOpen by remember { mutableStateOf(false) }
     val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
+    homeTab.toKeyboardMode = { inputMode.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard) }
     val restoreFocusTo: suspend (FocusReturn) -> Unit = { fr ->
         val am = ctx.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager
         homeTab.restoreFocus(fr, accessibility = am.isEnabled, inputFocus = am.isEnabled || inputMode.inputMode == androidx.compose.ui.input.InputMode.Keyboard)
@@ -344,7 +348,12 @@ fun HomeScreen(vm: HomeViewModel) {
     // §14 R3: a folder goes with one write and an Undo snackbar, no confirm dialog (sheet and TalkBack action alike).
     // #445: an icon gets the same `Removed "…" from home.` and Undo as a folder or a card (existing strings).
     // #443: focus goes to the next stop on the page once the icon is gone (see [FocusReturn.order]).
-    val removeItem = { r: ResolvedItem ->
+    val homeView = androidx.compose.ui.platform.LocalView.current
+    // #492 item 4: [fromSheet] is the item sheet's Remove (the keyboard's, or a long-press's). With TalkBack on, the snackbar's live region
+    // fires while the sheet's window is still closing and focus is moving, and TalkBack drops it (Claw: 3 of 3 silent on the A51). So
+    // that line is not a live region there: it is said once, here, after the sheet's window has gone and focus has landed. The
+    // TalkBack action and a touch (no sheet) keep the live region and say nothing else, as for a card (#457).
+    fun removeItem(r: ResolvedItem, fromSheet: Boolean = false) {
         // #449: a dock item is a focus-return stop too (`d:<id>`): next dock item, else previous, else the #447 fallbacks.
         val dockKey = HomeTab.DOCK + r.item.id
         val key = if (ui.layout.dock.any { it.item.id == r.item.id }) dockKey else "i:" + r.item.id
@@ -352,8 +361,20 @@ fun HomeScreen(vm: HomeViewModel) {
         val undo = Edits.undoRemove(vm.store.shownConfig(), r.item.id)
         vm.store.edit(Edit.Remove(r.item.id))
         val name = Labels.clean(r.title)
-        if (undo != null) undoSnack = UndoSnack(bidi(if (r.item is FolderItem) R.string.removed_folder else R.string.removed_element, name), undo, name)
-        if (back != null) scope.launch { restoreFocusTo(back) }
+        val text = bidi(if (r.item is FolderItem) R.string.removed_folder else R.string.removed_element, name)
+        val speak = fromSheet && undo != null && (ctx.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager).isEnabled
+        val snack = undo?.let { UndoSnack(text, it, name, live = !speak) }
+        if (snack != null) undoSnack = snack
+        if (back != null || speak) scope.launch {
+            if (back != null) restoreFocusTo(back)
+            if (speak) {
+                // The sheet's window is gone once the launcher has window focus again; then focus has had its frames to land.
+                var waited = 0
+                while (!homeView.hasWindowFocus() && waited++ < GONE_WAIT_FRAMES) withFrameNanos { }
+                repeat(FOCUS_RESTORE_FRAMES) { withFrameNanos { } }
+                if (undoSnack == snack) homeView.announceForAccessibility(text)
+            }
+        }
     }
     // §14 R8: Hide gets an Undo snackbar.
     val hideApp = { pkg: String, label: String ->
@@ -926,7 +947,8 @@ fun HomeScreen(vm: HomeViewModel) {
             } // BoxWithConstraints (page column measure)
             } // HomeBody
 
-            Box(Modifier.fillMaxSize()) {
+            // #497: every finger-down is counted (after the banner's button has seen it), so a stop that lost focus to THIS touch can be told from one that lost it to an earlier one.
+            Box(Modifier.fillMaxSize().countTouches(homeTab)) {
             if (useRail) {
                 Row(rootMod) {
                     HomeBody(
@@ -1109,7 +1131,7 @@ fun HomeScreen(vm: HomeViewModel) {
                         val (pkg, act) = when (val i = r.item) { is AppItem -> i.packageName to (r.app?.activityName ?: i.activity); is ShortcutItem -> i.packageName to null; else -> null to null }
                         if (pkg == null || !vm.apps.appInfo(pkg, act, r.app?.profile ?: Profile.PERSONAL)) toast(res.getString(R.string.open_failed, Labels.clean(r.title)))
                     }
-                    ItemAction.REMOVE -> removeItem(r)
+                    ItemAction.REMOVE -> removeItem(r, fromSheet = true)
                 }
             }, onDismiss = { sheetFor = null })
         }
@@ -1671,11 +1693,12 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
             // §17.8 / L13: host size capped at span × 80 × 1.5 and centred in the span.
             tiles.forEach { t ->
                 val p = t.placement
-                val (hostW, hostH) = HomeGeometry.widgetHostSizeDp(p.w, p.h, cellWDp.value, cellHDp.value)
-                val (offX, offY) = HomeGeometry.widgetHostOffsetDp(p.w, p.h, cellWDp.value, cellHDp.value)
+                // #498: a consent tile draws no card or widget content, so the k <= 1.5 cap (§17.8) does not apply: it fills its cells
+                // (less its own 2 dp frame padding), at any pitch. A landscape 2x1 was capped to 240 dp (630 px on the A51) in the middle of its wider span.
+                val (hostW, hostH) = HomeGeometry.consentTileSizeDp(p.w, p.h, cellWDp.value, cellHDp.value)
                 ConsentTile(
                     t, onReview = { onTile(t) },
-                    modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp)
+                    modifier = Modifier.offset(baseXDp + cellWDp * p.x, baseYDp + cellHDp * p.y).size(hostW.dp, hostH.dp)
                         .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) }
                         .tabStop(stops, "t:" + (t.id ?: "${p.x},${p.y}")).stopId(tab, "t:" + (t.id ?: "${p.x},${p.y}")),
                     onLongPress = { onWidgetLong(WidgetSheetFor(t, null)) },
