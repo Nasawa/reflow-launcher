@@ -100,7 +100,7 @@ class EditKeptTest {
         assertEquals(listOf("kept", "unkept", "kept"), log)
     }
 
-    @Test fun aFailedUndoWriteSetsTheBindingAsideSoARetryAfterAnAgentReAddNeverHandsItOver() = runBlocking {
+    @Test fun aFailedUndoWriteSetsTheBindingAsideSoARetryAfterAnAgentReAddHandsItOverOnlyWhenSettleSeesIt() = runBlocking {
         // Grace (#314 GO): editKept gave the IDs back before the write; the write failed, the agent re-added w-a, and the
         // Retry's merge skipped the Restore with the old ID 55 already back, so the agent's element got it.
         val dir = tmp.newFolder()

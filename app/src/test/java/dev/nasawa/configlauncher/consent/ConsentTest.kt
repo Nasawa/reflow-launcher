@@ -141,17 +141,20 @@ class ConsentTest {
         assertTrue(s.hold("w-1")); assertFalse(s.hold("w-none"))
         s.settle(cfg(doc()))
         assertNull(s.entry("w-1")); assertTrue(s.isAside("w-1"))
-        // The agent re-adds the id meanwhile: a new widget, asks from scratch.
-        assertEquals(State.NeedsApproval, s.state(c))
-        s.settle(c)
-        assertTrue(s.isAside("w-1"))
-        // Undo (after the agent removed theirs again): back as it was, no re-prompt.
-        s.settle(cfg(doc()))
-        s.restore("w-1")
+        // #502 (row 166): the agent re-adds the same card meanwhile: same id, provider, profile and scope, so it gets the approval back.
         s.settle(c)
         assertEquals(State.Allowed, s.state(c))
+        assertFalse(s.isAside("w-1"))
+        // The agent removes theirs again: an ordinary GC, the approval is gone with the card.
+        s.settle(cfg(doc()))
+        assertNull(s.entry("w-1"))
+        // Undo of the first removal finds nothing held any more (the handover ended that hold): the card starts from scratch.
+        s.restore("w-1")
+        s.settle(c)
+        assertEquals(State.NeedsApproval, s.state(c))
+        // Approve it again, as the user would.
+        s.allow("w-1", s.report(c)[0].lines, c); s.alwaysAllow("w-1", "https://x.org")
         assertEquals(before.ceiling, s.entry("w-1")!!.ceiling)
-        assertTrue(s.isAlwaysAllowed("w-1", "https://x.org"))
         // A second remove whose window ends: released (the normal GC).
         s.hold("w-1"); s.settle(cfg(doc())); s.release("w-1")
         assertFalse(s.isAside("w-1"))
@@ -171,26 +174,114 @@ class ConsentTest {
         s.setAside("w-1")                              // the Undo write failed: no settle ran
         assertTrue(s.isAside("w-1")); assertNull(s.entry("w-1"))
         s.settle(c)                                    // the Retry's merge kept the agent's card, not the Restore
-        assertEquals(State.NeedsApproval, s.state(c))
-        assertFalse(s.isAlwaysAllowed("w-1", "https://x.org"))
+        // #502 (row 166): the agent's card is the same card, so it gets the held approval back.
+        assertEquals(State.Allowed, s.state(c))
+        assertTrue(s.isAlwaysAllowed("w-1", "https://x.org"))
         s.setAside("w-none"); s.release("w-1")
-        assertFalse(s.isAside("w-1"))
+        assertEquals("not taken from the re-added card", State.Allowed, s.state(c))
     }
 
-    @Test fun heldApprovalNeverAppliesToACardTheAgentReAdds() {
-        // #314 review: consent counterpart of WidgetBindingsTest.heldBindingNeverAppliesToAnElementTheAgentReAdds.
+    @Test fun heldApprovalGoesBackToTheSameCardTheAgentReAddsAndStaysThroughRelease() {
+        // #502 (Archimedes, row 166): the same card re-added during the window inherits the held approval.
         val s = store()
         val c = cfg(doc(card(caps = open, extra = src)))
         s.allow("w-1", s.report(c)[0].lines, c); s.alwaysAllow("w-1", "https://x.org")
         s.hold("w-1"); s.settle(cfg(doc()))
         s.settle(c)                                   // the agent re-adds w-1 during the window
-        assertEquals(State.NeedsApproval, s.state(c))
-        assertTrue(s.entry("w-1")!!.ceiling.isEmpty())
-        assertFalse(s.isAlwaysAllowed("w-1", "https://x.org"))
+        assertEquals(State.Allowed, s.state(c))
+        assertTrue(s.isAlwaysAllowed("w-1", "https://x.org"))
+        assertFalse(s.isAside("w-1"))
         s.settle(c)
-        assertEquals(State.NeedsApproval, s.state(c))
+        assertEquals(State.Allowed, s.state(c))
+        s.release("w-1")                              // the window ends: the approval is not taken from the card
+        assertEquals(State.Allowed, s.state(c))
+        assertTrue(s.isAlwaysAllowed("w-1", "https://x.org"))
+    }
+
+    private fun netCard(origins: String, secrets: String = "[]") =
+        """{"id":"w-1","type":"card","requires":7,"page":"home","x":0,"y":0,"w":2,"h":2,"title":"Example Co","capabilities":[{"kind":"data.file"},{"kind":"net.fetch","origins":ORIGINS,"secrets":SECRETS}],"layouts":{"2x2":[{"type":"text","text":"hi"}]}}"""
+            .replace("ORIGINS", origins).replace("SECRETS", secrets)
+    private fun appWidgetEl(profile: String? = null) =
+        """{"id":"w-1","type":"appWidget","requires":5,"page":"home","x":0,"y":0,"w":2,"h":2,"content":{"provider":{"package":"com.example","class":".W"}PROFILE}}"""
+            .replace("PROFILE", if (profile != null) ""","profile":"PROFILE2"""".replace("PROFILE2", profile) else "")
+
+    /** Remove the approved [before] element, then the agent re-adds [after] with the same id. */
+    private fun reAdd(before: String, after: String): Pair<ConsentStore, LauncherConfig> {
+        val s = store()
+        val c = cfg(doc(before))
+        s.settle(c)
+        if (s.report(c).isNotEmpty()) s.allow("w-1", s.report(c)[0].lines, c)
+        s.hold("w-1"); s.settle(cfg(doc()))
+        val a = cfg(doc(after))
+        s.settle(a)
+        return s to a
+    }
+
+    @Test fun scopeUnchangedNetCardInheritsTheApproval() {
+        val card = netCard("""["https://ha.example.com","https://api.example.com"]""", """["ha"]""")
+        val (s, a) = reAdd(card, card)
+        assertEquals(State.Allowed, s.state(a)); assertFalse(s.isAside("w-1"))
+    }
+
+    private fun assertFresh(before: String, after: String) {
+        val (s, a) = reAdd(before, after)
+        assertTrue("stays aside", s.isAside("w-1"))
+        assertTrue("fresh consent: no approval carried over", s.entry("w-1")?.ceiling.orEmpty().isEmpty())
         s.release("w-1")
-        assertEquals(State.NeedsApproval, s.state(c))
+        assertTrue(s.entry("w-1")?.ceiling.orEmpty().isEmpty())
+    }
+
+    @Test fun anAddedOriginGetsAFreshConsentTile() = assertFresh(
+        netCard("""["https://ha.example.com"]"""), netCard("""["https://ha.example.com","https://api.example.com"]"""))
+
+    @Test fun aRemovedOriginGetsAFreshConsentTile() = assertFresh(
+        netCard("""["https://ha.example.com","https://api.example.com"]"""), netCard("""["https://ha.example.com"]"""))
+
+    @Test fun anAddedEntityGetsAFreshConsentTile() = assertFresh(
+        netCard("""["https://ha.example.com"]"""), netCard("""["https://ha.example.com"]""", """["ha"]"""))
+
+    @Test fun aRemovedEntityGetsAFreshConsentTile() = assertFresh(
+        netCard("""["https://ha.example.com"]""", """["ha"]"""), netCard("""["https://ha.example.com"]"""))
+
+    @Test fun aChangedOpenUrlOriginGetsAFreshConsentTile() = assertFresh(
+        card(caps = open, extra = src), card(caps = open, extra = """"source":"other.example.com","""))
+
+    @Test fun aReAddedElementOfAnotherTypeGetsAFreshConsentTile() {
+        // A card has no provider; an appWidget with the same id is another type and provider.
+        val (s, _) = reAdd(card(caps = open, extra = src), appWidgetEl())
+        assertTrue(s.isAside("w-1")); assertNull(s.entry("w-1"))
+    }
+
+    @Test fun aSkippedReAddedCardDoesNotInherit() {
+        val (s, _) = reAdd(card(caps = open, extra = src), card(caps = open, extra = src, requires = 9))
+        assertTrue(s.isAside("w-1"))
+    }
+
+    @Test fun aFirstWindowsReleaseDoesNotFreeASecondRemovalsHeldApproval() {
+        // remove -> the agent re-adds the same card (inherits) -> remove again while the first window is open -> the first window ends.
+        val s = store()
+        val c = cfg(doc(card(caps = open, extra = src)))
+        s.settle(c); s.allow("w-1", s.report(c)[0].lines, c)
+        assertTrue(s.hold("w-1")); val first = s.holdToken("w-1")
+        s.settle(cfg(doc()))
+        s.settle(c)
+        assertEquals(State.Allowed, s.state(c))
+        assertTrue(s.hold("w-1")); val second = s.holdToken("w-1")
+        assertTrue(first != second)
+        s.settle(cfg(doc()))
+        assertTrue(s.isAside("w-1"))
+        s.release("w-1", first)
+        assertTrue("the second removal's approval is still held", s.isAside("w-1"))
+        s.restore("w-1"); s.settle(c)
+        assertEquals(State.Allowed, s.state(c))
+        // Removed again; the second-type window ends without Undo: freed once, and an older token frees nothing.
+        s.hold("w-1"); val third = s.holdToken("w-1")
+        s.settle(cfg(doc()))
+        s.release("w-1", second)
+        assertTrue("an older token frees nothing", s.isAside("w-1"))
+        s.release("w-1", third)
+        assertFalse(s.isAside("w-1"))
+        s.restore("w-1"); assertNull(s.entry("w-1"))
     }
 
     @Test fun unreadableStoreAsksAgain() {

@@ -24,9 +24,9 @@ import java.io.FileOutputStream
  *   never deletes a binding. IDs whose element left the file, or whose element now names another provider or profile
  *   (→ `needsSetup`), are deleted; so are host IDs nobody owns (orphans, e.g. after a corrupt store).
  * - Undo hold for NW-6 (#303, ux.md §16.7.1): a [hold]-ed binding is **set aside** by the first [settle] that sees its
- *   element gone: out of [all], so it never applies to an element the agent adds with the same id, but its ID is
- *   still owned (no orphan sweep). Only [restore] (a successful Undo) puts it back; [release] (the window ended)
- *   frees the ID. Set-aside bindings live in memory only: after the app closes the file no longer lists them, so the
+ *   element gone: out of [all], and its ID is still owned (no orphan sweep). Only [restore] (a successful Undo) puts it
+ *   back; [release] (the window ended) frees the ID. Since #499 (row 166) a re-added element with the same id, provider
+ *   and profile gets it back in [settle] (see below). Set-aside bindings live in memory only: after the app closes the file no longer lists them, so the
  *   next settle frees their IDs as orphans (= released).
  * - #499: a set-aside binding is reused, not ignored, once its element is in the file again. [settle] hands it back to an
  *   element with the same id and provider (the agent re-added it during the window), and [shown] lets the grid draw the
@@ -115,7 +115,8 @@ class WidgetBindings(private val dir: File?, private val host: Host) {
         for ((id, b) in aside.toMap()) {
             val e = els[id] ?: continue
             if (id in next) continue
-            if (Elements.typeOf(e) == AppWidget && target(e) != (norm(b.provider) to b.profile)) continue
+            if (Elements.typeOf(e) != AppWidget) continue   // a skipped element (requires above this app's level) or another type: stays aside
+            if (target(e) != (norm(b.provider) to b.profile)) continue
             next[id] = b; aside.remove(id); held -= id
         }
         val alive = aliveIds()
@@ -155,7 +156,23 @@ class WidgetBindings(private val dir: File?, private val host: Host) {
      * **Call this before the Remove write.** [settle] runs inside that write (the engine settles after every
      * successful write, the phone's own included), so a binding that isn't held yet is freed immediately.
      */
-    @Synchronized fun hold(elementId: String): Boolean = (elementId in entries).also { if (it) held += elementId }
+    @Synchronized fun hold(elementId: String): Boolean = (elementId in entries).also { if (it) { held += elementId; holdGen[elementId] = ++genSeq } }
+
+    private var genSeq = 0L
+    /** The hold generation of [elementId]: bumped by every [hold] that starts a new removal, so a removal can be told from a later one of the same id. */
+    private val holdGen = mutableMapOf<String, Long>()
+    /** #502 review: the token of [elementId]'s current hold (0 when never held), stored on the removal and given back to [release]. */
+    @Synchronized fun holdToken(elementId: String): Long = holdGen[elementId] ?: 0L
+
+    /**
+     * #502 review: [release] for the removal whose hold had [token] ([holdToken]). A hold that a handover ended, or a later removal
+     * of the same id, has another token (or none), so an older window ending can't free what a newer removal holds. Token -1: this
+     * removal held nothing.
+     */
+    @Synchronized fun release(elementId: String, token: Long) {
+        if (token <= 0L || holdGen[elementId] != token || elementId !in held) return
+        release(elementId)
+    }
 
     /**
      * NW-6 Undo succeeded (call it once the Undo write keeps the restore, before that write; #314 review): the set-aside binding is
@@ -172,7 +189,8 @@ class WidgetBindings(private val dir: File?, private val host: Host) {
 
     /**
      * #314 GO follow-up: the Undo write that [restore] ran for failed, so the file still has no element: set the binding
-     * aside again (and keep it held), so a later settle can't hand it to an element the agent re-adds with this id.
+     * aside again (and keep it held). Since #499 (row 166) a later settle hands it to an element the agent re-adds with this id
+     * only when that element has the same provider and profile.
      */
     @Synchronized fun setAside(elementId: String) {
         if (elementId !in held || elementId in aside) return
@@ -183,7 +201,8 @@ class WidgetBindings(private val dir: File?, private val host: Host) {
 
     /** NW-6: the Undo window ended without a successful Undo. A set-aside binding's ID is freed (`deleteAppWidgetId`). */
     @Synchronized fun release(elementId: String) {
-        aside.remove(elementId)?.let { host.delete(it.appWidgetId) }
+        // save(): the aside binding may be drawn (shown()) while the element is still in the shown model; the version bump redraws the grid.
+        aside.remove(elementId)?.let { host.delete(it.appWidgetId); save() }
         // Not settled without its element yet (the write is still pending): the next settle treats it as gone.
         if (held.remove(elementId) && elementId !in lastIds) entries.remove(elementId)?.let { host.delete(it.appWidgetId); save() }
     }

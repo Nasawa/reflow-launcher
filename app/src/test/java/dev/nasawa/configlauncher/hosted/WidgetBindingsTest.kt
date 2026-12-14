@@ -199,6 +199,75 @@ class WidgetBindingsTest {
         assertEquals(listOf(9), host.deleted)
     }
 
+    // #502 review (Grace): remove -> the agent re-adds the same id (handover) -> remove again while the first window is open ->
+    // the first window ends. Its release is keyed to its own removal, so it must not free the id the second removal holds.
+    @Test fun theFirstWindowsReleaseDoesNotFreeTheIdTheSecondRemovalHolds() {
+        val host = FakeHost(7)
+        val b = WidgetBindings(tmp.newFolder(), host).apply { put("w-1", bound(7)) }
+        b.settle(cfg(doc(aw("w-1"))))
+        assertTrue(b.hold("w-1")); val first = b.holdToken("w-1")
+        b.settle(cfg(doc()))                                  // first Remove write
+        assertTrue(b.isAside("w-1"))
+        b.settle(cfg(doc(aw("w-1"))))                         // the agent re-adds w-1: handover
+        assertEquals(bound(7), b.binding("w-1"))
+        assertTrue(b.hold("w-1")); val second = b.holdToken("w-1")
+        assertTrue(first != second)
+        b.settle(cfg(doc()))                                  // second Remove write
+        assertTrue(b.isAside("w-1"))
+        b.release("w-1", first)                               // the first window ends (the second removal replaced its snackbar)
+        assertTrue("still held for the second Undo", b.isAside("w-1"))
+        assertTrue(host.deleted.isEmpty())
+        b.restore("w-1")                                      // the second Undo
+        assertEquals(bound(7), b.binding("w-1"))
+        b.settle(cfg(doc(aw("w-1"))))
+        assertEquals(bound(7), b.binding("w-1")); assertTrue(host.deleted.isEmpty())
+        // Removed a third time and not undone: its own window frees the id, exactly once; older tokens free nothing.
+        b.hold("w-1"); val third = b.holdToken("w-1")
+        b.settle(cfg(doc()))
+        b.release("w-1", second)
+        assertTrue(b.isAside("w-1")); assertTrue(host.deleted.isEmpty())
+        b.release("w-1", third)
+        assertEquals(listOf(7), host.deleted); assertFalse(b.isAside("w-1"))
+        b.release("w-1", third)
+        assertEquals(listOf(7), host.deleted)
+    }
+
+    @Test fun aReleaseWithNoTokenOfItsOwnOrAnOldTokenFreesNothing() {
+        val host = FakeHost(7)
+        val b = WidgetBindings(tmp.newFolder(), host).apply { put("w-1", bound(7)) }
+        b.hold("w-1"); val t = b.holdToken("w-1")
+        b.settle(cfg(doc()))
+        b.release("w-1", -1L)                                 // a removal that held nothing
+        b.release("w-1", t + 1)
+        assertTrue(b.isAside("w-1")); assertTrue(host.deleted.isEmpty())
+        b.release("w-1", t)
+        assertEquals(listOf(7), host.deleted)
+    }
+
+    @Test fun aSkippedReAddedElementDoesNotTakeTheHeldBinding() {
+        // #502 review nit (M9): a re-added element skipped by requires above this app's level is not a shown widget: the binding stays aside.
+        val host = FakeHost(7)
+        val b = WidgetBindings(tmp.newFolder(), host).apply { put("w-1", bound(7)) }
+        b.hold("w-1"); b.settle(cfg(doc()))
+        b.settle(cfg(doc(aw("w-1").replace("\"requires\":5", "\"requires\":9"))))
+        assertNull(b.binding("w-1")); assertTrue(b.isAside("w-1"))
+        assertEquals(bound(7), b.shown()["w-1"])
+        b.release("w-1")
+        assertEquals(listOf(7), host.deleted)
+    }
+
+    @Test fun releaseOfAnAsideBindingBumpsTheVersionSoTheGridRedraws() {
+        // #502 review nit: an Undo whose write failed while the element is still shown draws the aside id; the release must notify.
+        val host = FakeHost(7)
+        val b = WidgetBindings(tmp.newFolder(), host).apply { put("w-1", bound(7)) }
+        b.hold("w-1"); b.settle(cfg(doc()))
+        assertTrue(b.isAside("w-1"))
+        val v = b.version.value
+        b.release("w-1")
+        assertTrue("version bumped", b.version.value > v)
+        assertNull(b.shown()["w-1"])
+    }
+
     @Test fun releaseBeforeAnySettleSawTheRemoval() {
         val host = FakeHost(7)
         val b = WidgetBindings(tmp.newFolder(), host).apply { put("w-1", bound(7)) }

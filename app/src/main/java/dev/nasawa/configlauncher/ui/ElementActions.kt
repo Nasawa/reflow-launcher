@@ -57,11 +57,16 @@ class ElementUndo(
     /** Device-local state kept per element id ([dev.nasawa.configlauncher.hosted.WidgetBindings], consent). */
     interface Hold {
         fun hold(id: String): Boolean; fun restore(id: String); fun release(id: String)
+        /** #502 review: which hold of [id] this is (0 = none). */
+        fun holdToken(id: String): Long = 0L   // 0: this store has no tokens
+        /** #502 review: [release] only if [id]'s current hold is the one with [token]; the default ignores the token. */
+        fun release(id: String, token: Long) { if (token != -1L) release(id) }
         /** #314 GO follow-up: undo [restore] after its write failed (aside again, still held). */
         fun setAside(id: String)
     }
 
-    data class Removed(val id: String, val element: JsonObject, val index: Int)
+    /** [tokens]: each hold's token at this removal (#502 review), so the window's release only frees what this removal holds. */
+    data class Removed(val id: String, val element: JsonObject, val index: Int, val tokens: List<Long> = emptyList())
 
     sealed interface Undone {
         /** Back in its old cells (no message). */
@@ -76,9 +81,9 @@ class ElementUndo(
         val c = config()
         val i = ElementEdits.index(c, id).takeIf { it >= 0 } ?: return null
         val el = c.elements!![i]
-        holds.forEach { it.hold(id) }
+        val tokens = holds.map { if (it.hold(id)) it.holdToken(id) else -1L }   // -1: this hold held nothing
         if (!edit(Edit.RemoveElement(id))) { holds.forEach { it.restore(id) }; return null }
-        return Removed(id, el, i)
+        return Removed(id, el, i, tokens)
     }
 
     /** Undo at tap time against the file as it is now (#469 item 4): a reload does not close the snackbar, and this
@@ -95,7 +100,7 @@ class ElementUndo(
         return if (plan is ElementEdits.Plan.Moved) Undone.Moved(plan.pageId) else Undone.Same
     }
 
-    fun release(r: Removed) = holds.forEach { it.release(r.id) }
+    fun release(r: Removed) = holds.forEachIndexed { i, h -> if (r.tokens.isEmpty()) h.release(r.id) else h.release(r.id, r.tokens[i]) }
 
     companion object {
         /**
