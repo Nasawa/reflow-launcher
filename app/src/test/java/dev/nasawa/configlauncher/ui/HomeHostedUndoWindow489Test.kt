@@ -121,6 +121,8 @@ class HomeHostedUndoWindow489Test {
 
     private fun assertLiveAgain() {
         step("the widget is live again") { hosts().size == 2 && hosts().any { it.appWidgetId == 7 } }
+        // #499: the widget is drawn live from the held binding as soon as the Undo shows it; its write restores the binding after the debounce.
+        step("the Undo's write restored the binding") { bindings.binding("w-gal") != null && !bindings.isAside("w-gal") }
         val b = bindings.binding("w-gal")
         assertNotNull("bound, not a setup placeholder", b)
         assertEquals(7, b!!.appWidgetId)
@@ -143,6 +145,28 @@ class HomeHostedUndoWindow489Test {
         advance(UndoSnack.DURATION_MS * 3)
         assertEquals("a restored widget is never released", emptyList<String>(), ended)
         assertNotNull(bindings.binding("w-gal"))
+    }
+
+    /** #499 (device row 159): the restored widget's tile is never "Tap to set up", not for a frame, from the Undo until its write restored the binding. */
+    @Test fun undoNeverShowsTheSetupPlaceholderWhileTheRestoredWidgetIsComingBack() {
+        val setup = compose.activity.getString(R.string.hosted_tap_to_set_up)
+        fun setupShown() = compose.onAllNodes(
+            androidx.compose.ui.test.SemanticsMatcher("setup placeholder") { labelOf(it)?.contains(setup) == true }, useUnmergedTree = true,
+        ).fetchSemanticsNodes().isNotEmpty()
+        removeWidget(0)
+        advance(2_000)
+        assertFalse(setupShown())
+        pressUndo()
+        var n = 0
+        while ((bindings.binding("w-gal") == null || bindings.isAside("w-gal")) && n++ < 1500) {
+            frames(1)
+            assertFalse("frame $n: the restored widget is a loading tile, not the setup placeholder", setupShown())
+            Thread.sleep(3)
+        }
+        assertNotNull("the Undo's write restored the binding", bindings.binding("w-gal"))
+        frames(3)
+        assertFalse(setupShown())
+        assertLiveAgain()
     }
 
     @Test fun undoAtSixAndNineSecondsWithoutAnyPauseRestoresTheLiveWidget() {
@@ -195,6 +219,7 @@ class HomeHostedUndoWindow489Test {
         assertTrue("the newer one is still held for its Undo", bindings.isAside("w-two"))
         pressUndo()
         step("the second widget is live again") { hosts().size == 1 && hosts()[0].appWidgetId == 8 }
+        step("the Undo's write restored the binding") { bindings.binding("w-two") != null }
         assertEquals(WidgetBindings.State.BOUND, bindings.binding("w-two")?.state)
         assertEquals(listOf("w-gal"), ended)
     }
