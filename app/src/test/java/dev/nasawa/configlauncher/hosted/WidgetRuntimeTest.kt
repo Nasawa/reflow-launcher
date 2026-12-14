@@ -8,6 +8,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.nasawa.configlauncher.config.ConfigCodec
 import dev.nasawa.configlauncher.config.ParseResult
 import dev.nasawa.configlauncher.hosted.HostedWidgets.State
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -66,6 +68,97 @@ class WidgetRuntimeTest {
         host.alive += 7
         b.put("w-search", WidgetBindings.Binding(7, WidgetBindings.Provider(search.provider.packageName, ".SearchWidgetProvider"), "personal", WidgetBindings.State.BOUND))
         assertEquals(State.BOUND, r.state())
+    }
+
+    private fun searchBound(id: Int) = WidgetBindings.Binding(id, WidgetBindings.Provider(search.provider.packageName, ".SearchWidgetProvider"), "personal", WidgetBindings.State.BOUND)
+
+    // #499 (row 159): the Undo's element is in the shown model before its write restores the binding (750 ms debounce).
+    // That gap drew "Tap to set up": a valid binding whose view is about to be created is the loading tile.
+    @Test fun aSetAsideValidBindingWithItsElementBackIsTheLoadingTileNotTheSetupPlaceholder() {
+        val host = FakeHost(6)
+        val b = WidgetBindings(tmp.newFolder(), host).apply { put("w-search", searchBound(6)); hold("w-search") }
+        b.settle(ConfigCodec.decode("""{"schemaVersion":1,"pages":[{"id":"home","items":[]}]}""").let { (it as ParseResult.Ok).config })
+        assertTrue(b.isAside("w-search")); assertNull(b.binding("w-search"))
+        installed = listOf(search)
+        val r = runtime(b)
+        r.refresh()
+        val t = r.tiles(cfg).single()
+        assertEquals(State.BOUND, t.state)
+        assertEquals(6, t.appWidgetId)
+        assertNull("no reason line: the host view is created, blank until the provider answers", dev.nasawa.configlauncher.ui.reasonRes(t))
+        assertEquals(mapOf("w-search" to "bound"), r.states(cfg))
+        assertTrue(r.warnings(cfg).isEmpty())
+    }
+
+    @Test fun aDeadSetAsideIdStillShowsTheSetupPlaceholderOnceTheHostReportsItDead() {
+        val host = FakeHost(6)
+        val b = WidgetBindings(tmp.newFolder(), host).apply { put("w-search", searchBound(6)); hold("w-search") }
+        b.settle(ConfigCodec.decode("""{"schemaVersion":1,"pages":[{"id":"home","items":[]}]}""").let { (it as ParseResult.Ok).config })
+        installed = listOf(search)
+        val r = runtime(b)
+        r.refresh()
+        assertEquals(State.BOUND, r.state())
+        host.alive -= 6                                   // AppWidgetManager has no info for it: the grid cannot make a view
+        r.viewMissing("w-search", 6)
+        assertEquals(State.NEEDS_SETUP, r.state())
+        assertEquals("not 'Can't show this widget'", mapOf("w-search" to "needsSetup"), r.states(cfg))
+        // A live id whose view is only slow is not forgotten by a view check.
+        host.alive += 7
+        b.put("w-search", searchBound(7))
+        assertEquals(State.BOUND, r.state())
+    }
+
+    @Test fun noBindingAtAllIsStillTheSetupPlaceholder() {
+        val b = WidgetBindings(tmp.newFolder(), FakeHost())
+        installed = listOf(search)
+        val r = runtime(b)
+        r.refresh()
+        assertEquals(State.NEEDS_SETUP, r.state())
+    }
+
+    /**
+     * #499 end to end on the real engine: the Undo edit shows the element at once and its write (and the binding's restore)
+     * waits out the debounce. In that gap the tile is the loading tile; after the write it is the same live binding.
+     */
+    @Test fun undoGapOnTheRealEngineDrawsTheLoadingTileThenTheRestoredBinding() = kotlinx.coroutines.runBlocking {
+        val src = dev.nasawa.configlauncher.store.LocalFileSource(tmp.newFolder())
+        src.file.writeText("""{"schemaVersion":1,"pages":[{"id":"home","items":[]}],"elements":[{"id":"w-search","type":"appWidget","requires":5,"page":"home","x":0,"y":0,"w":3,"h":1,"content":{"provider":{"package":"com.android.quicksearchbox","class":".SearchWidgetProvider"}}}]}""")
+        val host = FakeHost(6)
+        val b = WidgetBindings(tmp.newFolder(), host).apply { put("w-search", searchBound(6)) }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+        try {
+            val e = dev.nasawa.configlauncher.store.ConfigEngine(src, dev.nasawa.configlauncher.store.LastGoodStore(tmp.newFolder()), 0,
+                scope = scope, debounceMs = 600_000, bindings = b)
+            e.poll(force = true)
+            installed = listOf(search)
+            val r = runtime(b)
+            r.refresh()
+            val hold = object : dev.nasawa.configlauncher.ui.ElementUndo.Hold {
+                override fun hold(id: String) = b.hold(id); override fun restore(id: String) = b.restore(id)
+                override fun release(id: String) = b.release(id); override fun setAside(id: String) = b.setAside(id)
+            }
+            val undo = dev.nasawa.configlauncher.ui.ElementUndo({ e.state.value.config }, { e.edit(it) }, listOf(hold)) { ed, ok, un -> e.editKept(ed, un, ok) }
+            val removed = undo.remove("w-search")!!
+            e.flush()
+            assertTrue(b.isAside("w-search"))
+            val job = scope.async { undo.undo(removed) }
+            var n = 0
+            while (e.state.value.config.elements.orEmpty().isEmpty() && n++ < 2000) Thread.sleep(5)
+            // The gap: the element is shown, its write has not run, so the binding is not restored yet.
+            assertEquals(1, e.state.value.config.elements.orEmpty().size)
+            assertNull(b.binding("w-search"))
+            val gap = r.tiles(e.state.value.config).single()
+            assertEquals(State.BOUND, gap.state); assertEquals(6, gap.appWidgetId)
+            assertNull(dev.nasawa.configlauncher.ui.reasonRes(gap))
+            assertFalse("the silent bind must not take a new id for it", b.all().isNotEmpty())
+            e.flush()
+            assertEquals(dev.nasawa.configlauncher.ui.ElementUndo.Undone.Same, job.await())
+            assertEquals(searchBound(6), b.binding("w-search"))
+            val after = r.tiles(e.state.value.config).single()
+            assertEquals(State.BOUND, after.state); assertEquals(6, after.appWidgetId)
+            b.release("w-search")
+            assertTrue("a restored widget is never freed", 6 in host.alive)
+        } finally { scope.cancel() }
     }
 
     @Test fun staleIdShowsNeedsSetupNotCantShowAndRecovers() {
