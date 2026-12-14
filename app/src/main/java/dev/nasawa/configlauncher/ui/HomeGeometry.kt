@@ -259,6 +259,14 @@ object HomeGeometry {
         return axis(cellW * sw, maxW, providerMinWDp) to axis(cellH * sh, maxH, providerMinHDp)
     }
 
+    /**
+     * #498: the size of a consent tile spanning [spanW]×[spanH] cells: the whole span × pitch, no cap. The §17.8 / L13 cap
+     * (k ≤ 1.5, [widgetHostSizeDp]) keeps a card's or widget's scaled content from ballooning; a consent tile has none, only a
+     * dashed frame, so capping it left a landscape 2×1 a 240 dp tile in the middle of its wider span.
+     */
+    fun consentTileSizeDp(spanW: Int, spanH: Int, cellW: Float, cellH: Float): Pair<Float, Float> =
+        cellW * spanW.coerceAtLeast(1) to cellH * spanH.coerceAtLeast(1)
+
     /** Offset to centre a capped widget host inside its span × pitch area. */
     fun widgetHostOffsetDp(
         spanW: Int,
