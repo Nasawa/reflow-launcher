@@ -54,7 +54,11 @@ internal suspend fun HomeTab.restoreFocus(fr: FocusReturn, accessibility: Boolea
             // `requestFocus` and must not be the only attempt. The dots are not keyboard-focusable and the
             // label only with two pages: the top bar is the last resort.
             val ok = order.any { k ->
-                holder(k).id >= 0 && inputEntry(k)?.let { r -> runCatching { r.requestFocus() }.getOrDefault(false) } == true
+                if (holder(k).id < 0) return@any false
+                // #507: with TalkBack on, a bound hosted widget takes focus on its own view, not on a view inside it (its search field).
+                val widget = if (accessibility) hostView(k) else null
+                if (widget != null && focusHostItself(widget)) return@any true
+                inputEntry(k)?.let { r -> runCatching { r.requestFocus() }.getOrDefault(false) } == true
             }
             if (!ok) runCatching { top.requestFocus() }
         }
@@ -68,6 +72,38 @@ internal suspend fun HomeTab.restoreFocus(fr: FocusReturn, accessibility: Boolea
         }
     }
 }
+
+/**
+ * #507: focus [host] itself, never a descendant: descendants are blocked while it asks, then unblocked again. The host is made
+ * focusable only for as long as it holds that focus: a one-shot focus listener puts its focusable flag back when it
+ * loses focus, so Shift+Tab back into the widget enters its last control (#447) instead of stopping on the container.
+ */
+internal fun focusHostItself(host: android.view.View): Boolean {
+    val g = host as? android.view.ViewGroup ?: return runCatching { host.requestFocus() }.getOrDefault(false)
+    val was = g.descendantFocusability
+    val focusable = g.isFocusable
+    var ok = false
+    try {
+        g.descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        g.isFocusable = true
+        ok = g.requestFocus() && g.isFocused
+    } finally {
+        g.descendantFocusability = was
+        if (!ok) g.isFocusable = focusable
+    }
+    if (ok && !focusable) {
+        g.onFocusChangeListener = object : android.view.View.OnFocusChangeListener {
+            override fun onFocusChange(v: android.view.View, hasFocus: Boolean) {
+                if (!hasFocus) { v.isFocusable = false; v.onFocusChangeListener = null }
+            }
+        }
+        hostFocusRestores += 1
+    }
+    return ok
+}
+
+/** Test hook (#507): how many times a host was made focusable and armed to be put back. */
+internal var hostFocusRestores = 0
 
 internal const val FOCUS_RESTORE_FRAMES = 8
 internal const val GONE_WAIT_FRAMES = 90

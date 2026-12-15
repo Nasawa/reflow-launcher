@@ -324,4 +324,47 @@ class ConsentTest {
         store.turnOff("w-1"); e.consentChanged()
         assertEquals("off", status()["consent"]!!.jsonObject["w-1"]!!.jsonObject["state"]!!.jsonPrimitive.content)
     }
+
+    private fun openAppCard(pkgs: String) = card(caps = """{"kind":"ui.openApp","packages":PACKS}""".replace("PACKS", pkgs))
+
+    @Test fun aChangedOpenAppPackageGetsAFreshConsentTile() {
+        // Grace #502 nit (a): the entities half that is the ui.openApp packages.
+        for ((before, after) in listOf("""["org.a"]""" to """["org.a","org.b"]""", """["org.a","org.b"]""" to """["org.a"]""", """["org.a"]""" to """["org.b"]""")) {
+            val (s, _) = reAdd(openAppCard(before), openAppCard(after))
+            assertTrue("$before -> $after stays aside", s.isAside("w-1"))
+        }
+        val (s, _) = reAdd(openAppCard("""["org.a","org.b"]"""), openAppCard("""["org.b","org.a"]"""))
+        assertFalse("same packages, any order: inherited", s.isAside("w-1"))
+    }
+
+    @Test fun aBroadenedFileThenTheCardReAddedKeepsTheOldCeilingAndAsksAgain() {
+        // Grace #502 nit (b)
+        val s = store()
+        val a = cfg(doc(netCard("""["https://ha.example.com"]""")))
+        s.settle(a); s.allow("w-1", s.report(a)[0].lines, a)
+        val ceiling = s.entry("w-1")!!.ceiling
+        val ab = cfg(doc(netCard("""["https://ha.example.com","https://api.example.com"]""")))
+        s.settle(ab)
+        assertEquals(State.NeedsApprovalAgain, s.state(ab))
+        s.hold("w-1"); s.settle(cfg(doc()))
+        s.settle(ab)
+        assertEquals(State.NeedsApprovalAgain, s.state(ab))
+        assertEquals(ceiling, s.entry("w-1")!!.ceiling)
+    }
+
+    @Test fun theNoSettleFallbackComparesTheApprovalsOwnLines() {
+        // Grace #502 nit (c): approved before any settle saw the card, so the identity comes from the approval's own lines.
+        fun run(after: String): ConsentStore {
+            val s = store()
+            val c = cfg(doc(netCard("""["https://ha.example.com"]""", """["ha"]""")))
+            s.allow("w-1", Consent.lines(c.elements!![0], 7), c)
+            s.hold("w-1"); s.settle(cfg(doc()))
+            assertTrue(s.isAside("w-1"))
+            s.settle(cfg(doc(after)))
+            return s
+        }
+        assertFalse("same scope inherits", run(netCard("""["https://ha.example.com"]""", """["ha"]""")).isAside("w-1"))
+        assertTrue("added origin: fresh", run(netCard("""["https://ha.example.com","https://api.example.com"]""", """["ha"]""")).isAside("w-1"))
+        assertTrue("removed entity: fresh", run(netCard("""["https://ha.example.com"]""")).isAside("w-1"))
+    }
 }

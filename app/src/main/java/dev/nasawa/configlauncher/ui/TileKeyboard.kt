@@ -171,7 +171,7 @@ internal class HomeTab {
     /** Keyboard focus is on one of the banner's buttons right now. */
     fun bannerHasFocus() = reviewFocused || dismissFocused
     /** The banner left the screen (its composable left the composition). */
-    fun bannerLeft() { bannerShown = false; reviewFocused = false; dismissFocused = false; if (lost?.stop == null) lost = null; bannerPressEnded() }
+    fun bannerLeft() { bannerShown = false; reviewFocused = false; dismissFocused = false; lost = null; bannerPressEnded() }
 
     /**
      * #491: the stop outside the banner that has keyboard focus right now (a grid stop, a dock item, the top bar's first button
@@ -189,11 +189,39 @@ internal class HomeTab {
      * was lost a moment ago. It only counts while no touch has started since: a touch somewhere else that dropped focus earlier
      * is a touch with nothing focused, and a banner touch after it moves nothing.
      */
-    private class LostFocus(val stop: FocusRequester?, val atDown: Int)
+    private class LostFocus(val stop: FocusRequester?, val atDown: Int, val view: android.view.View? = null, val owner: FocusRequester? = null)
     private var lost: LostFocus? = null
     private var downs = 0
+    /** #504: fingers on the home screen right now. */
+    private var pointersDown = 0
+    /** #504: fingers that were already down when the banner button's own finger went down. */
+    private var othersAtPress = 0
     /** A finger went down somewhere on the home screen (counted after the banner's own button has seen it, see [countTouches]). */
-    fun touchStarted() { downs++ }
+    fun touchStarted() { downs++; pointersDown++ }
+    /** No finger is pressed any more: the count is 0 whatever ups were missed. */
+    fun touchesAllUp() { if (pointersDown != 0) { pointersDown = 0; if (nothingFocused()) lost = null } }
+    /** #504: a finger lifted or its touch was cancelled. When the last one is up and nothing has focus, a lost focus is stale. */
+    fun touchEnded() {
+        if (pointersDown > 0) pointersDown--
+        if (pointersDown == 0 && nothingFocused()) lost = null
+    }
+
+    /**
+     * #505 (row 195): the view that has keyboard focus inside a hosted widget, and the requester of the widget's grid stop ([owner]).
+     * Noted when focus is lost, like a stop, so a touch on the banner can give it back.
+     */
+    private var focusedView: android.view.View? = null
+    private var focusedViewOwner: FocusRequester? = null
+    fun noteViewFocus(v: android.view.View?, owner: FocusRequester?) {
+        if (v != null) { focusedView = v; focusedViewOwner = owner; lost = null }
+        else if (focusedView != null) {
+            val was = focusedView; val own = focusedViewOwner
+            focusedView = null; focusedViewOwner = null
+            if (nothingFocused()) lost = LostFocus(null, downs, was, own)
+        }
+    }
+    private var keptView: android.view.View? = null
+    private var keptOwner: FocusRequester? = null
 
     fun noteFocus(r: FocusRequester, focused: Boolean) {
         if (focused) { focusedStops.remove(r); focusedStops.add(r); lost = null }
@@ -201,15 +229,28 @@ internal class HomeTab {
     }
     private var pressInside = false
     private var pressSaved: FocusRequester? = null
+    private var keptViewSaved: android.view.View? = null
+    private var keptOwnerSaved: FocusRequester? = null
 
     /**
      * Finger down on a banner button: was focus on the banner, and if not, which stop had it. Focus lost by this very touch counts
      * as held ([lost]); the banner is the only "inside".
      */
     fun bannerPressed() {
-        val fresh = lost?.takeIf { it.atDown == downs }
-        pressInside = bannerHasFocus() || (focusedStops.isEmpty() && fresh != null && fresh.stop == null)
-        pressSaved = if (pressInside) null else current() ?: fresh?.stop
+        // #504: only focus lost to this very touch counts as held. This button's own finger is not counted yet (counted in the
+        // Final pass, see [countTouches]), so a loss recorded before any touch was counted since is this touch's. If another finger
+        // was already down (row 192), its own down is what cleared focus, and nothing is held.
+        othersAtPress = pointersDown
+        val fresh = lost?.takeIf { it.atDown == downs && othersAtPress == 0 }
+        keptView = null; keptOwner = null
+        val insideLost = fresh != null && fresh.stop == null && fresh.view == null
+        pressInside = bannerHasFocus() || (focusedStops.isEmpty() && focusedView == null && insideLost)
+        if (pressInside) { pressSaved = null; return }
+        pressSaved = current()
+        if (pressSaved == null && focusedView == null && fresh != null) {
+            if (fresh.view != null) { keptView = fresh.view; keptOwner = fresh.owner } else pressSaved = fresh.stop
+        }
+        if (pressSaved == null && keptView == null && focusedView != null) { keptView = focusedView; keptOwner = focusedViewOwner }
     }
 
     /** The touch that started in [bannerPressed] is over (after its click, if it was one): nothing is left over for a later click. */
@@ -226,10 +267,11 @@ internal class HomeTab {
     fun bannerActed(): BannerFocus {
         val focus = when {
             pressInside || bannerHasFocus() -> BannerFocus.PAGE
-            pressSaved != null -> BannerFocus.KEEP
+            pressSaved != null || keptView != null -> BannerFocus.KEEP
             else -> BannerFocus.NONE
         }
         kept = pressSaved
+        keptViewSaved = keptView; keptOwnerSaved = keptOwner
         bannerPressEnded()
         return focus
     }
@@ -271,8 +313,40 @@ internal class HomeTab {
      * on the next focusable stop instead of the widget.
      */
     private val hostViews = mutableMapOf<String, android.view.View>()
-    fun setHostView(key: String, v: android.view.View?) { if (v == null) hostViews.remove(key) else hostViews[key] = v }
+    /** Drop references to views inside [old], a widget view that is gone or whose focus was released. */
+    private fun forgetViewsInside(old: android.view.View) {
+        fun inside(x: android.view.View?): Boolean { var p = x; while (p != null) { if (p === old) return true; p = p.parent as? android.view.View }; return false }
+        if (inside(focusedView)) { focusedView = null; focusedViewOwner = null }
+        if (inside(keptViewSaved)) { keptViewSaved = null; keptOwnerSaved = null }
+        if (inside(keptView)) { keptView = null; keptOwner = null }
+        if (inside(lost?.view)) lost = null
+    }
+    fun setHostView(key: String, v: android.view.View?) {
+        if (v == null) {
+            // The widget's view is gone: drop references to views inside it.
+            hostViews.remove(key)?.let { forgetViewsInside(it) }
+        } else {
+            hostViews[key]?.takeIf { it !== v }?.let { forgetViewsInside(it) }
+            hostViews[key] = v
+        }
+    }
     fun hostView(key: String): android.view.View? = hostViews[key]?.takeIf { it.isAttachedToWindow }
+
+    /**
+     * #505 (row 195): keyboard focus moved from [old] to [new] (the window's global focus listener). Focus inside a bound hosted
+     * widget's views is noted with the widget's own grid stop as its owner, so a banner touch can give it back to the same view,
+     * or to that stop if the view is gone.
+     */
+    fun noteGlobalFocus(old: android.view.View?, new: android.view.View?) {
+        fun ownerOf(v: android.view.View?): Pair<String, android.view.View>? {
+            if (v == null) return null
+            for ((k, h) in hostViews) { var p: android.view.View? = v; while (p != null) { if (p === h) return k to h; p = p.parent as? android.view.View } }
+            return null
+        }
+        val n = ownerOf(new)
+        if (n != null) { if (new !== n.second) noteViewFocus(new, entry(n.first)) else noteViewFocus(null, null); return }
+        if (ownerOf(old) != null) noteViewFocus(null, null)
+    }
 
     /**
      * #478: take focus off a bound widget's views before the widget is removed. A focused view inside an AndroidView
@@ -282,8 +356,10 @@ internal class HomeTab {
      * True when a view of the widget held focus and it was cleared (the caller may need to put focus back).
      */
     fun releaseHostFocus(key: String): Boolean {
+        hostViews[key]?.let { forgetViewsInside(it) }
         val held = hostView(key)?.findFocus() ?: return false
         held.clearFocus()
+        hostViews[key]?.let { forgetViewsInside(it) }
         hostFocusReleased?.invoke(key)
         return true
     }
@@ -434,7 +510,13 @@ internal class HomeTab {
     internal fun keptStop(): FocusRequester? = kept
     /** #497: puts input back in keyboard mode, in which a stop can take focus again (set by the home screen from its input mode manager). */
     var toKeyboardMode: () -> Unit = {}
-    fun bannerKeep(): Boolean = kept?.let { r -> runCatching { r.requestFocus() }.getOrDefault(false) } ?: false
+    fun bannerKeep(): Boolean {
+        kept?.let { r -> return runCatching { r.requestFocus() }.getOrDefault(false) }
+        // #505 (row 195): the exact view first; if it can't take focus any more (rebuilt), its own grid stop. Never another stop.
+        val v = keptViewSaved
+        if (v != null && v.isAttachedToWindow && runCatching { v.requestFocus() }.getOrDefault(false) && v.hasFocus()) return true
+        return keptOwnerSaved?.let { r -> runCatching { r.requestFocus() }.getOrDefault(false) } ?: false
+    }
     fun unregister(pageId: String, chain: TabChain) { if (pages[pageId] === chain) pages.remove(pageId) }
 
     /** For dock item [index] of [count]: the first goes back (Shift+Tab) to the page's last stop, the last wraps to the top bar. */
@@ -451,13 +533,13 @@ internal class HomeTab {
     }
 
     /** #448: the snackbar's Undo button. */
-    fun snackUndoStop(): Modifier = Modifier.focusRequester(snackUndo).focusProperties {
+    fun snackUndoStop(): Modifier = Modifier.focusRequester(snackUndo).onFocusChanged { noteFocus(snackUndo, it.isFocused) }.focusProperties {
         next = snackDismiss
         previous = if (hasDock) dockLast else currentPage()?.let { pages[it]?.last } ?: FocusRequester.Default
     }
 
     /** #448: the snackbar's ✕ button, the last stop before the wrap to the top bar. */
-    fun snackDismissStop(): Modifier = Modifier.focusRequester(snackDismiss).focusProperties {
+    fun snackDismissStop(): Modifier = Modifier.focusRequester(snackDismiss).onFocusChanged { noteFocus(snackDismiss, it.isFocused) }.focusProperties {
         next = top
         previous = snackUndo
     }
@@ -514,7 +596,12 @@ internal fun Modifier.countTouches(tab: HomeTab): Modifier = this.pointerInput(t
     awaitPointerEventScope {
         while (true) {
             val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final)
-            if (e.changes.any { it.pressed && !it.previousPressed }) tab.touchStarted()
+            e.changes.forEach { c ->
+                if (c.pressed && !c.previousPressed) tab.touchStarted()
+                else if (!c.pressed && c.previousPressed) tab.touchEnded()
+            }
+            // A missed up must not leave the finger count stuck: no finger pressed means none is down.
+            if (e.changes.none { it.pressed }) tab.touchesAllUp()
         }
     }
 }

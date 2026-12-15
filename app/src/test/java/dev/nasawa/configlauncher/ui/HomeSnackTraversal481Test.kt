@@ -145,7 +145,10 @@ class HomeSnackTraversal481Test {
      * wraps to the first stop (Apps).
      */
     private fun assertDockThenSnackbarThenWrapToApps(docked: Boolean) {
-        val order = swipeOrder()
+        // The traversal links settle a few frames after the removal; wait (bounded, on the test clock) until × is the last stop.
+        var order = swipeOrder()
+        var tries = 0
+        while (tries++ < 60 && !(order.isNotEmpty() && order.last() == "✕")) { frames(1); order = swipeOrder() }
         val msg = idx(order) { it.startsWith("Removed") }
         val undo = idx(order) { it == undoLabel }
         val close = idx(order) { it == "✕" }

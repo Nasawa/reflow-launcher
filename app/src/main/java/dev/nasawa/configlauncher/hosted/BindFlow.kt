@@ -61,6 +61,15 @@ class BindFlow(private val platform: Platform, private val bindings: WidgetBindi
     @Synchronized fun silentPending(elementId: String, t: Target?): Boolean =
         t != null && !t.configureRequired && elementId !in silentTried && elementId !in marks
 
+    /**
+     * #506 (row 208): [present] = the element ids of the hosted widgets in the file now. An id that left the file (removed, its
+     * binding released) forgets its silent-bind attempt and its mark, so re-adding it with the same id binds silently like a new id.
+     */
+    @Synchronized fun forgetGone(present: Set<String>) {
+        silentTried.retainAll(present)
+        marks.keys.retainAll(present)
+    }
+
     /** D1: try every unbound, configure-free widget once per resume. No UI, ever. */
     @Synchronized fun silentBindAll(unbound: List<Pair<String, Target?>>) {
         if (!resumed || _pending.value != null) return
