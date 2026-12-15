@@ -264,6 +264,7 @@ fun HomeScreen(vm: HomeViewModel) {
     // #505 (row 195): follow keyboard focus into a hosted widget's own views (see [HomeTab.noteGlobalFocus]).
     val homeRootView = androidx.compose.ui.platform.LocalView.current
     androidx.compose.runtime.DisposableEffect(homeRootView, homeTab) {
+        homeTab.rootView = homeRootView
         val listener = android.view.ViewTreeObserver.OnGlobalFocusChangeListener { old, new -> homeTab.noteGlobalFocus(old, new) }
         homeRootView.viewTreeObserver.addOnGlobalFocusChangeListener(listener)
         onDispose {
@@ -271,6 +272,7 @@ fun HomeScreen(vm: HomeViewModel) {
         }
     }
     val homeFocusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    androidx.compose.runtime.SideEffect { homeTab.clearFocus = { homeFocusManager.clearFocus(force = true) } }
     androidx.compose.runtime.SideEffect { HomeTab.focusManagerSeen?.invoke(homeFocusManager) }
     // #448: focus that was on the Undo snackbar when it left (dismissed or timed out, not undone) goes on to Apps.
     // This lives here, not in the snackbar: an effect inside the snackbar is cancelled when the snackbar leaves, so it
@@ -287,6 +289,20 @@ fun HomeScreen(vm: HomeViewModel) {
     // its flag first, so a banner that comes back and leaves again does not move focus.
     LaunchedEffect(homeTab.bannerShown) {
         if (homeTab.bannerShown) return@LaunchedEffect
+        if (homeTab.bannerKeepNothing) {
+            homeTab.bannerKeepNothing = false
+            // #509 (rows 220, 221): nothing had focus at the × touch's first down, so nothing is focused afterwards.
+            repeat(FOCUS_RESTORE_FRAMES) {
+                runCatching {
+                    val root: Any = android.view.View::class.java.getDeclaredMethod("getViewRootImpl").apply { isAccessible = true }.invoke(homeRootView)!!
+                    root.javaClass.getDeclaredMethod("ensureTouchMode", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(root, true)
+                }
+                homeFocusManager.clearFocus(force = true)
+                withFrameNanos { }
+            }
+            homeTab.bannerBlocksFocus = false
+            return@LaunchedEffect
+        }
         val to = when {
             homeTab.bannerHeldFocus -> HomeTab.BannerFocus.PAGE
             homeTab.bannerKeepFocus -> HomeTab.BannerFocus.KEEP
@@ -866,6 +882,16 @@ fun HomeScreen(vm: HomeViewModel) {
                     titleBar.slots.values.any { TitleBarModel.hasPage(it) }
                 // §6.1 notice row (#173 L1): the collapsed chips (the §17.4 count chip; the B-banner ▲ chip once built) at the
                 // end, the page label centred in the same row. A title bar keeps its own row, so the chips get one above it.
+                // #512: the collapsed count chip comes and goes with the banner; when it does, the page label moves between the
+                // notice row and its own row and is composed anew. If it held focus, it gets focus back.
+                androidx.compose.runtime.LaunchedEffect(countChip) {
+                    if (!homeTab.pageLabelRefocus) return@LaunchedEffect
+                    homeTab.pageLabelRefocus = false
+                    repeat(3) {
+                        androidx.compose.runtime.withFrameNanos { }
+                        if (runCatching { homeTab.pageLabel.requestFocus() }.isSuccess && homeTab.pageLabelFocused) return@LaunchedEffect
+                    }
+                }
                 val chips: @Composable RowScope.() -> Unit = { ReviewCountChip(reviewCount, { reviewOpen = true }) }
                 ContentWidthBox(chromeContent, Modifier.homeTraversalGroup(HOME_TOP_BAR_TRAVERSAL)) {
                     if (titleBar != null) {

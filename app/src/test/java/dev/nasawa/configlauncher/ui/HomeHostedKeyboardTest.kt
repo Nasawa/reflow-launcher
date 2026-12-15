@@ -57,7 +57,10 @@ class HomeHostedKeyboardTest {
 
     /** The focused stop: a widget control (a view) or the one Compose node holding focus. */
     private fun focused(): String {
-        (hostView()?.findFocus() as? Button)?.let { return it.text.toString() }
+        val h = hostView()
+        val f = h?.findFocus()
+        if (f is Button) return f.text.toString()
+        if (f != null && f === h) return "HOST"   // #515: the widget's own view
         return compose.onAllNodes(SemanticsMatcher("focused") { it.config.getOrNull(SemanticsProperties.Focused) == true }).fetchSemanticsNodes().joinToString("|") { said(it).ifEmpty { "{" + it.id + ":" + it.layoutInfo.width + "x" + it.layoutInfo.height + " " + it.config.map { c -> c.key.name }.joinToString(",") + "}" } }
     }
 
@@ -200,6 +203,7 @@ class HomeHostedKeyboardTest {
         }
         assertTrue("AppC was removed", frames < 600)
         repeat(12) { compose.mainClock.advanceTimeByFrame() }
-        assertEquals("B1", focused())
+        // #515: focus sent to a hosted widget after a removal lands on the widget's own view, with TalkBack on or off.
+        assertEquals("HOST", focused())
     }
 }

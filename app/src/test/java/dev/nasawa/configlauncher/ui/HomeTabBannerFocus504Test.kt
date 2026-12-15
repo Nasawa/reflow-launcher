@@ -63,4 +63,25 @@ class HomeTabBannerFocus504Test {
         t.bannerPressed()
         assertEquals(HomeTab.BannerFocus.NONE, t.bannerActed())
     }
+
+    /** Grace #508 nit: the all-up reset alone (a missed up) drops a lost focus, so a later close touch gives nothing back. */
+    @Test fun theAllUpResetAloneDropsALostFocusWhenAnUpWasMissed() {
+        val t = HomeTab()
+        t.noteFocus(apps, true)
+        t.touchStarted()
+        t.noteFocus(apps, false)
+        // The up is never counted by touchEnded; the Final pass sees no finger pressed.
+        t.touchesAllUp()
+        t.bannerPressed()
+        assertEquals(HomeTab.BannerFocus.NONE, t.bannerActed())
+    }
+
+    /** Control: without any reset, the close touch itself still counts the focus it cost as held. */
+    @Test fun withoutAResetTheCloseTouchItselfStillCountsAsHeldAfterADown() {
+        val t = HomeTab()
+        t.noteFocus(apps, true)
+        t.noteFocus(apps, false)
+        t.bannerPressed()
+        assertEquals(HomeTab.BannerFocus.KEEP, t.bannerActed())
+    }
 }

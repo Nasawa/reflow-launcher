@@ -54,4 +54,18 @@ class FocusHostItself507Test {
         assertFalse(focusHostItself(h))
         assertFalse(h.isFocusable)
     }
+
+    /** Grace #508 nit: the one-shot listener chains a listener the host already had, and puts it back afterwards. */
+    @Test fun anExistingFocusListenerIsChainedAndPutBack() {
+        val (h, b) = host()
+        val calls = mutableListOf<Boolean>()
+        val previous = android.view.View.OnFocusChangeListener { _, has -> calls += has }
+        h.onFocusChangeListener = previous
+        assertTrue(focusHostItself(h))
+        assertTrue("the previous listener saw the host gain focus", calls.contains(true))
+        assertTrue(b.requestFocus())
+        assertTrue("the previous listener saw the host lose focus", calls.contains(false))
+        assertSame("the previous listener is put back", previous, h.onFocusChangeListener)
+        assertFalse(h.isFocusable)
+    }
 }

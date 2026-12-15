@@ -62,7 +62,10 @@ class HomeFocus449HostedTest {
             ?: n.config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }).orEmpty()
 
     private fun focused(): String {
-        (hostView()?.findFocus() as? Button)?.let { return it.text.toString() }
+        val h = hostView()
+        val f = h?.findFocus()
+        if (f is Button) return f.text.toString()
+        if (f != null && f === h) return "HOST"   // #515: the widget's own view
         return compose.onAllNodes(SemanticsMatcher("focused") { it.config.getOrNull(SemanticsProperties.Focused) == true })
             .fetchSemanticsNodes().joinToString("|") { said(it) }
     }
@@ -109,7 +112,7 @@ class HomeFocus449HostedTest {
         compose.onNodeWithText(s(R.string.action_remove_home)).performClick()
         settle()
         assertNotNull("the widget stays", hostView())
-        assertTrue("focus stays on the widget, was ${focused()}", focused() in listOf("B1", "B2", "B3"))
+        assertTrue("focus stays on the widget, was ${focused()}", focused() in listOf("HOST", "B1", "B2", "B3"))
     }
 
     /** #479 (Grace's #478 nit): the widget's views are off focus the moment Remove is chosen, before any write or restore. */
@@ -138,7 +141,7 @@ class HomeFocus449HostedTest {
         removeByAccessibilityAction()
         settle()
         assertNotNull("the widget stays", hostView())
-        assertTrue("focus is back on the widget, was ${focused()}", focused() in listOf("B1", "B2", "B3"))
+        assertTrue("focus is back on the widget, was ${focused()}", focused() in listOf("HOST", "B1", "B2", "B3"))
     }
 
     @Test fun successfulRemoveByAccessibilityActionGoesToANeighbour() {

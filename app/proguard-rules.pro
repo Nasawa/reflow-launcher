@@ -13,3 +13,29 @@
     int getSemanticsId();
     androidx.compose.ui.node.Owner getOwner$ui();
 }
+
+# #509 / #510: the exact focused Compose control is read through the focus owner, its listeners and focus target nodes.
+# These are Kotlin-internal, so ComposeFocusAccess.kt calls them by reflection; R8 must keep their names. No
+# allowshrinking here: R8 cannot see the reflective calls, and would otherwise drop e.g. FocusTargetNode.requestFocus.
+-keep class androidx.compose.ui.platform.AndroidComposeView {
+    androidx.compose.ui.focus.FocusOwner getFocusOwner();
+}
+-keep class androidx.compose.ui.focus.FocusOwnerImpl {
+    androidx.compose.ui.focus.FocusTargetNode getActiveFocusTargetNode();
+    androidx.collection.MutableObjectList getListeners();
+}
+-keep,allowshrinking interface androidx.compose.ui.focus.FocusListener {
+    void onFocusChanged(androidx.compose.ui.focus.FocusTargetNode, androidx.compose.ui.focus.FocusTargetNode);
+}
+-keep class androidx.compose.ui.focus.FocusTargetNode {
+    boolean requestFocus();
+}
+-keep class androidx.compose.ui.Modifier$Node {
+    boolean isAttached();
+}
+-keep,allowshrinking class androidx.compose.ui.node.LayoutNode {
+    androidx.compose.ui.node.LayoutNode getParent$ui();
+}
+-keep class androidx.collection.MutableObjectList {
+    boolean add(java.lang.Object);
+}

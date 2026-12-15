@@ -58,8 +58,6 @@ class HomeFocus507TalkBackRemovalTest {
     @get:Rule val chain: RuleChain = RuleChain.outerRule(seed).around(compose)
     private val ctx get() = ApplicationProvider.getApplicationContext<Context>()
 
-    @Before fun resetCounter() { hostFocusRestores = 0 }
-    @After fun clear() { hostFocusRestores = 0 }
 
     private fun s(id: Int) = compose.activity.getString(id)
 
@@ -132,7 +130,6 @@ class HomeFocus507TalkBackRemovalTest {
         val wasFocusable = hostView()!!.isFocusable
         removeViaTalkBackAction("AppC")
         assertEquals("focus lands on the widget's own view after the TalkBack removal", "HOST", focused())
-        assertTrue("the #507 hand-off armed the host to be put back", hostFocusRestores >= 1)
         assertTrue("the host is focusable while it holds that focus", hostView()!!.isFocusable)
         val seen = mutableListOf<String>()
         repeat(4) { tab(); seen += focused() }
@@ -141,5 +138,20 @@ class HomeFocus507TalkBackRemovalTest {
         assertEquals("Shift+Tab from the dock enters the widget's last control", "B3", run { tab(shift = true); focused() })
         assertEquals("B2", run { tab(shift = true); focused() })
         assertEquals("B1", run { tab(shift = true); focused() })
+    }
+
+    /** #515: the same rule with TalkBack off: removal focus lands on the widget's own view, not on a control inside it. */
+    @Test fun removalWithTalkBackOffAlsoLandsOnTheWidgetsOwnViewAndShiftTabEntersItsLastControl() {
+        addControls()
+        compose.mainClock.autoAdvance = false
+        // Keyboard mode first, so input focus is restored with TalkBack off.
+        tab()
+        removeViaTalkBackAction("AppC")
+        assertEquals("focus lands on the widget's own view after the removal with TalkBack off", "HOST", focused())
+        val seen = mutableListOf<String>()
+        repeat(4) { tab(); seen += focused() }
+        assertEquals("Tab leaves the widget through its controls to the dock", listOf("B1", "B2", "B3", "DockApp, dock"), seen)
+        assertFalse("the host is not focusable once it lost focus", hostView()!!.isFocusable)
+        assertEquals("Shift+Tab from the dock enters the widget's last control", "B3", run { tab(shift = true); focused() })
     }
 }
