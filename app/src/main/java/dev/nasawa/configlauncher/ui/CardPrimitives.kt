@@ -25,6 +25,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,6 +82,12 @@ internal class CardNodeEnv(
 internal val LocalCardNodeEnv = compositionLocalOf<CardNodeEnv> { error("no CardNodeEnv") }
 
 /**
+ * #510: the home screen's keyboard focus tracking and this card's stop key, so a card's inner controls (Reload data,
+ * Open) can be given their own FocusRequester and report focus. Null outside the home screen.
+ */
+internal val LocalCardFocusTrack = compositionLocalOf<Pair<HomeTab, String>?> { null }
+
+/**
  * Visible spoken text of a list after layout: the [CardResolve.ListR.spokenList] heading (full item count),
  * every drawn row, then [more] (`card_more_a11y`) when the list is truncated. Hidden rows are omitted.
  * A list that fits (or is empty) keeps its resolve-time [CardResolve.ListR.spoken].
@@ -130,7 +138,13 @@ private fun Modifier.node(r: CardResolve.R, spoken: String? = null): Modifier {
     }
     val said = spoken ?: nodeSpoken(r)
     // #468: Menu on a focused control opens the card's item sheet, as it does on the card's own stop.
+    val track = LocalCardFocusTrack.current
+    val inner = if (track == null) Modifier else {
+        val req = track.first.innerRequester(track.second, r.path)
+        Modifier.focusRequester(req).onFocusChanged { track.first.noteInnerFocus(track.second, r.path, req, it.isFocused) }
+    }
     return this.onKeyEvent { menuKeyOpens(it, env.onLong) }
+        .then(inner)
         .combinedClickable(onClick = { env.onTap(tap, r.path) }, onLongClick = env.onLong, role = Role.Button)
         .clearAndSetSemantics {
             contentDescription = said

@@ -36,13 +36,27 @@ jobs:
         run: python3 scripts/test_release_check.py
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
-      - name: Assemble debug APK
-        run: ./gradlew --no-daemon assembleDebug assembleRelease lintDebug
+      - name: Assemble debug, release and debug-signed R8 APKs
+        run: ./gradlew --no-daemon assembleDebug assembleRelease assembleR8debug lintDebug
       - name: Debug APK is signed with the committed debug key (#73)
         run: |
           SIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           "$SIGNER" verify --print-certs app/build/outputs/apk/debug/*.apk | tee signer.txt
           grep -qi "SHA-256 digest: 3a0cb6b59a1140b4b76d6a6fd70fbf3744f3174fd2479d89a3a148810cfd3dca" signer.txt
+      - name: Debug-signed R8 APK is minified and signed with the committed debug key (#516)
+        run: |
+          ls app/build/outputs/apk/r8debug/
+          APK=$(ls app/build/outputs/apk/r8debug/*.apk)
+          SIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$SIGNER" verify --print-certs "$APK" | tee signer-r8.txt
+          grep -qi "SHA-256 digest: 3a0cb6b59a1140b4b76d6a6fd70fbf3744f3174fd2479d89a3a148810cfd3dca" signer-r8.txt
+          # Minified: R8 wrote a mapping in which the app's own classes are renamed.
+          test -s app/build/outputs/mapping/r8debug/mapping.txt
+          RENAMED=$(python3 -c 'import re,sys; pkg = "dev." + "nasawa." + "configlauncher."; print(sum(1 for l in open(sys.argv[1]) if l.startswith(pkg) and re.match(r"^\S+ -> [a-z][a-z0-9]*:$", l)))' app/build/outputs/mapping/r8debug/mapping.txt)
+          echo "renamed app classes: $RENAMED"
+          test "$RENAMED" -gt 0
+      - name: R8 output keeps the names the app looks up by reflection (#516, #497)
+        run: python3 scripts/check_r8_reflection.py app/build/outputs/mapping/r8debug/mapping.txt
       - name: Release APK without the release secrets is unsigned, never debug-signed (#254)
         run: |
           ls app/build/outputs/apk/release/
@@ -68,6 +82,11 @@ jobs:
         with:
           name: reflow-launcher-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: reflow-launcher-r8-debugsigned-apk
+          path: app/build/outputs/apk/r8debug/*.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()

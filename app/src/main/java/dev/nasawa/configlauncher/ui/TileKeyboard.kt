@@ -161,8 +161,9 @@ internal class HomeTab {
     fun noteBannerFocus(review: Boolean, focused: Boolean) {
         val was = bannerHasFocus()
         if (review) reviewFocused = focused else dismissFocused = focused
-        if (focused) lost = null
-        else if (was && nothingFocused()) lost = LostFocus(null, downs)
+        if (focused) { lost = null; lostHeld = null; lastHeld = HeldFocus(banner = true) }
+        else if (was && nothingFocused()) { lost = LostFocus(null, downs); lostHeld = HeldFocus(banner = true); lostHeldAt = downs }
+        else if (was) focusMaybeLost()
     }
     /** The dismiss button was pressed with keyboard focus on the banner: focus goes on to the page once the banner is gone. */
     var bannerHeldFocus by androidx.compose.runtime.mutableStateOf(false)
@@ -171,13 +172,94 @@ internal class HomeTab {
     /** Keyboard focus is on one of the banner's buttons right now. */
     fun bannerHasFocus() = reviewFocused || dismissFocused
     /** The banner left the screen (its composable left the composition). */
-    fun bannerLeft() { bannerShown = false; reviewFocused = false; dismissFocused = false; lost = null; bannerPressEnded() }
+    fun bannerLeft() { bannerBlocksFocus = false; bannerShown = false; reviewFocused = false; dismissFocused = false; lost = null; lostHeld = null; if (lastHeld?.banner == true) lastHeld = null; bannerPressEnded() }
 
     /**
      * #491: the stop outside the banner that has keyboard focus right now (a grid stop, a dock item, the top bar's first button
      * or the page label), noted by [noteFocus]. A touch on a banner button saves it as the finger goes down, so a touch that costs
      * the keyboard its focus can give it back.
      */
+    /**
+     * #509 / #510 (Archimedes, recheck 13): what had keyboard focus, as references rather than a category. [view] is the focused
+     * Android view when it is inside a hosted widget, [node] the focused Compose focus target otherwise; [ownerKey] is the grid
+     * stop (hosted widget or card) the focused control sits in, if any; [stop] is the requester noted for a Compose stop, used
+     * when the exact node can't be read; [banner] when focus was on the banner itself.
+     */
+    internal class HeldFocus(
+        val view: android.view.View? = null,
+        val stop: FocusRequester? = null,
+        val ownerKey: String? = null,
+        val ownerViewId: Int = android.view.View.NO_ID,
+        val banner: Boolean = false,
+    )
+    /** The home screen's root view (the Compose view), for reading what has focus. */
+    var rootView: android.view.View? = null
+    /** The last thing that had keyboard focus, with the stop noted for it. */
+    private var lastHeld: HeldFocus? = null
+
+    /**
+     * #510 (Archimedes, #516 rework): a card's inner Compose controls (Reload data, Open) have no stop of their own, so each gets
+     * a FocusRequester and reports its focus here. [focusedInner] is the inner control that has focus now, if any.
+     */
+    private val innerReqs = mutableMapOf<String, FocusRequester>()
+    private class InnerFocus(val cardKey: String, val id: String, val req: FocusRequester)
+    private var focusedInner: InnerFocus? = null
+    fun innerRequester(cardKey: String, id: String): FocusRequester = innerReqs.getOrPut("$cardKey/$id") { FocusRequester() }
+    fun noteInnerFocus(cardKey: String, id: String, req: FocusRequester, focused: Boolean) {
+        if (focused) {
+            focusedInner = InnerFocus(cardKey, id, req)
+            lastHeld = HeldFocus(stop = req, ownerKey = cardKey)
+            lostHeld = null
+        } else if (focusedInner?.req === req) {
+            val was = lastHeld
+            focusedInner = null
+            if (anythingFocused()) return
+            lostHeld = was ?: HeldFocus(stop = req, ownerKey = cardKey); lostHeldAt = downs
+            lastHeld = null
+        }
+    }
+    private fun hostKeyOf(v: android.view.View?): Pair<String, android.view.View>? {
+        if (v == null) return null
+        for ((k, h) in hostViews) { var p: android.view.View? = v; while (p != null) { if (p === h) return k to h; p = p.parent as? android.view.View } }
+        return null
+    }
+    /** The card or hosted widget stop whose requester is [r], if [r] is one. */
+    private fun ownerKeyOfStop(r: FocusRequester): String? =
+        holders.keys.firstOrNull { (it.startsWith("l:") || it.startsWith("h:")) && entry(it) === r }
+    private fun viewFocused(v: android.view.View, key: String) {
+        lastHeld = HeldFocus(view = v, ownerKey = key, ownerViewId = v.id)
+        lostHeld = null
+    }
+    /** Something lost focus: if nothing has it now, remember what had it, with the touch count at that moment. */
+    private fun focusMaybeLost() {
+        if (anythingFocused()) return
+        val l = lastHeld ?: return
+        lostHeld = l; lostHeldAt = downs
+        lastHeld = null
+    }
+    internal fun anythingFocusedPublic(): Boolean = anythingFocused()
+    internal fun pageLabelHasFocus(): Boolean = pageLabelFocused
+    internal fun topHasFocus(): Boolean = top in focusedStops
+    /** A banner hand-off (or the keep-nothing clearing) is still to run or running. */
+    internal var bannerHanding = false
+    /** The banner just left and its hand-off has not finished: where focus goes is still being decided there. */
+    internal fun bannerHandOffPending(): Boolean = bannerHanding || bannerKeepFocus || bannerHeldFocus || bannerKeepNothing
+    /** #512: focus is on something other than the page label and other than the top bar's first button (where the framework puts it). */
+    internal fun focusMovedElsewhereFromPageLabel(): Boolean =
+        focusedStops.isNotEmpty() && focusedStops.lastOrNull() !== top && !pageLabelFocused
+    private fun anythingFocused(): Boolean {
+        if (focusedStops.isNotEmpty() || bannerHasFocus() || focusedInner != null) return true
+        val root = rootView ?: return focusedView != null
+        val f = root.rootView.findFocus() ?: return false
+        // A hosted widget's view (the widget itself or a control inside it) holds focus.
+        if (hostKeyOf(f) != null) return f.hasFocus()
+        // The Compose view keeps window focus even when no Compose node has it: only the records above say so.
+        return !isComposeView(f) && f.isFocused
+    }
+    private fun isComposeView(v: android.view.View) = v === rootView
+    private var lostHeld: HeldFocus? = null
+    private var lostHeldAt = -1
+
     private val focusedStops = LinkedHashSet<FocusRequester>()
     private fun current(): FocusRequester? = focusedStops.lastOrNull()
     private fun nothingFocused() = focusedStops.isEmpty() && !bannerHasFocus()
@@ -199,11 +281,11 @@ internal class HomeTab {
     /** A finger went down somewhere on the home screen (counted after the banner's own button has seen it, see [countTouches]). */
     fun touchStarted() { downs++; pointersDown++ }
     /** No finger is pressed any more: the count is 0 whatever ups were missed. */
-    fun touchesAllUp() { if (pointersDown != 0) { pointersDown = 0; if (nothingFocused()) lost = null } }
+    fun touchesAllUp() { if (pointersDown != 0) { pointersDown = 0; if (nothingFocused()) { lost = null; lostHeld = null } } }
     /** #504: a finger lifted or its touch was cancelled. When the last one is up and nothing has focus, a lost focus is stale. */
     fun touchEnded() {
         if (pointersDown > 0) pointersDown--
-        if (pointersDown == 0 && nothingFocused()) lost = null
+        if (pointersDown == 0 && nothingFocused()) { lost = null; lostHeld = null }
     }
 
     /**
@@ -224,8 +306,13 @@ internal class HomeTab {
     private var keptOwner: FocusRequester? = null
 
     fun noteFocus(r: FocusRequester, focused: Boolean) {
+        if (focused) { lastHeld = HeldFocus(stop = r, ownerKey = ownerKeyOfStop(r), banner = false); lostHeld = null }
         if (focused) { focusedStops.remove(r); focusedStops.add(r); lost = null }
         else if (focusedStops.remove(r) && nothingFocused()) lost = LostFocus(r, downs)
+        if (!focused && lastHeld?.stop === r && lastHeld?.view == null) {
+            if (!anythingFocused()) { lostHeld = lastHeld; lostHeldAt = downs }
+            lastHeld = null
+        }
     }
     private var pressInside = false
     private var pressSaved: FocusRequester? = null
@@ -236,25 +323,50 @@ internal class HomeTab {
      * Finger down on a banner button: was focus on the banner, and if not, which stop had it. Focus lost by this very touch counts
      * as held ([lost]); the banner is the only "inside".
      */
-    fun bannerPressed() {
-        // #504: only focus lost to this very touch counts as held. This button's own finger is not counted yet (counted in the
-        // Final pass, see [countTouches]), so a loss recorded before any touch was counted since is this touch's. If another finger
-        // was already down (row 192), its own down is what cleared focus, and nothing is held.
-        othersAtPress = pointersDown
-        val fresh = lost?.takeIf { it.atDown == downs && othersAtPress == 0 }
-        keptView = null; keptOwner = null
-        val insideLost = fresh != null && fresh.stop == null && fresh.view == null
-        pressInside = bannerHasFocus() || (focusedStops.isEmpty() && focusedView == null && insideLost)
-        if (pressInside) { pressSaved = null; return }
-        pressSaved = current()
-        if (pressSaved == null && focusedView == null && fresh != null) {
-            if (fresh.view != null) { keptView = fresh.view; keptOwner = fresh.owner } else pressSaved = fresh.stop
+    /** #509: the focus held at the banner touch's first down, as references (null: nothing had focus). */
+    private var pressHeld: HeldFocus? = null
+    private var pressCaptured = false
+    private var keptHeld: HeldFocus? = null
+    /**
+     * What has focus right now, public API only: the focused view from findFocus() when it is a hosted widget's view, else the
+     * Compose stop or card inner control recorded by onFocusChanged, else the banner. Null when nothing has focus.
+     */
+    private fun focusedNow(): HeldFocus? {
+        val root = rootView ?: return lastHeld
+        val f = root.rootView.findFocus()
+        if (f != null) {
+            val host = hostKeyOf(f)
+            if (host != null && f !== host.second) return HeldFocus(view = f, ownerKey = host.first, ownerViewId = f.id)
+            if (host != null) return HeldFocus(view = f, stop = entry(host.first), ownerKey = host.first)
+            if (!isComposeView(f) && f.isFocused) return lastHeld
         }
-        if (pressSaved == null && keptView == null && focusedView != null) { keptView = focusedView; keptOwner = focusedViewOwner }
+        focusedInner?.let { return HeldFocus(stop = it.req, ownerKey = it.cardKey) }
+        if (bannerHasFocus()) return HeldFocus(banner = true)
+        focusedStops.lastOrNull()?.let { r -> return HeldFocus(stop = r, ownerKey = ownerKeyOfStop(r)) }
+        return null
+    }
+
+    /**
+     * Finger down on a banner button: capture what had keyboard focus at this first down event ([HeldFocus]), or null.
+     * Focus lost by this very touch (before its down reached the button) counts as held; the banner is the only "inside".
+     */
+    fun bannerPressed() {
+        // #504: only focus present at this very touch's first down counts as held. This button's own finger is not counted yet
+        // (counted in the Final pass, see [countTouches]). If another finger was already down (row 192), its own down is what
+        // cleared focus, and nothing is held; an earlier touch that already cleared focus and lifted likewise leaves nothing.
+        othersAtPress = pointersDown
+        pressCaptured = true
+        val fresh = lostHeld?.takeIf { it === lostHeld && lostHeldAt == downs && othersAtPress == 0 }
+        val held = if (othersAtPress > 0) null else focusedNow() ?: fresh
+        pressHeld = held
+        pressInside = bannerHasFocus() || held?.banner == true
+        pressSaved = if (pressInside) null else held?.stop
+        keptView = if (pressInside) null else held?.view
+        keptOwner = null
     }
 
     /** The touch that started in [bannerPressed] is over (after its click, if it was one): nothing is left over for a later click. */
-    fun bannerPressEnded() { pressInside = false; pressSaved = null }
+    fun bannerPressEnded() { pressInside = false; pressSaved = null; pressCaptured = false; pressHeld = null }
 
     /** Where focus goes once a banner button's action is done (#491). */
     enum class BannerFocus { NONE, PAGE, KEEP }
@@ -265,16 +377,40 @@ internal class HomeTab {
      */
     private var kept: FocusRequester? = null
     fun bannerActed(): BannerFocus {
+        val touched = pressCaptured
         val focus = when {
-            pressInside || bannerHasFocus() -> BannerFocus.PAGE
+            // A touch decides by what it captured at its first down (#509): the banner itself, something else, or nothing.
+            // Focus the banner button may have gained later in the same touch does not turn "nothing" into the page.
+            touched -> when {
+                pressInside -> BannerFocus.PAGE
+                pressHeld != null -> BannerFocus.KEEP
+                else -> BannerFocus.NONE
+            }
+            bannerHasFocus() -> BannerFocus.PAGE
             pressSaved != null || keptView != null -> BannerFocus.KEEP
             else -> BannerFocus.NONE
+        }
+        keptHeld = if (focus == BannerFocus.KEEP) pressHeld else null
+        if (focus == BannerFocus.NONE && touched) {
+            bannerBlocksFocus = true
+            bannerKeepNothing = true
+            if (bannerHasFocus()) clearFocus()
         }
         kept = pressSaved
         keptViewSaved = keptView; keptOwnerSaved = keptOwner
         bannerPressEnded()
         return focus
     }
+
+    /**
+     * #509 (a): the × touch started with nothing focused, so nothing is refocused. Set before the banner collapses, so the
+     * banner's buttons stop being focusable and the framework's focus search (when the focused × leaves) can't pick Apps.
+     */
+    var bannerBlocksFocus by androidx.compose.runtime.mutableStateOf(false)
+    /** Clears keyboard focus (the home screen's focus manager), used when nothing may be focused afterwards. */
+    var clearFocus: () -> Unit = {}
+    /** #509: the × touch started with nothing focused: after the collapse nothing may be focused (the hand-off clears what the framework picked). */
+    var bannerKeepNothing = false
 
     /** The dismiss button: the banner collapses to the chip, then [bannerActed] decides where focus ends up. */
     fun bannerDismissed() {
@@ -320,6 +456,12 @@ internal class HomeTab {
         if (inside(keptViewSaved)) { keptViewSaved = null; keptOwnerSaved = null }
         if (inside(keptView)) { keptView = null; keptOwner = null }
         if (inside(lost?.view)) lost = null
+        // Grace #508 nit: drop only the view; the widget it belonged to stays, so a pending × touch still returns to its stop.
+        fun withoutView(h: HeldFocus?) = if (h?.view != null && inside(h.view)) HeldFocus(stop = h.stop, ownerKey = h.ownerKey, ownerViewId = h.ownerViewId, banner = h.banner) else h
+        pressHeld = withoutView(pressHeld)
+        keptHeld = withoutView(keptHeld)
+        lastHeld = withoutView(lastHeld)
+        lostHeld = withoutView(lostHeld)
     }
     fun setHostView(key: String, v: android.view.View?) {
         if (v == null) {
@@ -333,6 +475,52 @@ internal class HomeTab {
     fun hostView(key: String): android.view.View? = hostViews[key]?.takeIf { it.isAttachedToWindow }
 
     /**
+     * #511: the view inside a hosted widget that has keyboard focus, followed through the widget's view hierarchy. A rebuild
+     * (RemoteViews re-inflated) detaches it without a window focus change we can rely on, so its detach is watched directly.
+     */
+    private var focusedHostChild: android.view.View? = null
+    private var focusedHostKey: String? = null
+    private val detachWatch = object : android.view.View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: android.view.View) {}
+        override fun onViewDetachedFromWindow(v: android.view.View) {
+            v.removeOnAttachStateChangeListener(this)
+            val key = focusedHostKey
+            if (focusedHostChild !== v || key == null) return
+            focusedHostChild = null; focusedHostKey = null
+            val h = hostViews[key] ?: return
+            if (!h.isAttachedToWindow) return
+            val id = v.id
+            // Removing the old views can run posted work, animation callbacks and idle handlers before the new views are
+            // added, so wait for the widget's next layout pass, which follows the new views being added.
+            val g = h as? android.view.ViewGroup
+            if (g == null) { h.post { restoreAfterRebuild(h, key, id, v) }; return }
+            lateinit var layoutWatch: android.view.ViewTreeObserver.OnGlobalLayoutListener
+            layoutWatch = android.view.ViewTreeObserver.OnGlobalLayoutListener {
+                if (g.viewTreeObserver.isAlive) g.viewTreeObserver.removeOnGlobalLayoutListener(layoutWatch)
+                if (g.isAttachedToWindow) restoreAfterRebuild(g, key, id, v)
+            }
+            g.viewTreeObserver.addOnGlobalLayoutListener(layoutWatch)
+            g.requestLayout()
+        }
+    }
+
+    private fun restoreAfterRebuild(h: android.view.View, key: String, id: Int, old: android.view.View) {
+        val now = rootView?.rootView?.findFocus()
+        // Focus already landed back on a control inside this widget: leave it.
+        if (now != null && now !== h && hostKeyOf(now)?.first == key) return
+        toKeyboardMode()
+        val same = if (id != android.view.View.NO_ID) h.findViewById<android.view.View>(id)?.takeIf { it !== old && it.isFocusable && it.isAttachedToWindow && it.isShown } else null
+        if (same != null && same.requestFocus() && same.hasFocus()) return
+        if (!focusHostItself(h)) entry(key)?.let { r -> runCatching { r.requestFocus() } }
+    }
+
+    private fun watchHostChild(v: android.view.View?, key: String?) {
+        focusedHostChild?.removeOnAttachStateChangeListener(detachWatch)
+        focusedHostChild = v; focusedHostKey = key
+        v?.addOnAttachStateChangeListener(detachWatch)
+    }
+
+    /**
      * #505 (row 195): keyboard focus moved from [old] to [new] (the window's global focus listener). Focus inside a bound hosted
      * widget's views is noted with the widget's own grid stop as its owner, so a banner touch can give it back to the same view,
      * or to that stop if the view is gone.
@@ -344,9 +532,26 @@ internal class HomeTab {
             return null
         }
         val n = ownerOf(new)
-        if (n != null) { if (new !== n.second) noteViewFocus(new, entry(n.first)) else noteViewFocus(null, null); return }
-        if (ownerOf(old) != null) noteViewFocus(null, null)
+        if (n != null) {
+            if (new !== n.second) { noteViewFocus(new, entry(n.first)); viewFocused(new!!, n.first); watchHostChild(new, n.first) } else { noteViewFocus(null, null); watchHostChild(null, null); hostItselfFocused(n.first) }
+            return
+        }
+        // Focus moved somewhere else (not into a widget's views): stop watching, unless the watched view just left the tree.
+        focusedHostChild?.let { if (it.isAttachedToWindow && !it.hasFocus()) watchHostChild(null, null) }
+        if (ownerOf(old) != null) {
+            noteViewFocus(null, null)
+            // #511: focus left the widget's views. If they were rebuilt, the detach watch on the old view keeps focus in
+            // the widget; otherwise the watch ends here so a later removal of that view doesn't pull focus back.
+            if (old == null || old.isAttachedToWindow) watchHostChild(null, null)
+            focusMaybeLost()
+        }
     }
+
+    private fun hostItselfFocused(key: String) {
+        lastHeld = HeldFocus(view = hostViews[key], stop = entry(key), ownerKey = key)
+        lostHeld = null
+    }
+
 
     /**
      * #478: take focus off a bound widget's views before the widget is removed. A focused view inside an AndroidView
@@ -380,7 +585,17 @@ internal class HomeTab {
     fun has(key: String): Boolean = pages.values.any { key in it.keys } || key in dockKeys
 
     /** The page label, as a focus-return fallback ([PAGE]) and with its semantics id. */
+    /** #512: the page label had focus and left composition because it moved (count chip came or went); give it back. */
+    var pageLabelRefocus = false
+    var pageLabelFocused = false
+    private var pageLabelDisposedFocused = false
+    private fun pageLabelLeftComposition() {
+        if (pageLabelDisposedFocused) { pageLabelDisposedFocused = false; pageLabelRefocus = true }
+    }
+
     fun pageStop(): Modifier = Modifier
+        .onFocusChanged { pageLabelDisposedFocused = it.isFocused || (pageLabelDisposedFocused && !anythingFocused()); pageLabelFocused = it.isFocused }
+        .then(PageLabelDispose { pageLabelLeftComposition() })
         .focusProperties { next = firstOfPage() ?: FocusRequester.Default; previous = beforePage() }
         .focusRequester(pageLabel).onFocusChanged { noteFocus(pageLabel, it.isFocused) }.semanticsId(holder(PAGE))
 
@@ -458,11 +673,13 @@ internal class HomeTab {
             .onFocusChanged { noteFocus(headLast, it.isFocused) }
 
     /** #469: the banner's `Review` button: after the top bar, before `×`. */
-    fun bannerReviewStop(): Modifier = Modifier.bannerTouch(this).focusProperties { next = bannerDismiss; previous = headLast }
+    fun bannerReviewStop(): Modifier = Modifier.bannerTouch(this).then(if (bannerBlocksFocus) Modifier.focusProperties { canFocus = false } else Modifier)
+        .focusProperties { next = bannerDismiss; previous = headLast }
         .focusRequester(bannerReview).onFocusChanged { noteBannerFocus(review = true, focused = it.isFocused) }
 
     /** #469: the banner's `×`: after `Review`, before the page. */
-    fun bannerDismissStop(): Modifier = Modifier.bannerTouch(this).focusProperties { next = intoPage(); previous = bannerReview }
+    fun bannerDismissStop(): Modifier = Modifier.bannerTouch(this).then(if (bannerBlocksFocus) Modifier.focusProperties { canFocus = false } else Modifier)
+        .focusProperties { next = intoPage(); previous = bannerReview }
         .focusRequester(bannerDismiss).onFocusChanged { noteBannerFocus(review = false, focused = it.isFocused) }
 
     /** #469: `×` took the banner away with focus on it: focus goes to the stop that followed it. */
@@ -511,6 +728,27 @@ internal class HomeTab {
     /** #497: puts input back in keyboard mode, in which a stop can take focus again (set by the home screen from its input mode manager). */
     var toKeyboardMode: () -> Unit = {}
     fun bannerKeep(): Boolean {
+        val h = keptHeld
+        if (h != null && rootView != null) {
+            // (b) the exact control, if it is still attached and can take focus.
+            val v = h.view
+            // The hosted widget's own view held focus itself: give it back to the host, not to its first control.
+            if (v != null && hostViews[h.ownerKey] === v && v.isAttachedToWindow && focusHostItself(v)) return true
+            if (v != null && v.isAttachedToWindow && v.isFocusable && runCatching { v.requestFocus() }.getOrDefault(false) && v.hasFocus()) return true
+            if (v != null && hostViews[h.ownerKey] === v && v.isAttachedToWindow && focusHostItself(v)) return true
+            if (v == null) {
+                // A Compose stop, or a card's inner control through its own FocusRequester.
+                if (h.stop?.let { r -> runCatching { r.requestFocus() }.getOrDefault(false) } == true) return true
+            }
+            // (c) otherwise the nearest grid stop it sat in: the hosted widget's or card's own stop.
+            h.ownerKey?.let { k ->
+                val host = hostViews[k]
+                if (host != null && host.isAttachedToWindow && focusHostItself(host)) return true
+                entry(k)?.let { r -> if (runCatching { r.requestFocus() }.getOrDefault(false)) return true }
+            }
+            // (d) only then the page label.
+            return false
+        }
         kept?.let { r -> return runCatching { r.requestFocus() }.getOrDefault(false) }
         // #505 (row 195): the exact view first; if it can't take focus any more (rebuilt), its own grid stop. Never another stop.
         val v = keptViewSaved
@@ -691,4 +929,13 @@ internal fun Modifier.tileKeys(onTap: () -> Unit, onLong: () -> Unit, stop: Modi
         .then(if (focused) Modifier.focusRing() else Modifier)
         .onKeyEvent(keys::onKey)
         .focusable(interactionSource = focus)
+}
+
+/** #512: reports when the page label's modifier leaves composition (the label moved between rows). */
+private data class PageLabelDispose(val onDispose: () -> Unit) : androidx.compose.ui.node.ModifierNodeElement<PageLabelDisposeNode>() {
+    override fun create() = PageLabelDisposeNode(onDispose)
+    override fun update(node: PageLabelDisposeNode) { node.onDispose = onDispose }
+}
+private class PageLabelDisposeNode(var onDispose: () -> Unit) : Modifier.Node() {
+    override fun onDetach() { onDispose() }
 }

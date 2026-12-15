@@ -72,6 +72,7 @@ class HomeHostedTwoRemoveTest {
 
     private fun focused(): String {
         hosts().firstNotNullOfOrNull { it.findFocus() as? Button }?.let { return it.text.toString() }
+        if (hosts().any { it.isFocused }) return "HOST"   // #515: a widget's own view
         return compose.onAllNodes(SemanticsMatcher("focused") { it.config.getOrNull(SemanticsProperties.Focused) == true })
             .fetchSemanticsNodes().joinToString("|") { said(it) }
     }

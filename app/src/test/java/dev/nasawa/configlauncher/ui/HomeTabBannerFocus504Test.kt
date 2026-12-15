@@ -2,6 +2,8 @@ package dev.nasawa.configlauncher.ui
 
 import androidx.compose.ui.focus.FocusRequester
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
@@ -62,5 +64,52 @@ class HomeTabBannerFocus504Test {
         t.bannerLeft()
         t.bannerPressed()
         assertEquals(HomeTab.BannerFocus.NONE, t.bannerActed())
+    }
+
+    /** Grace #508 nit: the all-up reset alone (a missed up) drops a lost focus, so a later close touch gives nothing back. */
+    @Test fun theAllUpResetAloneDropsALostFocusWhenAnUpWasMissed() {
+        val t = HomeTab()
+        t.noteFocus(apps, true)
+        t.touchStarted()
+        t.noteFocus(apps, false)
+        // The up is never counted by touchEnded; the Final pass sees no finger pressed.
+        t.touchesAllUp()
+        t.bannerPressed()
+        assertEquals(HomeTab.BannerFocus.NONE, t.bannerActed())
+    }
+
+    /** Control: without any reset, the close touch itself still counts the focus it cost as held. */
+    @Test fun withoutAResetTheCloseTouchItselfStillCountsAsHeldAfterADown() {
+        val t = HomeTab()
+        t.noteFocus(apps, true)
+        t.noteFocus(apps, false)
+        t.bannerPressed()
+        assertEquals(HomeTab.BannerFocus.KEEP, t.bannerActed())
+    }
+
+    /**
+     * #509 (rows 220, 221): a close touch that started with nothing focused blocks the banner's buttons from taking focus
+     * while the banner collapses, and the banner leaving lifts that block again.
+     */
+    @Test fun aCloseTouchWithNothingFocusedBlocksTheBannerButtonsUntilTheBannerHasLeft() {
+        val t = HomeTab()
+        t.noteFocus(apps, true)
+        t.touchStarted()
+        t.noteFocus(apps, false)
+        t.touchEnded()
+        t.bannerPressed()
+        assertEquals(HomeTab.BannerFocus.NONE, t.bannerActed())
+        assertTrue("banner buttons blocked", t.bannerBlocksFocus)
+        t.bannerLeft()
+        assertFalse("block lifted once the banner left", t.bannerBlocksFocus)
+    }
+
+    /** A close touch that holds focus elsewhere does not block the banner's buttons. */
+    @Test fun aCloseTouchThatKeepsFocusDoesNotBlockTheBannerButtons() {
+        val t = HomeTab()
+        t.noteFocus(apps, true)
+        t.bannerPressed()
+        assertEquals(HomeTab.BannerFocus.KEEP, t.bannerActed())
+        assertFalse(t.bannerBlocksFocus)
     }
 }

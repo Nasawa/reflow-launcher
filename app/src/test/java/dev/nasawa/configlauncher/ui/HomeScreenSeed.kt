@@ -40,6 +40,8 @@ internal object HomeScreenSeed {
     /** [pageItems] go on the first page; [extraPages] follow; the card sits at ([cx], [cy]) 2×2; [layouts] replaces its layouts when given. */
     fun rule(
         pageItems: List<JsonObject>, cx: Int = 2, cy: Int = 0, extraPages: Int = 0, layouts: String? = null,
+        /** Adds these capability kinds (ui.openUrl, say) to the card's capabilities when missing. */
+        addCapabilities: List<String> = emptyList(),
         dock: (String) -> List<JsonObject> = { listOf(dockApp("d-settings", "DockApp")) },
         /** More grid elements (an `appWidget`, say) after the card; the provider must be installed with [hostedProvider]. */
         extraElements: List<JsonObject> = emptyList(), hostedProvider: Boolean = false, boundWidget: Pair<String, Int>? = null,
@@ -64,6 +66,11 @@ internal object HomeScreenSeed {
                 val el = json["elements"]!!.jsonArray[0].jsonObject.toMutableMap()
                 el["x"] = JsonPrimitive(cx); el["y"] = JsonPrimitive(cy); el["w"] = JsonPrimitive(2); el["h"] = JsonPrimitive(2)
                 if (layouts != null) { el.remove("summary"); el["layouts"] = Json.parseToJsonElement(layouts) }
+                if (addCapabilities.isNotEmpty()) {
+                    val caps = el["capabilities"]?.jsonArray?.toMutableList() ?: mutableListOf()
+                    for (k in addCapabilities) if (caps.none { (it.jsonObject["kind"] as? JsonPrimitive)?.content == k }) caps += Json.parseToJsonElement("""{"kind":"$k"}""")
+                    el["capabilities"] = JsonArray(caps)
+                }
                 json["elements"] = JsonArray(listOf(JsonObject(el)) + (extraElementsFor?.invoke(d.methodName) ?: extraElements))
                 if (hostedProvider) installProvider(app, minW = providerMinPx.first, minH = providerMinPx.second, boundId = boundWidget?.second, moreBoundIds = moreBound.map { it.second })
                 if (boundWidget != null) {

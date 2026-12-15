@@ -81,6 +81,13 @@ android {
             // #254: the private release key when its env vars are set; otherwise unsigned. Never the debug key.
             signingConfig = if (releaseSigningEnabled) signingConfigs.getByName("release") else null
         }
+        // Grace (#516): a device-installable R8 build for testing. Same code and shrinking as release, but signed with the
+        // committed debug key, so it needs no release secrets. The release build's signing above is unchanged.
+        create("r8debug") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+        }
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {

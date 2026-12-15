@@ -55,8 +55,9 @@ internal suspend fun HomeTab.restoreFocus(fr: FocusReturn, accessibility: Boolea
             // label only with two pages: the top bar is the last resort.
             val ok = order.any { k ->
                 if (holder(k).id < 0) return@any false
-                // #507: with TalkBack on, a bound hosted widget takes focus on its own view, not on a view inside it (its search field).
-                val widget = if (accessibility) hostView(k) else null
+                // #507 / #515: a bound hosted widget takes focus on its own view, not on a view inside it (its search field),
+                // with TalkBack on or off.
+                val widget = hostView(k)
                 if (widget != null && focusHostItself(widget)) return@any true
                 inputEntry(k)?.let { r -> runCatching { r.requestFocus() }.getOrDefault(false) } == true
             }
@@ -92,18 +93,23 @@ internal fun focusHostItself(host: android.view.View): Boolean {
         if (!ok) g.isFocusable = focusable
     }
     if (ok && !focusable) {
-        g.onFocusChangeListener = object : android.view.View.OnFocusChangeListener {
+        // Chain, don't replace, a listener the host already has.
+        val previous = g.onFocusChangeListener
+        lateinit var ours: android.view.View.OnFocusChangeListener
+        ours = object : android.view.View.OnFocusChangeListener {
             override fun onFocusChange(v: android.view.View, hasFocus: Boolean) {
-                if (!hasFocus) { v.isFocusable = false; v.onFocusChangeListener = null }
+                previous?.onFocusChange(v, hasFocus)
+                if (!hasFocus) {
+                    v.isFocusable = false
+                    if (v.onFocusChangeListener === ours) v.onFocusChangeListener = previous
+                }
             }
         }
-        hostFocusRestores += 1
+        g.onFocusChangeListener = ours
     }
     return ok
 }
 
-/** Test hook (#507): how many times a host was made focusable and armed to be put back. */
-internal var hostFocusRestores = 0
 
 internal const val FOCUS_RESTORE_FRAMES = 8
 internal const val GONE_WAIT_FRAMES = 90

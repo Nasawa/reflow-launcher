@@ -71,7 +71,10 @@ class HomeHostedCancelFocusTest {
     }
 
     private fun focused(): String {
-        (hostView()?.findFocus() as? Button)?.let { return it.text.toString() }
+        val h = hostView()
+        val f = h?.findFocus()
+        if (f is Button) return f.text.toString()
+        if (f != null && f === h) return "HOST"   // #515: the widget's own view
         return compose.onAllNodes(SemanticsMatcher("focused") { it.config.getOrNull(SemanticsProperties.Focused) == true })
             .fetchSemanticsNodes().joinToString("|") { said(it) }
     }
@@ -104,7 +107,8 @@ class HomeHostedCancelFocusTest {
         assertTrue("the stepper sheet is up", compose.onAllNodesWithText(s(R.string.resize_done)).fetchSemanticsNodes().isNotEmpty())
         compose.onNodeWithText(s(R.string.cancel)).performClick()
         settle()
-        assertEquals("the widget keeps focus after Cancel", "B1", focused())
+        // #515: focus given back to a hosted widget lands on the widget's own view, with TalkBack on or off.
+        assertEquals("the widget keeps focus after Cancel", "HOST", focused())
     }
 
     @Test fun cancelFromMoveToReturnsFocusToTheWidget() {
@@ -116,7 +120,8 @@ class HomeHostedCancelFocusTest {
         assertTrue("a Move dialog is up", ShadowDialog.getLatestDialog()?.isShowing == true)
         compose.runOnUiThread { ShadowDialog.getLatestDialog()!!.onBackPressed() }
         settle()
-        assertEquals("the widget keeps focus after Cancel", "B1", focused())
+        // #515: focus given back to a hosted widget lands on the widget's own view, with TalkBack on or off.
+        assertEquals("the widget keeps focus after Cancel", "HOST", focused())
     }
 
     /** What a host view reports as its class (a plain FrameLayout): Compose's own nodes report View. */
