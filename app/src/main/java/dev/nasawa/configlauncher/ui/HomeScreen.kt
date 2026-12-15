@@ -261,6 +261,15 @@ fun HomeScreen(vm: HomeViewModel) {
     fun bidi(@androidx.annotation.StringRes id: Int, vararg args: Any) = ResourceLocale.stringBidi(ctx, id, rtl, *args)
     // #440: Tab order links the page's stops (icons, cards) in TalkBack's order and then the dock.
     val homeTab = remember { HomeTab() }
+    // #505 (row 195): follow keyboard focus into a hosted widget's own views (see [HomeTab.noteGlobalFocus]).
+    val homeRootView = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(homeRootView, homeTab) {
+        val listener = android.view.ViewTreeObserver.OnGlobalFocusChangeListener { old, new -> homeTab.noteGlobalFocus(old, new) }
+        homeRootView.viewTreeObserver.addOnGlobalFocusChangeListener(listener)
+        onDispose {
+            homeRootView.viewTreeObserver.takeIf { it.isAlive }?.removeOnGlobalFocusChangeListener(listener)
+        }
+    }
     val homeFocusManager = androidx.compose.ui.platform.LocalFocusManager.current
     androidx.compose.runtime.SideEffect { HomeTab.focusManagerSeen?.invoke(homeFocusManager) }
     // #448: focus that was on the Undo snackbar when it left (dismissed or timed out, not undone) goes on to Apps.
@@ -372,7 +381,7 @@ fun HomeScreen(vm: HomeViewModel) {
                 var waited = 0
                 while (!homeView.hasWindowFocus() && waited++ < GONE_WAIT_FRAMES) withFrameNanos { }
                 repeat(FOCUS_RESTORE_FRAMES) { withFrameNanos { } }
-                if (undoSnack == snack) homeView.announceForAccessibility(text)
+                if (undoSnack === snack) homeView.announceForAccessibility(text)
             }
         }
     }

@@ -54,7 +54,11 @@ internal suspend fun HomeTab.restoreFocus(fr: FocusReturn, accessibility: Boolea
             // `requestFocus` and must not be the only attempt. The dots are not keyboard-focusable and the
             // label only with two pages: the top bar is the last resort.
             val ok = order.any { k ->
-                holder(k).id >= 0 && inputEntry(k)?.let { r -> runCatching { r.requestFocus() }.getOrDefault(false) } == true
+                if (holder(k).id < 0) return@any false
+                // #507: with TalkBack on, a bound hosted widget takes focus on its own view, not on a view inside it (its search field).
+                val widget = if (accessibility) hostView(k) else null
+                if (widget != null) return@any focusHostItself(widget)
+                inputEntry(k)?.let { r -> runCatching { r.requestFocus() }.getOrDefault(false) } == true
             }
             if (!ok) runCatching { top.requestFocus() }
         }
@@ -66,6 +70,21 @@ internal suspend fun HomeTab.restoreFocus(fr: FocusReturn, accessibility: Boolea
             if (widget != null) widget.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
             else if (h != null && v != null) requestAccessibilityFocus(v, h.id)
         }
+    }
+}
+
+/** #507: focus [host] itself, never a descendant: descendants are blocked while it asks, then unblocked again. */
+internal fun focusHostItself(host: android.view.View): Boolean {
+    val g = host as? android.view.ViewGroup ?: return runCatching { host.requestFocus() }.getOrDefault(false)
+    val was = g.descendantFocusability
+    val focusable = g.isFocusable
+    return try {
+        g.descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        g.isFocusable = true
+        g.requestFocus() && g.isFocused
+    } finally {
+        g.descendantFocusability = was
+        if (!g.isFocused) g.isFocusable = focusable
     }
 }
 
