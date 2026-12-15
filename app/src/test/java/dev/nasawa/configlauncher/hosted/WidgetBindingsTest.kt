@@ -105,16 +105,86 @@ class WidgetBindingsTest {
         assertEquals(listOf(8), host.deleted)
     }
 
-    @Test fun heldBindingNeverAppliesToAnElementTheAgentReAdds() {
-        val host = FakeHost(7)
-        val b = WidgetBindings(tmp.newFolder(), host).apply { put("w-1", bound(7)) }
+    // #499 (row 166), Archimedes: the agent re-adds the same id during an Undo window. The held binding goes back to it (no
+    // placeholder next to an unused held id), and the window's release or a later settle must not free it from under the element.
+    @Test fun heldBindingGoesBackToAnElementTheAgentReAddsAndIsNotFreedFromUnderIt() {
+        val dir = tmp.newFolder(); val host = FakeHost(7)
+        val b = WidgetBindings(dir, host).apply { put("w-1", bound(7)) }
         b.hold("w-1")
         b.settle(cfg(doc()))                 // the Remove write
+        assertTrue(b.isAside("w-1")); assertNull(b.binding("w-1"))
         b.settle(cfg(doc(aw("w-1"))))        // the agent adds a widget with the same id during the window
-        assertNull(b.binding("w-1"))         // → Tap to set up, not the held ID
-        assertTrue(host.deleted.isEmpty())   // still held (Undo would write nothing: undo_element_back)
-        b.release("w-1")
+        assertEquals(bound(7), b.binding("w-1")); assertFalse(b.isAside("w-1")); assertFalse(b.isHeld("w-1"))
+        assertEquals("kept on disk too", bound(7), WidgetBindings(dir, host).binding("w-1"))
+        b.release("w-1")                     // the window ends (Undo said undo_element_back and wrote nothing)
+        assertTrue("not freed from under the element", host.deleted.isEmpty())
+        assertEquals(bound(7), b.binding("w-1"))
+        b.settle(cfg(doc(aw("w-1"))))
+        assertTrue(host.deleted.isEmpty()); assertEquals(bound(7), b.binding("w-1"))
+        b.restore("w-1")                     // a late restore is a no-op
+        assertEquals(bound(7), b.binding("w-1")); assertTrue(host.deleted.isEmpty())
+        // From then on it is an ordinary binding: the element leaving the file frees it.
+        b.settle(cfg(doc()))
         assertEquals(listOf(7), host.deleted)
+    }
+
+    @Test fun heldBindingIsNotHandedToAnElementWithAnotherProviderOrProfile() {
+        val host = FakeHost(7, 8)
+        val b = WidgetBindings(tmp.newFolder(), host).apply { put("w-1", bound(7)); put("w-2", bound(8)) }
+        b.hold("w-1"); b.hold("w-2"); b.settle(cfg(doc()))
+        b.settle(cfg(doc(aw("w-1", cls = ".Other"), aw("w-2", x = 1).replace("\"}}}", "\"},\"profile\":\"work\"}}"))))
+        assertNull(b.binding("w-1")); assertNull(b.binding("w-2"))
+        assertTrue(b.isAside("w-1")); assertTrue(b.isAside("w-2"))
+        assertTrue(host.deleted.isEmpty())
+        b.release("w-1"); b.release("w-2")
+        assertEquals(listOf(7, 8), host.deleted)
+    }
+
+    @Test fun heldBindingStaysAsideWhenTheReAddedElementAlreadyHasABindingOfItsOwn() {
+        val host = FakeHost(7)
+        val b = WidgetBindings(tmp.newFolder(), host).apply { put("w-1", bound(7)) }
+        b.hold("w-1"); b.settle(cfg(doc()))
+        host.alive += 9; b.put("w-1", bound(9))          // the agent's element was bound (9) before the next load
+        b.settle(cfg(doc(aw("w-1"))))
+        assertEquals(bound(9), b.binding("w-1")); assertTrue(b.isAside("w-1"))
+        b.release("w-1")                                  // frees only the held id, never the element's own
+        assertEquals(listOf(7), host.deleted)
+        assertEquals(bound(9), b.binding("w-1"))
+        b.settle(cfg(doc(aw("w-1")))); assertEquals(listOf(7), host.deleted)
+    }
+
+    @Test fun aDeadHeldIdIsDroppedWhenItIsHandedBack() {
+        val host = FakeHost(7, 8)
+        val b = WidgetBindings(tmp.newFolder(), host).apply { put("w-1", bound(7)); put("w-2", bound(8)) }
+        b.hold("w-1"); b.settle(cfg(doc(aw("w-2", x = 1))))
+        host.alive -= 7                                   // Android deleted it meanwhile (provider uninstalled)
+        b.settle(cfg(doc(aw("w-1"), aw("w-2", x = 1))))
+        assertNull(b.binding("w-1")); assertEquals(bound(8), b.binding("w-2"))
+    }
+
+    @Test fun shownAddsTheSetAsideBindingsAndAnEntryOfItsOwnWins() {
+        val host = FakeHost(7, 8)
+        val b = WidgetBindings(tmp.newFolder(), host).apply { put("w-1", bound(7)); put("w-2", bound(8)) }
+        assertEquals(b.all(), b.shown())
+        b.hold("w-1"); b.settle(cfg(doc(aw("w-2", x = 1))))
+        assertEquals(setOf("w-2"), b.all().keys)
+        assertEquals(mapOf("w-1" to bound(7), "w-2" to bound(8)), b.shown())
+        host.alive += 9; b.put("w-1", bound(9))
+        assertEquals(bound(9), b.shown()["w-1"])
+        b.release("w-1")
+        b.settle(cfg(doc(aw("w-1"), aw("w-2", x = 1))))
+        assertEquals(b.all(), b.shown())
+    }
+
+    @Test fun forgetDropsADeadSetAsideBindingToo() {
+        val host = FakeHost(7)
+        val b = WidgetBindings(tmp.newFolder(), host).apply { put("w-1", bound(7)) }
+        b.hold("w-1"); b.settle(cfg(doc()))
+        b.forget("w-1", 99)                               // another id: nothing
+        assertTrue(b.isAside("w-1")); assertTrue(host.deleted.isEmpty())
+        b.forget("w-1", 7)
+        assertFalse(b.isAside("w-1")); assertNull(b.shown()["w-1"]); assertEquals(listOf(7), host.deleted)
+        b.restore("w-1")                                  // the Undo write later finds nothing to put back: setup placeholder
         assertNull(b.binding("w-1"))
     }
 
@@ -127,6 +197,75 @@ class WidgetBindingsTest {
         b.restore("w-1")
         assertEquals(bound(7), b.binding("w-1"))
         assertEquals(listOf(9), host.deleted)
+    }
+
+    // #502 review (Grace): remove -> the agent re-adds the same id (handover) -> remove again while the first window is open ->
+    // the first window ends. Its release is keyed to its own removal, so it must not free the id the second removal holds.
+    @Test fun theFirstWindowsReleaseDoesNotFreeTheIdTheSecondRemovalHolds() {
+        val host = FakeHost(7)
+        val b = WidgetBindings(tmp.newFolder(), host).apply { put("w-1", bound(7)) }
+        b.settle(cfg(doc(aw("w-1"))))
+        assertTrue(b.hold("w-1")); val first = b.holdToken("w-1")
+        b.settle(cfg(doc()))                                  // first Remove write
+        assertTrue(b.isAside("w-1"))
+        b.settle(cfg(doc(aw("w-1"))))                         // the agent re-adds w-1: handover
+        assertEquals(bound(7), b.binding("w-1"))
+        assertTrue(b.hold("w-1")); val second = b.holdToken("w-1")
+        assertTrue(first != second)
+        b.settle(cfg(doc()))                                  // second Remove write
+        assertTrue(b.isAside("w-1"))
+        b.release("w-1", first)                               // the first window ends (the second removal replaced its snackbar)
+        assertTrue("still held for the second Undo", b.isAside("w-1"))
+        assertTrue(host.deleted.isEmpty())
+        b.restore("w-1")                                      // the second Undo
+        assertEquals(bound(7), b.binding("w-1"))
+        b.settle(cfg(doc(aw("w-1"))))
+        assertEquals(bound(7), b.binding("w-1")); assertTrue(host.deleted.isEmpty())
+        // Removed a third time and not undone: its own window frees the id, exactly once; older tokens free nothing.
+        b.hold("w-1"); val third = b.holdToken("w-1")
+        b.settle(cfg(doc()))
+        b.release("w-1", second)
+        assertTrue(b.isAside("w-1")); assertTrue(host.deleted.isEmpty())
+        b.release("w-1", third)
+        assertEquals(listOf(7), host.deleted); assertFalse(b.isAside("w-1"))
+        b.release("w-1", third)
+        assertEquals(listOf(7), host.deleted)
+    }
+
+    @Test fun aReleaseWithNoTokenOfItsOwnOrAnOldTokenFreesNothing() {
+        val host = FakeHost(7)
+        val b = WidgetBindings(tmp.newFolder(), host).apply { put("w-1", bound(7)) }
+        b.hold("w-1"); val t = b.holdToken("w-1")
+        b.settle(cfg(doc()))
+        b.release("w-1", -1L)                                 // a removal that held nothing
+        b.release("w-1", t + 1)
+        assertTrue(b.isAside("w-1")); assertTrue(host.deleted.isEmpty())
+        b.release("w-1", t)
+        assertEquals(listOf(7), host.deleted)
+    }
+
+    @Test fun aSkippedReAddedElementDoesNotTakeTheHeldBinding() {
+        // #502 review nit (M9): a re-added element skipped by requires above this app's level is not a shown widget: the binding stays aside.
+        val host = FakeHost(7)
+        val b = WidgetBindings(tmp.newFolder(), host).apply { put("w-1", bound(7)) }
+        b.hold("w-1"); b.settle(cfg(doc()))
+        b.settle(cfg(doc(aw("w-1").replace("\"requires\":5", "\"requires\":9"))))
+        assertNull(b.binding("w-1")); assertTrue(b.isAside("w-1"))
+        assertEquals(bound(7), b.shown()["w-1"])
+        b.release("w-1")
+        assertEquals(listOf(7), host.deleted)
+    }
+
+    @Test fun releaseOfAnAsideBindingBumpsTheVersionSoTheGridRedraws() {
+        // #502 review nit: an Undo whose write failed while the element is still shown draws the aside id; the release must notify.
+        val host = FakeHost(7)
+        val b = WidgetBindings(tmp.newFolder(), host).apply { put("w-1", bound(7)) }
+        b.hold("w-1"); b.settle(cfg(doc()))
+        assertTrue(b.isAside("w-1"))
+        val v = b.version.value
+        b.release("w-1")
+        assertTrue("version bumped", b.version.value > v)
+        assertNull(b.shown()["w-1"])
     }
 
     @Test fun releaseBeforeAnySettleSawTheRemoval() {
@@ -270,7 +409,7 @@ class WidgetBindingsTest {
         b.setAside("w-2"); b.setAside("w-2")
         assertNull(b.binding("w-2")); assertTrue(b.isAside("w-2"))
         b.settle(cfg(doc(aw("w-1"), aw("w-2", x = 2))))
-        assertNull("an agent's re-added w-2 doesn't get ID 8", b.binding("w-2"))
+        assertEquals("#499: an agent's re-added w-2 gets the held ID 8 back", bound(8), b.binding("w-2"))
         assertTrue(host.deleted.isEmpty())
     }
 }

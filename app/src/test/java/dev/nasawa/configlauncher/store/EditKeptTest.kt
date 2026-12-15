@@ -76,6 +76,9 @@ class EditKeptTest {
         }
     }
 
+    private val heldBinding = dev.nasawa.configlauncher.hosted.WidgetBindings.Binding(55,
+        dev.nasawa.configlauncher.hosted.WidgetBindings.Provider("com.example", ".W"), "personal", dev.nasawa.configlauncher.hosted.WidgetBindings.State.BOUND)
+
     private class FakeHost(vararg ids: Int) : dev.nasawa.configlauncher.hosted.WidgetBindings.Host {
         val alive = ids.toMutableSet(); val deleted = mutableListOf<Int>()
         override fun ids() = alive.toIntArray()
@@ -97,7 +100,7 @@ class EditKeptTest {
         assertEquals(listOf("kept", "unkept", "kept"), log)
     }
 
-    @Test fun aFailedUndoWriteSetsTheBindingAsideSoARetryAfterAnAgentReAddNeverHandsItOver() = runBlocking {
+    @Test fun aFailedUndoWriteSetsTheBindingAsideSoARetryAfterAnAgentReAddHandsItOverOnlyWhenSettleSeesIt() = runBlocking {
         // Grace (#314 GO): editKept gave the IDs back before the write; the write failed, the agent re-added w-a, and the
         // Retry's merge skipped the Restore with the old ID 55 already back, so the agent's element got it.
         val dir = tmp.newFolder()
@@ -128,11 +131,14 @@ class EditKeptTest {
         assertTrue(e.retrySave())
         assertEquals(dev.nasawa.configlauncher.ui.ElementUndo.Undone.Back, out.await())
         assertEquals(2 to 2, onDisk(inner).elements!!.single().let(::pos))
-        assertNull("the agent's element never gets the old ID", bindings.binding("w-a"))
-        assertTrue(bindings.isAside("w-a"))
+        // #499 (Archimedes, row 166): the re-added element (same id and provider) takes the held ID back in the settle, so it is a live
+        // widget and not a placeholder next to an unused held ID; the window's release must not free it from under the element.
+        assertEquals(heldBinding, bindings.binding("w-a"))
+        assertFalse(bindings.isAside("w-a"))
         assertNull("#319 review: no '1 change skipped' under 'already back'", e.state.value.merge)
         undo.release(removed)
-        assertEquals(listOf(55), host.deleted)
+        assertTrue("not freed from under the agent's element", host.deleted.isEmpty())
+        assertEquals(heldBinding, bindings.binding("w-a"))
     }
 
     /** Engine + [WidgetBindings] + [ElementUndo] as HomeScreen wires them, on [src]. */
@@ -166,12 +172,14 @@ class EditKeptTest {
         src.beforeWrite = { inner.file.writeText(doc(7, agentEl)); inner.file.setLastModified(5000) }
         assertEquals(dev.nasawa.configlauncher.ui.ElementUndo.Undone.Back, w.undo.undo(removed))
         assertEquals("the agent's file, merged", 2 to 2, onDisk(inner).elements!!.single().let(::pos))
-        assertNull("the agent's element never gets the old ID", w.bindings.binding("w-a"))
-        assertTrue(w.bindings.isAside("w-a"))
+        // #499 (row 166): the agent's re-added w-a takes the held ID back in the settle (it was not restored by the Undo, which was skipped).
+        assertEquals(heldBinding, w.bindings.binding("w-a"))
+        assertFalse(w.bindings.isAside("w-a"))
         assertNull(w.e.state.value.issue)
         assertNull("only the Undo was skipped, and it says so itself", w.e.state.value.merge)
         w.undo.release(removed)
-        assertEquals(listOf(55), w.host.deleted)
+        assertTrue("not freed from under the agent's element", w.host.deleted.isEmpty())
+        assertEquals(heldBinding, w.bindings.binding("w-a"))
     }
 
     @Test fun anotherSkippedChangeStillGetsTheSkipSnackbarNextToAnUndoSkip() = runBlocking {

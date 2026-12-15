@@ -47,10 +47,25 @@ class ConsentStore(private val dir: File?, private val clock: () -> Long = Syste
         val cards = Consent.cards(c, featureLevel)
         // Every id still in the file, shown or skipped: a card skipped for now (e.g. a newer `requires`) keeps its approval.
         val ids = c.elements.orEmpty().mapNotNull { (it["id"] as? JsonPrimitive)?.content }.toSet()
-        // #303 §16.7.1: a held record whose card left the file is set aside (not GC'd, never applied to a re-add).
-        entries.forEach { (id, e) -> if (id !in ids && id in held && id !in aside) aside[id] = e }
+        // Remember what each element is while it is in the file, so a re-add can be compared with it (#502, row 166).
+        for (e in c.elements.orEmpty()) (e["id"] as? JsonPrimitive)?.content?.let { seen[it] = ident(e) }
+        // #303 §16.7.1: a held record whose card left the file is set aside (not GC'd).
+        entries.forEach { (id, e) -> if (id !in ids && id in held && id !in aside) { aside[id] = e; (seen[id] ?: fromLines(e))?.let { asideIdent[id] = it } } }
         held.retainAll { it !in ids || it in aside }
         val next = entries.filterKeys { it in ids }.toMutableMap()
+        // #502 (Archimedes, row 166): a set-aside approval whose element is in the file again (the agent re-added the id during an
+        // Undo window) goes back to it, but only when the element id, provider, profile and consent scope (the origins and
+        // entities the approval covers) are all unchanged, and the element is a shown card. Otherwise the re-added element
+        // gets a fresh consent tile and the record stays aside. The hold ends here, so the window's release can't take it away.
+        val byId = c.elements.orEmpty().mapNotNull { e -> (e["id"] as? JsonPrimitive)?.content?.let { it to e } }.toMap()
+        for ((id, rec) in aside.toMap()) {
+            val e = byId[id] ?: continue
+            if (id in next) continue
+            if (Elements.typeOf(e, featureLevel) != dev.nasawa.configlauncher.config.Card) continue
+            val was = asideIdent[id] ?: continue
+            if (ident(e) != was) continue
+            next[id] = rec; aside.remove(id); asideIdent.remove(id); held -= id; holdGen.remove(id)
+        }
         cards.forEach { (_, e) ->
             val id = (e["id"] as JsonPrimitive).content
             val lines = Consent.lines(e, featureLevel)
@@ -82,9 +97,42 @@ class ConsentStore(private val dir: File?, private val clock: () -> Long = Syste
      * #303 NW-6 (ux.md §16.7.1): keep [id]'s record (ceiling, Always allow, Turn off, history) through the Remove's
      * Undo window. **Call this before the Remove write**: [settle] runs inside that write and would GC the record.
      * The first settle without the card sets it aside: out of [entries], so a card the agent re-adds with the same id
-     * starts from scratch; only [restore] puts it back. In memory only (an app close = released).
+     * starts from scratch unless provider, profile and consent scope are unchanged (#502, row 166); [restore] puts it back on Undo. In memory only (an app close = released).
      */
-    @Synchronized fun hold(id: String): Boolean = (id in entries).also { if (it) held += id }
+    @Synchronized fun hold(id: String): Boolean = (id in entries).also { if (it) { held += id; holdGen[id] = ++genSeq } }
+
+    private var genSeq = 0L
+    private val holdGen = mutableMapOf<String, Long>()
+    /** #502 review: the token of [id]'s current hold (0 when never held). */
+    @Synchronized fun holdToken(id: String): Long = holdGen[id] ?: 0L
+    /** #502 review: [release] for the removal whose hold had [token]; a later removal of the same id has another token. */
+    @Synchronized fun release(id: String, token: Long) {
+        if (token <= 0L || holdGen[id] != token || id !in held) return
+        release(id)
+    }
+
+    /** What a re-added element must keep to inherit a held approval: type, provider, profile, and the consent scope (origins, entities). */
+    private data class Ident(val type: String?, val provider: String?, val profile: String?, val origins: Set<String>, val entities: Set<String>)
+    private val seen = mutableMapOf<String, Ident>()
+    private val asideIdent = mutableMapOf<String, Ident>()
+
+    /** No settle saw the element (e.g. approved before the first load): a card, with the scope of the lines it last had. */
+    private fun fromLines(e: Consent.Entry): Ident? = (e.lines ?: e.ceiling.toList()).let { l ->
+        Ident("card", null, null, Consent.netOrigins(l) + l.filter { it.startsWith("ui.openUrl ") }.map { it.removePrefix("ui.openUrl ") },
+            l.mapNotNull { Consent.secretOf(it)?.first }.toSet() + l.filter { it.startsWith("ui.openApp ") }.map { it.removePrefix("ui.openApp ") })
+    }
+
+    private fun ident(e: JsonObject): Ident {
+        fun JsonObject.s(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        val content = e["content"] as? JsonObject
+        val p = content?.get("provider") as? JsonObject
+        val provider = p?.let { (it.s("package") ?: "") + "/" + (it.s("class") ?: "") }
+        val profile = if (content != null) content.s("profile") ?: "personal" else null
+        val lines = Consent.lines(e, featureLevel)
+        val origins = Consent.netOrigins(lines) + lines.filter { it.startsWith("ui.openUrl ") }.map { it.removePrefix("ui.openUrl ") }
+        val entities = lines.mapNotNull { Consent.secretOf(it)?.first }.toSet() + lines.filter { it.startsWith("ui.openApp ") }.map { it.removePrefix("ui.openApp ") }
+        return Ident(e.s("type"), provider, profile, origins, entities)
+    }
 
     /** Undo succeeded (call once the Undo write keeps the restore, before that write; #314 review): the record is back, no re-prompt. */
     @Synchronized fun restore(id: String) {

@@ -388,9 +388,11 @@ fun HomeScreen(vm: HomeViewModel) {
         val holds = listOfNotNull(
             widgets.bindings?.let { b -> object : ElementUndo.Hold {
                 override fun hold(id: String) = b.hold(id); override fun restore(id: String) = b.restore(id); override fun release(id: String) = b.release(id)
+                override fun holdToken(id: String) = b.holdToken(id); override fun release(id: String, token: Long) = b.release(id, token)
                 override fun setAside(id: String) = b.setAside(id) } },
             consent?.let { cs -> object : ElementUndo.Hold {
                 override fun hold(id: String) = cs.hold(id); override fun restore(id: String) = cs.restore(id); override fun release(id: String) = cs.release(id)
+                override fun holdToken(id: String) = cs.holdToken(id); override fun release(id: String, token: Long) = cs.release(id, token)
                 override fun setAside(id: String) = cs.setAside(id) } },
         )
         ElementUndo({ vm.store.shownConfig() }, { e -> vm.store.tryEdit(e) }, holds) { e, onKept, onUnkept -> vm.store.editKept(e, onKept, onUnkept) }

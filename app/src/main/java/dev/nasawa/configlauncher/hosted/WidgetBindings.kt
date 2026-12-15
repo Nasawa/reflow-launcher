@@ -24,10 +24,13 @@ import java.io.FileOutputStream
  *   never deletes a binding. IDs whose element left the file, or whose element now names another provider or profile
  *   (→ `needsSetup`), are deleted; so are host IDs nobody owns (orphans, e.g. after a corrupt store).
  * - Undo hold for NW-6 (#303, ux.md §16.7.1): a [hold]-ed binding is **set aside** by the first [settle] that sees its
- *   element gone: out of [all], so it never applies to an element the agent adds with the same id, but its ID is
- *   still owned (no orphan sweep). Only [restore] (a successful Undo) puts it back; [release] (the window ended)
- *   frees the ID. Set-aside bindings live in memory only: after the app closes the file no longer lists them, so the
+ *   element gone: out of [all], and its ID is still owned (no orphan sweep). Only [restore] (a successful Undo) puts it
+ *   back; [release] (the window ended) frees the ID. Since #499 (row 166) a re-added element with the same id, provider
+ *   and profile gets it back in [settle] (see below). Set-aside bindings live in memory only: after the app closes the file no longer lists them, so the
  *   next settle frees their IDs as orphans (= released).
+ * - #499: a set-aside binding is reused, not ignored, once its element is in the file again. [settle] hands it back to an
+ *   element with the same id and provider (the agent re-added it during the window), and [shown] lets the grid draw the
+ *   element with it in the gap between an Undo's in-memory edit and its write ([restore] runs at the write).
  */
 class WidgetBindings(private val dir: File?, private val host: Host) {
     /** The parts of `AppWidgetHost` the store needs (fake in tests). */
@@ -62,6 +65,13 @@ class WidgetBindings(private val dir: File?, private val host: Host) {
 
     @Synchronized fun all(): Map<String, Binding> = entries.toMap()
     @Synchronized fun binding(elementId: String): Binding? = entries[elementId]
+    /**
+     * #499: [all] plus the set-aside bindings (an entry of its own wins), for drawing the grid. An Undo shows its element in the
+     * shown model at once but only [restore]s the binding when the write runs (up to the 750 ms debounce later); in that gap the
+     * element has no entry, and used to be drawn as "Tap to set up". A set-aside id is still owned and valid (a dead one is
+     * dropped by [forget] when the grid can't make its view), so the grid draws it, and its view is created like any other.
+     */
+    @Synchronized fun shown(): Map<String, Binding> = if (aside.isEmpty()) entries.toMap() else aside + entries
     @Synchronized fun isHeld(elementId: String) = elementId in held
 
     /** NW-4: an ID was allocated and the bind flow is running. */
@@ -98,6 +108,17 @@ class WidgetBindings(private val dir: File?, private val host: Host) {
             // A held binding seen with its element present (before the Remove write, or after Undo): plain again.
             if (e != null && id in held && id !in aside) held -= id
         }
+        // #499 (row 166): a set-aside binding whose element is in the file again (the agent re-added the id during an Undo window)
+        // is handed back to it instead of leaving it a "Tap to set up" placeholder next to a held, unused id. Only for the same
+        // provider and profile (the rule for any binding), and not when the element already got a binding of its own. Un-held
+        // here, so the window's [release] (and a later settle) can't free the id from under the element.
+        for ((id, b) in aside.toMap()) {
+            val e = els[id] ?: continue
+            if (id in next) continue
+            if (Elements.typeOf(e) != AppWidget) continue   // a skipped element (requires above this app's level) or another type: stays aside
+            if (target(e) != (norm(b.provider) to b.profile)) continue
+            next[id] = b; aside.remove(id); held -= id
+        }
         val alive = aliveIds()
         // #308 review (5): Android already deleted the ID (e.g. the provider was uninstalled): the binding is gone too.
         if (alive != null && (alive.isNotEmpty() || next.isEmpty())) next.entries.removeAll { it.value.appWidgetId !in alive }
@@ -120,7 +141,13 @@ class WidgetBindings(private val dir: File?, private val host: Host) {
 
     /** #309 review: [elementId]'s ID can't be shown any more (Android has no widget for it): free it → `needsSetup`. */
     @Synchronized fun forget(elementId: String, appWidgetId: Int) {
-        val b = entries[elementId]?.takeIf { it.appWidgetId == appWidgetId } ?: return
+        val b = entries[elementId]?.takeIf { it.appWidgetId == appWidgetId }
+        if (b == null) {
+            // #499: a set-aside binding drawn in the Undo gap ([shown]) that turns out to be dead.
+            val a = aside[elementId]?.takeIf { it.appWidgetId == appWidgetId } ?: return
+            aside.remove(elementId); host.delete(a.appWidgetId); save()
+            return
+        }
         entries.remove(elementId); host.delete(b.appWidgetId); save()
     }
 
@@ -129,7 +156,23 @@ class WidgetBindings(private val dir: File?, private val host: Host) {
      * **Call this before the Remove write.** [settle] runs inside that write (the engine settles after every
      * successful write, the phone's own included), so a binding that isn't held yet is freed immediately.
      */
-    @Synchronized fun hold(elementId: String): Boolean = (elementId in entries).also { if (it) held += elementId }
+    @Synchronized fun hold(elementId: String): Boolean = (elementId in entries).also { if (it) { held += elementId; holdGen[elementId] = ++genSeq } }
+
+    private var genSeq = 0L
+    /** The hold generation of [elementId]: bumped by every [hold] that starts a new removal, so a removal can be told from a later one of the same id. */
+    private val holdGen = mutableMapOf<String, Long>()
+    /** #502 review: the token of [elementId]'s current hold (0 when never held), stored on the removal and given back to [release]. */
+    @Synchronized fun holdToken(elementId: String): Long = holdGen[elementId] ?: 0L
+
+    /**
+     * #502 review: [release] for the removal whose hold had [token] ([holdToken]). A hold that a handover ended, or a later removal
+     * of the same id, has another token (or none), so an older window ending can't free what a newer removal holds. Token -1: this
+     * removal held nothing.
+     */
+    @Synchronized fun release(elementId: String, token: Long) {
+        if (token <= 0L || holdGen[elementId] != token || elementId !in held) return
+        release(elementId)
+    }
 
     /**
      * NW-6 Undo succeeded (call it once the Undo write keeps the restore, before that write; #314 review): the set-aside binding is
@@ -146,7 +189,8 @@ class WidgetBindings(private val dir: File?, private val host: Host) {
 
     /**
      * #314 GO follow-up: the Undo write that [restore] ran for failed, so the file still has no element: set the binding
-     * aside again (and keep it held), so a later settle can't hand it to an element the agent re-adds with this id.
+     * aside again (and keep it held). Since #499 (row 166) a later settle hands it to an element the agent re-adds with this id
+     * only when that element has the same provider and profile.
      */
     @Synchronized fun setAside(elementId: String) {
         if (elementId !in held || elementId in aside) return
@@ -157,7 +201,8 @@ class WidgetBindings(private val dir: File?, private val host: Host) {
 
     /** NW-6: the Undo window ended without a successful Undo. A set-aside binding's ID is freed (`deleteAppWidgetId`). */
     @Synchronized fun release(elementId: String) {
-        aside.remove(elementId)?.let { host.delete(it.appWidgetId) }
+        // save(): the aside binding may be drawn (shown()) while the element is still in the shown model; the version bump redraws the grid.
+        aside.remove(elementId)?.let { host.delete(it.appWidgetId); save() }
         // Not settled without its element yet (the write is still pending): the next settle treats it as gone.
         if (held.remove(elementId) && elementId !in lastIds) entries.remove(elementId)?.let { host.delete(it.appWidgetId); save() }
     }

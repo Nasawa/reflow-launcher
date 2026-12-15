@@ -123,7 +123,8 @@ class WidgetRuntime(
     private val sizeChecks = SizeChecks(runCatching { app.getSharedPreferences(SizeChecks.PREFS, Context.MODE_PRIVATE) }.getOrNull())
 
     fun tiles(c: LauncherConfig, pageId: String? = null): List<HostedWidgets.Tile> {
-        val all = bindings?.all().orEmpty()
+        // #499: the set-aside bindings too, so an Undo's element is not a "Tap to set up" placeholder until its write restores it.
+        val all = bindings?.shown().orEmpty()
         val live = HostedWidgets.tiles(c, all, lookup, failed.filter { (e, id) -> all[e]?.appWidgetId == id }.keys, pageId) { id, pkg, cls ->
             flow.hint(id) ?: BindFlow.Hint.BINDING.takeIf { flow.silentPending(id, info(pkg, cls)?.let(::target)) }
         }
