@@ -146,4 +146,14 @@ class HomeBannerCardControl510Test {
         touchClose()
         assertEquals("Agent usage, widget", focused())
     }
+
+    /** #510: a plain touch on close (focus not taken away beforehand) with focus on the card's Reload data button keeps it there. */
+    @Test fun aPlainTouchOnCloseWithFocusOnTheCardsReloadButtonKeepsThatButton() {
+        compose.waitForIdle()
+        tabTo("Reload data")
+        dismiss().performTouchInput { click() }
+        settle()
+        assertFalse("the banner collapsed", bannerShown())
+        assertEquals("Reload data", focused())
+    }
 }

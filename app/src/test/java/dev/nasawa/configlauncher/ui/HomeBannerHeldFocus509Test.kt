@@ -214,4 +214,27 @@ class HomeBannerHeldFocus509Test {
         touchClose()
         assertEquals("HOST", hostLabel())
     }
+
+    /**
+     * #509 / #511: focus on a control inside a hosted widget; during the close touch (after its first down, before the click)
+     * the widget's views are rebuilt with new ids. The held control is gone, so focus ends on that widget's own view, never
+     * on the page label or another item.
+     */
+    @Test fun closeWhoseHeldWidgetControlIsGoneEndsOnThatWidgetsOwnView() {
+        compose.waitForIdle(); addControls()
+        tabTo("B2")
+        takeFocusAway()
+        dismiss().performTouchInput { down(center) }
+        compose.waitForIdle()
+        val host = hostView()!!
+        compose.runOnUiThread {
+            host.removeAllViews()
+            for (t in listOf("1", "2", "3")) host.addView(Button(compose.activity).apply { text = "N" + t; isFocusable = true })
+        }
+        compose.waitForIdle()
+        dismiss().performTouchInput { up() }
+        settle()
+        assertFalse("the banner collapsed", bannerShown())
+        assertEquals("HOST", hostLabel())
+    }
 }
