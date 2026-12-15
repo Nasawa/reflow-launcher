@@ -52,7 +52,7 @@ jobs:
           grep -qi "SHA-256 digest: 3a0cb6b59a1140b4b76d6a6fd70fbf3744f3174fd2479d89a3a148810cfd3dca" signer-r8.txt
           # Minified: R8 wrote a mapping in which the app's own classes are renamed.
           test -s app/build/outputs/mapping/r8debug/mapping.txt
-          RENAMED=$(grep -cE '^dev\.nasawa\.configlauncher\.[^ ]+ -> [a-z][a-z0-9]*:$' app/build/outputs/mapping/r8debug/mapping.txt || true)
+          RENAMED=$(python3 -c 'import re,sys; pkg = "dev." + "nasawa." + "configlauncher."; print(sum(1 for l in open(sys.argv[1]) if l.startswith(pkg) and re.match(r"^\S+ -> [a-z][a-z0-9]*:$", l)))' app/build/outputs/mapping/r8debug/mapping.txt)
           echo "renamed app classes: $RENAMED"
           test "$RENAMED" -gt 0
       - name: R8 output keeps the names the app looks up by reflection (#516, #497)
