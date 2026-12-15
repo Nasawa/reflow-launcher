@@ -161,7 +161,7 @@ internal class HomeTab {
     fun noteBannerFocus(review: Boolean, focused: Boolean) {
         val was = bannerHasFocus()
         if (review) reviewFocused = focused else dismissFocused = focused
-        if (focused) { lost = null; lostHeld = null; lastHeld = HeldFocus(node = lastHeld?.node, banner = true) }
+        if (focused) { lost = null; lostHeld = null; lastHeld = HeldFocus(banner = true) }
         else if (was && nothingFocused()) { lost = LostFocus(null, downs); lostHeld = HeldFocus(banner = true); lostHeldAt = downs }
         else if (was) focusMaybeLost()
     }
@@ -187,7 +187,6 @@ internal class HomeTab {
      */
     internal class HeldFocus(
         val view: android.view.View? = null,
-        val node: Any? = null,
         val stop: FocusRequester? = null,
         val ownerKey: String? = null,
         val ownerViewId: Int = android.view.View.NO_ID,
@@ -195,34 +194,38 @@ internal class HomeTab {
     )
     /** The home screen's root view (the Compose view), for reading what has focus. */
     var rootView: android.view.View? = null
-        set(v) {
-            field = v
-            if (v != null && !composeListened) composeListened = ComposeFocusAccess.listen(v) { _, new -> if (new != null) composeFocused(new) else focusMaybeLost() }
-        }
-    private var composeListened = false
     /** The last thing that had keyboard focus, with the stop noted for it. */
     private var lastHeld: HeldFocus? = null
-    /** Focus noted by [noteFocus] for the Compose stop that has it, matched to the node. */
-    private var notedStop: FocusRequester? = null
+
+    /**
+     * #510 (Archimedes, #516 rework): a card's inner Compose controls (Reload data, Open) have no stop of their own, so each gets
+     * a FocusRequester and reports its focus here. [focusedInner] is the inner control that has focus now, if any.
+     */
+    private val innerReqs = mutableMapOf<String, FocusRequester>()
+    private class InnerFocus(val cardKey: String, val id: String, val req: FocusRequester)
+    private var focusedInner: InnerFocus? = null
+    fun innerRequester(cardKey: String, id: String): FocusRequester = innerReqs.getOrPut("$cardKey/$id") { FocusRequester() }
+    fun noteInnerFocus(cardKey: String, id: String, req: FocusRequester, focused: Boolean) {
+        if (focused) {
+            focusedInner = InnerFocus(cardKey, id, req)
+            lastHeld = HeldFocus(stop = req, ownerKey = cardKey)
+            lostHeld = null
+        } else if (focusedInner?.req === req) {
+            val was = lastHeld
+            focusedInner = null
+            if (anythingFocused()) return
+            lostHeld = was ?: HeldFocus(stop = req, ownerKey = cardKey); lostHeldAt = downs
+            lastHeld = null
+        }
+    }
     private fun hostKeyOf(v: android.view.View?): Pair<String, android.view.View>? {
         if (v == null) return null
         for ((k, h) in hostViews) { var p: android.view.View? = v; while (p != null) { if (p === h) return k to h; p = p.parent as? android.view.View } }
         return null
     }
-    /** The grid stop (card or hosted widget) whose subtree holds the Compose focus target [node], if any. */
-    private fun ownerOfNode(node: Any?): String? {
-        val ids = ComposeFocusAccess.ancestorSemanticsIds(node)
-        if (ids.isEmpty()) return null
-        for ((k, h) in holders) {
-            if (h.id < 0 || h.id !in ids) continue
-            if (k.startsWith("l:") || k.startsWith("h:")) return k
-        }
-        return null
-    }
-    private fun composeFocused(node: Any) {
-        lastHeld = HeldFocus(node = node, stop = notedStop, ownerKey = ownerOfNode(node), banner = bannerHasFocus())
-        lostHeld = null
-    }
+    /** The card or hosted widget stop whose requester is [r], if [r] is one. */
+    private fun ownerKeyOfStop(r: FocusRequester): String? =
+        holders.keys.firstOrNull { (it.startsWith("l:") || it.startsWith("h:")) && entry(it) === r }
     private fun viewFocused(v: android.view.View, key: String) {
         lastHeld = HeldFocus(view = v, ownerKey = key, ownerViewId = v.id)
         lostHeld = null
@@ -234,14 +237,26 @@ internal class HomeTab {
         lostHeld = l; lostHeldAt = downs
         lastHeld = null
     }
+    internal fun anythingFocusedPublic(): Boolean = anythingFocused()
+    internal fun pageLabelHasFocus(): Boolean = pageLabelFocused
+    internal fun topHasFocus(): Boolean = top in focusedStops
+    /** A banner hand-off (or the keep-nothing clearing) is still to run or running. */
+    internal var bannerHanding = false
+    /** The banner just left and its hand-off has not finished: where focus goes is still being decided there. */
+    internal fun bannerHandOffPending(): Boolean = bannerHanding || bannerKeepFocus || bannerHeldFocus || bannerKeepNothing
+    /** #512: focus is on something other than the page label and other than the top bar's first button (where the framework puts it). */
+    internal fun focusMovedElsewhereFromPageLabel(): Boolean =
+        focusedStops.isNotEmpty() && focusedStops.lastOrNull() !== top && !pageLabelFocused
     private fun anythingFocused(): Boolean {
-        val root = rootView ?: return focusedStops.isNotEmpty() || bannerHasFocus() || focusedView != null
+        if (focusedStops.isNotEmpty() || bannerHasFocus() || focusedInner != null) return true
+        val root = rootView ?: return focusedView != null
         val f = root.rootView.findFocus() ?: return false
-        val host = hostKeyOf(f)
-        if (host != null && f !== host.second) return true
-        if (ComposeFocusAccess.isComposeView(f)) return ComposeFocusAccess.activeNode(f) != null
-        return f.isFocused
+        // A hosted widget's view (the widget itself or a control inside it) holds focus.
+        if (hostKeyOf(f) != null) return f.hasFocus()
+        // The Compose view keeps window focus even when no Compose node has it: only the records above say so.
+        return !isComposeView(f) && f.isFocused
     }
+    private fun isComposeView(v: android.view.View) = v === rootView
     private var lostHeld: HeldFocus? = null
     private var lostHeldAt = -1
 
@@ -291,15 +306,13 @@ internal class HomeTab {
     private var keptOwner: FocusRequester? = null
 
     fun noteFocus(r: FocusRequester, focused: Boolean) {
-        if (focused) {
-            notedStop = r
-            // A stop outside the banner has focus: whatever was noted before, the held focus is not the banner's.
-            lastHeld?.takeIf { it.node != null && it.view == null }?.let { lastHeld = HeldFocus(node = it.node, stop = r, ownerKey = it.ownerKey, banner = false) }
-        }
-        if (focused && rootView == null) { lastHeld = HeldFocus(stop = r, banner = false); lostHeld = null }
-        if (!focused && rootView == null && lastHeld?.stop === r) { lostHeld = lastHeld; lostHeldAt = downs; lastHeld = null }
+        if (focused) { lastHeld = HeldFocus(stop = r, ownerKey = ownerKeyOfStop(r), banner = false); lostHeld = null }
         if (focused) { focusedStops.remove(r); focusedStops.add(r); lost = null }
         else if (focusedStops.remove(r) && nothingFocused()) lost = LostFocus(r, downs)
+        if (!focused && lastHeld?.stop === r && lastHeld?.view == null) {
+            if (!anythingFocused()) { lostHeld = lastHeld; lostHeldAt = downs }
+            lastHeld = null
+        }
     }
     private var pressInside = false
     private var pressSaved: FocusRequester? = null
@@ -314,18 +327,23 @@ internal class HomeTab {
     private var pressHeld: HeldFocus? = null
     private var pressCaptured = false
     private var keptHeld: HeldFocus? = null
-    /** What has focus right now, read from the root view when there is one. */
+    /**
+     * What has focus right now, public API only: the focused view from findFocus() when it is a hosted widget's view, else the
+     * Compose stop or card inner control recorded by onFocusChanged, else the banner. Null when nothing has focus.
+     */
     private fun focusedNow(): HeldFocus? {
         val root = rootView ?: return lastHeld
-        val f = root.rootView.findFocus() ?: return null
-        val host = hostKeyOf(f)
-        if (host != null && f !== host.second) return HeldFocus(view = f, ownerKey = host.first, ownerViewId = f.id)
-        if (ComposeFocusAccess.isComposeView(f)) {
-            val n = ComposeFocusAccess.activeNode(f) ?: return null
-            val l = lastHeld?.takeIf { it.node === n }
-            return HeldFocus(node = n, stop = l?.stop ?: notedStop?.takeIf { focusedStops.contains(it) }, ownerKey = ownerOfNode(n), banner = bannerHasFocus())
+        val f = root.rootView.findFocus()
+        if (f != null) {
+            val host = hostKeyOf(f)
+            if (host != null && f !== host.second) return HeldFocus(view = f, ownerKey = host.first, ownerViewId = f.id)
+            if (host != null) return HeldFocus(view = f, stop = entry(host.first), ownerKey = host.first)
+            if (!isComposeView(f) && f.isFocused) return lastHeld
         }
-        return lastHeld
+        focusedInner?.let { return HeldFocus(stop = it.req, ownerKey = it.cardKey) }
+        if (bannerHasFocus()) return HeldFocus(banner = true)
+        focusedStops.lastOrNull()?.let { r -> return HeldFocus(stop = r, ownerKey = ownerKeyOfStop(r)) }
+        return null
     }
 
     /**
@@ -530,7 +548,7 @@ internal class HomeTab {
     }
 
     private fun hostItselfFocused(key: String) {
-        lastHeld = HeldFocus(stop = entry(key), ownerKey = key)
+        lastHeld = HeldFocus(view = hostViews[key], stop = entry(key), ownerKey = key)
         lostHeld = null
     }
 
@@ -714,18 +732,13 @@ internal class HomeTab {
         if (h != null && rootView != null) {
             // (b) the exact control, if it is still attached and can take focus.
             val v = h.view
+            // The hosted widget's own view held focus itself: give it back to the host, not to its first control.
+            if (v != null && hostViews[h.ownerKey] === v && v.isAttachedToWindow && focusHostItself(v)) return true
             if (v != null && v.isAttachedToWindow && v.isFocusable && runCatching { v.requestFocus() }.getOrDefault(false) && v.hasFocus()) return true
-            val n = h.node
-            // A hosted widget's own view, held as the Compose node of its AndroidView (#511, #515): focus the host itself,
-            // since asking the node can land on the widget's first control.
-            if (v == null && n != null) h.ownerKey?.let { k -> hostViews[k]?.takeIf { it.isAttachedToWindow }?.let { host -> if (focusHostItself(host)) return true } }
-            if (n != null && ComposeFocusAccess.isAttached(n) && ComposeFocusAccess.requestFocus(n)) return true
-            // The stop noted for it, if it was a stop itself. A hosted widget's own view (#511, #515) is focused as itself,
-            // not through its entry, which can land on its first control.
-            if (n != null || v == null) {
-                val own = h.ownerKey?.let { k -> hostViews[k]?.takeIf { it.isAttachedToWindow } }
-                if (own != null && focusHostItself(own)) return true
-                h.stop?.let { r -> if (runCatching { r.requestFocus() }.getOrDefault(false)) return true }
+            if (v != null && hostViews[h.ownerKey] === v && v.isAttachedToWindow && focusHostItself(v)) return true
+            if (v == null) {
+                // A Compose stop, or a card's inner control through its own FocusRequester.
+                if (h.stop?.let { r -> runCatching { r.requestFocus() }.getOrDefault(false) } == true) return true
             }
             // (c) otherwise the nearest grid stop it sat in: the hosted widget's or card's own stop.
             h.ownerKey?.let { k ->

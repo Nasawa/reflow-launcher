@@ -134,13 +134,15 @@ internal const val CARD_NODE_TRAVERSAL = 0f
  * [cellDp] is the smaller of the rendered cell width and height in dp (it sets `k`).
  */
 @Composable
-fun CardTile(
+internal fun CardTile(
     view: CardView, cellDp: Float, modifier: Modifier = Modifier,
     pictures: CardPictures = NoPictures,
     onLongPress: () -> Unit = {}, onPermissions: () -> Unit = {}, onReload: () -> Unit = {},
     onTap: (CardSpec.Tap, String) -> Unit = { _, _ -> },
     appIcon: (String, Int) -> ImageBitmap? = { _, _ -> null },
     actions: List<CustomAccessibilityAction> = emptyList(),
+    /** #510: keyboard focus tracking for the card's inner controls, with the card's stop key. */
+    focusTrack: Pair<HomeTab, String>? = null,
     /** #440: Tab order. [tabStop] on the card's own stop, [tabTail] after its last focusable. */
     tabStop: Modifier = Modifier, tabTail: Modifier = Modifier, tabRev: Modifier = Modifier,
 ) {
@@ -182,7 +184,7 @@ fun CardTile(
     val nodeEnv = remember(onTap, onLongPress, appIcon) { CardNodeEnv(onTap, { long() }, appIcon) }
 
     val backdrop = remember(drawn, dark, look) { chromeBackdrop(drawn, dark, look) }
-    CompositionLocalProvider(LocalCardMetrics provides metrics, LocalCardLook provides look, LocalCardNodeEnv provides nodeEnv, LocalDropped provides dropped, LocalCardWords provides words(context)) {
+    CompositionLocalProvider(LocalCardFocusTrack provides focusTrack, LocalCardMetrics provides metrics, LocalCardLook provides look, LocalCardNodeEnv provides nodeEnv, LocalDropped provides dropped, LocalCardWords provides words(context)) {
         Box(
             modifier.fillMaxSize().clip(shape)
                 .pointerInput(Unit) { detectTapGestures(onLongPress = { long() }) }

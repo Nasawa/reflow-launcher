@@ -163,6 +163,24 @@ class HomeWidgetRebuildFocus511Test {
         assertEquals("N1", focused())
     }
 
+    /**
+     * #511 first case: a keyboard removal shows the Undo snackbar; focus is on a control inside the hosted widget; when the
+     * snackbar times out the grid grows back. The widget is only re-laid out (its views are not detached), and focus must
+     * stay on that control, not jump to a dock icon.
+     */
+    @Test fun theSnackbarLeavingAndTheGridGrowingKeepsFocusInTheWidget() {
+        compose.waitForIdle(); addControls()
+        val host = hostView()!!
+        val before = host.height
+        removeViaTalkBackAction("AppA")
+        tabTo("B2")
+        compose.mainClock.advanceTimeBy(11_000)
+        compose.waitForIdle(); settle()
+        val undo = ctx.getString(R.string.merge_undo)
+        assertTrue("snackbar gone", compose.onAllNodesWithText(undo, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        assertEquals("B2", focused())
+    }
+
     /** Focus had left the widget before its old views were removed: the removal doesn't pull focus back into the widget. */
     @Test fun removingViewsOfAWidgetThatNoLongerHasFocusDoesNotPullFocusBack() {
         compose.waitForIdle(); addControls()

@@ -288,30 +288,51 @@ fun HomeScreen(vm: HomeViewModel) {
     // it goes on to the page. Focus was elsewhere: it stays there, even if the touch on the button took it. Each handoff clears
     // its flag first, so a banner that comes back and leaves again does not move focus.
     LaunchedEffect(homeTab.bannerShown) {
-        if (homeTab.bannerShown) return@LaunchedEffect
+        if (homeTab.bannerShown) { homeTab.bannerHanding = false; return@LaunchedEffect }
+        homeTab.bannerHanding = true
         if (homeTab.bannerKeepNothing) {
             homeTab.bannerKeepNothing = false
             // #509 (rows 220, 221): nothing had focus at the × touch's first down, so nothing is focused afterwards.
-            repeat(FOCUS_RESTORE_FRAMES) {
-                runCatching {
-                    val root: Any = android.view.View::class.java.getDeclaredMethod("getViewRootImpl").apply { isAccessible = true }.invoke(homeRootView)!!
-                    root.javaClass.getDeclaredMethod("ensureTouchMode", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(root, true)
+            // The × touch has put the window in touch mode, where clearing focus stays cleared. No hidden API is used.
+            // If the × took focus itself and the window is not in touch mode (focus arrived by keyboard or accessibility),
+            // clearing focus does not stay cleared: the framework hands focus on, e.g. to the page label once the page label
+            // is composed anew as the count chip leaves. For those frames, while nothing may take focus, the window's views
+            // other than the root can't be focused (public View API, no hidden call).
+            val keepRoot = homeRootView.rootView
+            val keepGroup = (keepRoot as? android.view.ViewGroup)?.takeIf { !keepRoot.isInTouchMode }
+            val keepWas = keepGroup?.descendantFocusability
+            try {
+                if (keepGroup != null && keepWas != null) {
+                    keepRoot.clearFocus()
+                    keepGroup.descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
                 }
-                homeFocusManager.clearFocus(force = true)
-                withFrameNanos { }
+                repeat(FOCUS_RESTORE_FRAMES) {
+                    homeFocusManager.clearFocus(force = true)
+                    if (keepGroup != null && !keepRoot.isInTouchMode && keepGroup.descendantFocusability != android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS) {
+                        keepGroup.descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                    }
+                    withFrameNanos { }
+                }
+            } finally {
+                if (keepGroup != null && keepWas != null) keepGroup.descendantFocusability = keepWas
             }
             homeTab.bannerBlocksFocus = false
+            homeTab.bannerHanding = false
             return@LaunchedEffect
         }
         val to = when {
             homeTab.bannerHeldFocus -> HomeTab.BannerFocus.PAGE
             homeTab.bannerKeepFocus -> HomeTab.BannerFocus.KEEP
-            else -> return@LaunchedEffect
+            else -> { homeTab.bannerHanding = false; return@LaunchedEffect }
         }
         homeTab.bannerHeldFocus = false
         homeTab.bannerKeepFocus = false
-        withFrameNanos { }
-        homeTab.bannerHandOff(to)
+        try {
+            withFrameNanos { }
+            homeTab.bannerHandOff(to)
+        } finally {
+            homeTab.bannerHanding = false
+        }
     }
     // #491 (the #488 nit): the review list opened from the banner's Review button closes (Back or the arrow): focus goes to the
     // page (same stop as dismissing), or stays where it was when the touch was on Review with focus elsewhere. Not Apps.
@@ -889,6 +910,12 @@ fun HomeScreen(vm: HomeViewModel) {
                     homeTab.pageLabelRefocus = false
                     repeat(3) {
                         androidx.compose.runtime.withFrameNanos { }
+                        // #512: the count chip leaves as the banner collapses; focus on the page label got this far and stays
+                        // or returns there, unless the banner's hand-off is still deciding where focus goes.
+                        if (homeTab.bannerHandOffPending()) return@LaunchedEffect
+                        // Something else took focus meanwhile (a hosted widget's control, a card's button, the user moved on):
+                        // leave it there. Widget views and card buttons are not Compose stops, so check every kind of focus.
+                        if (homeTab.anythingFocusedPublic() && !homeTab.pageLabelHasFocus() && !homeTab.topHasFocus()) return@LaunchedEffect
                         if (runCatching { homeTab.pageLabel.requestFocus() }.isSuccess && homeTab.pageLabelFocused) return@LaunchedEffect
                     }
                 }
@@ -1751,6 +1778,7 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                     // #362 RW-2: the card renderer; `LiveCardTarget` stays for a card the renderer can't parse.
                     CardTile(
                         view, minOf(cellWDp.value, cellHDp.value),
+                        focusTrack = tab?.let { it to ("l:" + l.id) },
                         modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp)
                             .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) },
                         tabStop = Modifier.tabStop(stops, "l:" + l.id, card = true).stopId(tab, "l:" + l.id), tabTail = Modifier.tabTail(stops, "l:" + l.id), tabRev = Modifier.tabRev(stops, "l:" + l.id),
