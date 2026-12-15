@@ -198,6 +198,8 @@ internal class HomeTab {
     private var othersAtPress = 0
     /** A finger went down somewhere on the home screen (counted after the banner's own button has seen it, see [countTouches]). */
     fun touchStarted() { downs++; pointersDown++ }
+    /** No finger is pressed any more: the count is 0 whatever ups were missed. */
+    fun touchesAllUp() { if (pointersDown != 0) { pointersDown = 0; if (nothingFocused()) lost = null } }
     /** #504: a finger lifted or its touch was cancelled. When the last one is up and nothing has focus, a lost focus is stale. */
     fun touchEnded() {
         if (pointersDown > 0) pointersDown--
@@ -311,7 +313,23 @@ internal class HomeTab {
      * on the next focusable stop instead of the widget.
      */
     private val hostViews = mutableMapOf<String, android.view.View>()
-    fun setHostView(key: String, v: android.view.View?) { if (v == null) hostViews.remove(key) else hostViews[key] = v }
+    /** Drop references to views inside [old], a widget view that is gone or whose focus was released. */
+    private fun forgetViewsInside(old: android.view.View) {
+        fun inside(x: android.view.View?): Boolean { var p = x; while (p != null) { if (p === old) return true; p = p.parent as? android.view.View }; return false }
+        if (inside(focusedView)) { focusedView = null; focusedViewOwner = null }
+        if (inside(keptViewSaved)) { keptViewSaved = null; keptOwnerSaved = null }
+        if (inside(keptView)) { keptView = null; keptOwner = null }
+        if (inside(lost?.view)) lost = null
+    }
+    fun setHostView(key: String, v: android.view.View?) {
+        if (v == null) {
+            // The widget's view is gone: drop references to views inside it.
+            hostViews.remove(key)?.let { forgetViewsInside(it) }
+        } else {
+            hostViews[key]?.takeIf { it !== v }?.let { forgetViewsInside(it) }
+            hostViews[key] = v
+        }
+    }
     fun hostView(key: String): android.view.View? = hostViews[key]?.takeIf { it.isAttachedToWindow }
 
     /**
@@ -338,8 +356,10 @@ internal class HomeTab {
      * True when a view of the widget held focus and it was cleared (the caller may need to put focus back).
      */
     fun releaseHostFocus(key: String): Boolean {
+        hostViews[key]?.let { forgetViewsInside(it) }
         val held = hostView(key)?.findFocus() ?: return false
         held.clearFocus()
+        hostViews[key]?.let { forgetViewsInside(it) }
         hostFocusReleased?.invoke(key)
         return true
     }
@@ -580,6 +600,8 @@ internal fun Modifier.countTouches(tab: HomeTab): Modifier = this.pointerInput(t
                 if (c.pressed && !c.previousPressed) tab.touchStarted()
                 else if (!c.pressed && c.previousPressed) tab.touchEnded()
             }
+            // A missed up must not leave the finger count stuck: no finger pressed means none is down.
+            if (e.changes.none { it.pressed }) tab.touchesAllUp()
         }
     }
 }

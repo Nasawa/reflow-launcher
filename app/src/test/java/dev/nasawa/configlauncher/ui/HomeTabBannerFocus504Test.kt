@@ -12,23 +12,25 @@ class HomeTabBannerFocus504Test {
     private val undo = FocusRequester()
 
     @Test fun anEarlierTouchThatEndedWithNothingFocusedLeavesNothingToGiveBack() {
-        // Row 191: Apps focused, touch the empty grid (drops focus, finger lifts), then touch close.
+        // Row 191, in the A51 order: Apps focused; the grid touch goes down and is counted; it drops the focus; it lifts.
         val t = HomeTab()
         t.noteFocus(apps, true)
-        t.noteFocus(apps, false)   // the grid touch costs Apps its focus before its down is counted
-        t.touchStarted(); t.touchEnded()
+        t.touchStarted()
+        t.noteFocus(apps, false)
+        t.touchEnded()
         t.bannerPressed()
         assertEquals(HomeTab.BannerFocus.NONE, t.bannerActed())
         assertNull(t.keptStop())
     }
 
     @Test fun aSecondFingerOnCloseWhileTheFirstIsHeldOnTheGridGivesNothingBack() {
-        // Row 192: finger held on the grid, second finger taps close.
+        // Row 192: Apps focused; the first finger goes down on the grid and stays; it drops the focus; the second finger
+        // touches close while the first is still down.
         val t = HomeTab()
         t.noteFocus(apps, true)
+        t.touchStarted()
         t.noteFocus(apps, false)
-        t.touchStarted()           // first finger still down
-        t.bannerPressed()          // second finger on close, before its own down is counted
+        t.bannerPressed()
         assertEquals(HomeTab.BannerFocus.NONE, t.bannerActed())
     }
 

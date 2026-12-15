@@ -526,4 +526,21 @@ class WidgetRuntimeTest {
         assertEquals("min wins over a smaller max (#444)", 3 to 2, WidgetPlacement.clampToRange(5, 5, f(3, 2, 2, 1)))
         assertEquals("no max, no clamp", 9 to 9, WidgetPlacement.clampToRange(9, 9, f(1, 1, null, null)))
     }
+    /** #506 (Grace #508 N7): WidgetRuntime.silentBind itself forgets ids that left the file, so a same-id re-add is tried again. */
+    @Test fun silentBindForgetsAWidgetThatLeftTheFileSoItsSameIdReAddIsTriedAgain() {
+        val b = WidgetBindings(tmp.newFolder(), FakeHost())
+        installed = listOf(search)
+        val r = runtime(b)
+        r.refresh()
+        r.flow.resumed = true
+        val t = r.target(search)
+        r.silentBind(cfg)
+        assertFalse("the first silent attempt is remembered", r.flow.silentPending("w-search", t))
+        // Removed and gone from the file; the next silent pass sees it missing.
+        b.hold("w-search"); b.release("w-search")
+        val empty = (ConfigCodec.decode("""{"schemaVersion":1,"pages":[{"id":"home","items":[]}]}""") as ParseResult.Ok).config
+        r.silentBind(empty)
+        // Re-added with the same id while home stays resumed.
+        assertTrue("a same-id re-add is tried like a new id", r.flow.silentPending("w-search", t))
+    }
 }

@@ -330,10 +330,10 @@ class ConsentTest {
     @Test fun aChangedOpenAppPackageGetsAFreshConsentTile() {
         // Grace #502 nit (a): the entities half that is the ui.openApp packages.
         for ((before, after) in listOf("""["org.a"]""" to """["org.a","org.b"]""", """["org.a","org.b"]""" to """["org.a"]""", """["org.a"]""" to """["org.b"]""")) {
-            val (s, a) = reAdd(openAppCard(before), openAppCard(after))
+            val (s, _) = reAdd(openAppCard(before), openAppCard(after))
             assertTrue("$before -> $after stays aside", s.isAside("w-1"))
         }
-        val (s, a) = reAdd(openAppCard("""["org.a","org.b"]"""), openAppCard("""["org.b","org.a"]"""))
+        val (s, _) = reAdd(openAppCard("""["org.a","org.b"]"""), openAppCard("""["org.b","org.a"]"""))
         assertFalse("same packages, any order: inherited", s.isAside("w-1"))
     }
 
