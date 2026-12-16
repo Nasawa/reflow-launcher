@@ -28,6 +28,8 @@ jobs:
         run: pip install jsonschema && python3 scripts/test_validate.py
       - name: Grep gate — no stray old applicationId (#242 F)
         run: python3 scripts/check_package_literals.py && python3 scripts/test_check_package_literals.py
+      - name: R8 reflection check's own tests (#516)
+        run: python3 scripts/test_check_r8_reflection.py
       - name: Version rule (#255)
         run: python3 scripts/test_version.py
       - name: Emulator smoke script retries adb drops and labels failures (#391)
