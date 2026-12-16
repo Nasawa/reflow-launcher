@@ -299,4 +299,71 @@ class HomeBannerHeldFocus509Test {
             assertTrue("focus stays with the widget, not the page label (was " + f + ")", f!!.startsWith("B") || f.contains("widget", ignoreCase = true) || f.contains("Gallery", ignoreCase = true))
         } finally { HomeTab.homeTabSeen = null }
     }
+
+    /** Grace #520 should-fix 2: can [label] take keyboard focus now? (Focus is requested out of touch mode, as a key would.) */
+    private fun canTakeFocus(label: String): Boolean {
+        compose.runOnUiThread { windowTouchMode(compose.activity.window.decorView, false) }
+        val node = compose.onAllNodes(SemanticsMatcher(label) { said(it) == label && it.config.contains(SemanticsActions.RequestFocus) }, useUnmergedTree = true)
+        if (node.fetchSemanticsNodes().isEmpty()) return false
+        runCatching { node.onFirst().performSemanticsAction(SemanticsActions.RequestFocus) }
+        compose.waitForIdle()
+        val ok = focused() == label
+        compose.runOnUiThread { fm!!.clearFocus(force = true); windowTouchMode(compose.activity.window.decorView, true) }
+        compose.waitForIdle()
+        return ok
+    }
+
+    /**
+     * Grace #520 should-fix 2 (mutant M09): a grid tap dropped focus, then a touch on × that held nothing is dragged off ×
+     * and lifted, so it never clicks. The banner stays, and × must be focusable again: the first-down block is lifted when
+     * the press ends.
+     */
+    @Test fun aNothingHeldTouchOnCloseDraggedOffLeavesCloseFocusable() {
+        tabTo("Apps")
+        gridTapThatDropsFocus()
+        dismiss().performTouchInput { down(center) }
+        compose.waitForIdle()
+        dismiss().performTouchInput { moveBy(androidx.compose.ui.geometry.Offset(0f, height * 3f)) }
+        dismiss().performTouchInput { up() }
+        settle()
+        assertTrue("the banner stays (the touch was not a click)", bannerShown())
+        assertTrue("x can take focus again after the dragged-off touch", canTakeFocus("Dismiss"))
+    }
+
+    /**
+     * Grace #520 should-fix 2 (mutant M06): after a close that found nothing focused, the next key ends the hold, so the
+     * focus that key gives is kept.
+     */
+    @Test fun theHoldEndsOnTheNextKey() {
+        tabTo("Apps")
+        gridTapThatDropsFocus()
+        dismiss().performTouchInput { click() }
+        settle()
+        assertEquals("(none)", focused() ?: "(none)")
+        repeat(FOCUS_RESTORE_FRAMES * 3) { compose.mainClock.advanceTimeByFrame(); compose.waitForIdle() }
+        tab()
+        settle()
+        assertNotNull("Tab after the hold focuses something and keeps it", focused())
+        settle()
+        assertNotNull("that focus stays", focused())
+    }
+
+    /**
+     * Grace #520 should-fix 2 (mutant M07): after a close that found nothing focused, the next touch ends the hold, so focus
+     * that arrives afterwards is not cleared.
+     */
+    @Test fun theHoldEndsOnTheNextTouch() {
+        tabTo("Apps")
+        gridTapThatDropsFocus()
+        dismiss().performTouchInput { click() }
+        settle()
+        assertEquals("(none)", focused() ?: "(none)")
+        // A new touch on the grid (its down is counted), then a key-like focus request out of touch mode.
+        compose.onRoot().performTouchInput { down(androidx.compose.ui.geometry.Offset(width * 0.9f, height * 0.62f)) }
+        compose.onRoot().performTouchInput { up() }
+        settle()
+        compose.runOnUiThread { windowTouchMode(compose.activity.window.decorView, false); fm!!.moveFocus(androidx.compose.ui.focus.FocusDirection.Next) }
+        compose.waitForIdle(); settle()
+        assertNotNull("focus given after the next touch is kept", focused())
+    }
 }
