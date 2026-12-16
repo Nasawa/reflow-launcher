@@ -122,6 +122,9 @@ internal class TabChain(val keys: List<String>) {
 /** #512 audit: how long a widget marked as leaving may stay blocked from focus while still attached. */
 internal const val LEAVING_BLOCK_MS = 2_000L
 
+/** Recheck 17: how many times a restore that landed may run again for the same relayout when focus is moved off it. */
+private const val MAX_RESTORES_AGAIN = 2
+
 internal object UserInput {
     var count = 0
         private set
@@ -551,6 +554,7 @@ internal class HomeTab {
         fun inside(x: android.view.View?): Boolean { var p = x; while (p != null) { if (p === old) return true; p = p.parent as? android.view.View }; return false }
         if (inside(focusedView)) { focusedView = null; focusedViewOwner = null }
         if (inside(claimView)) claimView = null
+        if (inside(settledOld)) { settledOld = null; settledKey = null }
         if (inside(keptViewSaved)) { keptViewSaved = null; keptOwnerSaved = null }
         if (inside(keptView)) { keptView = null; keptOwner = null }
         if (inside(lost?.view)) lost = null
@@ -618,15 +622,33 @@ internal class HomeTab {
      * still pending; a restore runs only if it is still the latest and no key or touch came since it was scheduled.
      */
     private var restoreToken = 0
-    /** The token of the relayout restore that is scheduled and has not run or bailed out yet, or -1. */
-    private var pendingRelayoutToken = -1
+    /**
+     * The token of a relayout restore scheduled during the layout pass that is still running, or -1 once that pass is over
+     * (Grace #525 should-fix). Size changes delivered in that same pass belong to the relayout the restore is for (the other
+     * widgets of the grid are laid out in it too, after focus moved); a size change in any later pass is newer.
+     */
+    private var samePassToken = -1
     /** Relayout events of hosted widgets: a widget laid out at another size, or the focused control's views rebuilt. */
     private var relayouts = 0
     /** [UserInput.count] and [relayouts] when the last restore settled: no restore may move focus again until either changes. */
     private var settledInputs = -1
     private var settledRelayouts = -1
-    private fun restoreSettled() { settledInputs = UserInput.count; settledRelayouts = relayouts }
+    /**
+     * Recheck 17: the widget and the claimed control of the last relayout restore that landed (on that control, or on the
+     * widget's own view). If something that is not the user moves focus off that widget afterwards, with no key, touch or
+     * relayout since, the claimed control may be restored again, at most [MAX_RESTORES_AGAIN] times until the next key,
+     * touch or relayout, so a target that keeps losing focus is not retried forever.
+     */
+    private var settledKey: String? = null
+    private var settledOld: android.view.View? = null
+    private var restoresAgain = 0
+    private fun restoreSettled(key: String? = null, old: android.view.View? = null) {
+        if (mayRestore()) restoresAgain = 0
+        settledInputs = UserInput.count; settledRelayouts = relayouts
+        settledKey = key; settledOld = old
+    }
     private fun mayRestore(): Boolean = settledInputs != UserInput.count || settledRelayouts != relayouts
+    private fun mayRestoreAgain(key: String): Boolean = settledKey == key && restoresAgain < MAX_RESTORES_AGAIN
     /**
      * #512: what this object holds on to, for the banner-cycle test (a fresh process against an aged one): each count must stay
      * flat however many cycles run.
@@ -646,8 +668,9 @@ internal class HomeTab {
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
                 relayouts++
                 // Grace #524 should-fix: a newer size-only relayout also supersedes a restore scheduled earlier (a rebuild's
-                // restore waits for its layout pass and checks the token), unless the pending restore was scheduled for this very relayout.
-                if (pendingRelayoutToken != restoreToken) restoreToken++
+                // restore waits for its layout pass and checks the token), unless it is the very layout pass the pending
+                // relayout restore was scheduled in (Grace #525 should-fix: only that pass, not the whole time it is pending).
+                if (samePassToken != restoreToken) restoreToken++
             }
         }
         hostSizeWatches[v] = l
@@ -659,9 +682,13 @@ internal class HomeTab {
      * a key or touched since, if the widget is leaving, or if focus is already back inside it.
      */
     private fun restoreAfterRelayout(key: String, h: android.view.View, old: android.view.View) {
-        if (!mayRestore()) return
+        val fresh = mayRestore()
+        if (!fresh && !mayRestoreAgain(key)) return
+        if (!fresh) restoresAgain++
         val token = ++restoreToken
-        pendingRelayoutToken = token
+        samePassToken = token
+        // The current layout pass (the looper message running now) ends before anything posted now runs.
+        h.post { if (samePassToken == token) samePassToken = -1 }
         val at = UserInput.count
         val id = old.id
         fun stillWanted(): Boolean {
@@ -672,25 +699,33 @@ internal class HomeTab {
         fun candidate(): android.view.View? =
             old.takeIf { it.isAttachedToWindow && it.isFocusable && it.isShown && hostKeyOf(it)?.first == key }
                 ?: (if (id != android.view.View.NO_ID) h.findViewById<android.view.View>(id)?.takeIf { it.isFocusable && it.isAttachedToWindow && it.isShown } else null)
-        // After the relayout's next layout pass (and the work it posts), up to a few passes while the control is still hidden.
+        // After the relayout's next layout pass (and the work it posts), up to a few passes while the control is still hidden
+        // or can't take focus yet. Recheck 17: a widget inside Compose is often laid out again without a window layout pass
+        // (its requestLayout becomes a Compose remeasure), so the next frame also counts as that pass.
         fun attempt(left: Int) {
             val vto = h.viewTreeObserver
+            var ran = false
             lateinit var watch: android.view.ViewTreeObserver.OnGlobalLayoutListener
-            watch = android.view.ViewTreeObserver.OnGlobalLayoutListener {
+            fun run() {
+                if (ran) return
+                ran = true
                 if (vto.isAlive) vto.removeOnGlobalLayoutListener(watch)
-                h.post {
-                    if (!stillWanted()) { if (token == restoreToken) pendingRelayoutToken = -1; return@post }
-                    pendingRelayoutToken = -1
-                    val target = candidate()
-                    if (target == null && left > 0) { attempt(left - 1); h.requestLayout(); return@post }
-                    restoreToken++
-                    restoreSettled()
-                    toKeyboardMode()
-                    if (target != null && runCatching { target.requestFocus() }.getOrDefault(false) && target.hasFocus()) return@post
-                    if (!focusHostItself(h)) entry(key)?.let { r -> runCatching { r.requestFocus() } }
-                }
+                if (!stillWanted()) return
+                val target = candidate()
+                if (target == null && left > 0) { attempt(left - 1); h.requestLayout(); return }
+                toKeyboardMode()
+                // Recheck 17: settled only once focus is on the claimed control, or on the widget's own view.
+                val landed = (target != null && runCatching { target.requestFocus() }.getOrDefault(false) && target.hasFocus()) || focusHostItself(h)
+                if (!landed && left > 0) { attempt(left - 1); h.requestLayout(); return }
+                restoreToken++
+                if (landed) { restoreSettled(key, old); return }
+                // Out of passes and nothing in the widget took focus: stop here (no more tries for this relayout).
+                restoreSettled()
+                entry(key)?.let { r -> runCatching { r.requestFocus() } }
             }
+            watch = android.view.ViewTreeObserver.OnGlobalLayoutListener { h.post { run() } }
             vto.addOnGlobalLayoutListener(watch)
+            h.postOnAnimation { h.post { run() } }
         }
         attempt(3)
         h.requestLayout()
@@ -734,6 +769,11 @@ internal class HomeTab {
         val o = ownerOf(prev)
         if (o != null && prev != null && prev !== o.second && (n == null || n.first != o.first) && prev.isAttachedToWindow &&
             claimed(o.first, prev) && releasing == 0 && !holdingNothing()) restoreAfterRelayout(o.first, o.second, prev)
+        // Recheck 17: a restore that landed on the widget's own view (its control was gone): focus moved off that view to another
+        // item, with no key or touch since. The claimed control (or the widget's own view again) may be restored.
+        val so = settledOld
+        if (o != null && prev === o.second && settledKey == o.first && so != null && (n == null || n.first != o.first) &&
+            claimed(o.first, so) && releasing == 0 && !holdingNothing()) restoreAfterRelayout(o.first, o.second, so)
         if (n != null) {
             if (new !== n.second) { noteViewFocus(new, entry(n.first)); viewFocused(new!!, n.first); watchHostChild(new, n.first) } else { noteViewFocus(null, null); watchHostChild(null, null); hostItselfFocused(n.first) }
             return

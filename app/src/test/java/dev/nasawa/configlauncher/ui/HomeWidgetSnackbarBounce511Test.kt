@@ -120,7 +120,7 @@ class HomeWidgetSnackbarBounce511Test {
      * Sets up row 267: focus on [control] of W1 while the snackbar is up; when W1 is next laid out at another size, the control
      * can't hold focus for that pass and focus falls to W2's first control. Returns the focus changes seen from then on.
      */
-    private fun snackbarLeavesWithFocusOn(control: String): MutableList<String> {
+    private fun snackbarLeavesWithFocusOn(control: String, afterHandOff: (w1: ViewGroup, w2: ViewGroup) -> Unit = { _, _ -> }): MutableList<String> {
         addControls()
         removeViaTalkBackAction("AppA")
         reach(control)
@@ -134,6 +134,7 @@ class HomeWidgetSnackbarBounce511Test {
                 held.visibility = View.GONE
                 fallback.requestFocus()
                 w1.post { held.visibility = View.VISIBLE }
+                afterHandOff(w1, w2)
             }
         }
         val changes = mutableListOf<String>()
@@ -217,17 +218,17 @@ class HomeWidgetSnackbarBounce511Test {
     }
 
     /**
-     * Once the restore has settled, nothing moves focus again until the next key, touch or relayout: focus moved off W1's
-     * control afterwards by something that is not the user (here: a direct request, no size change) is not pulled back.
+     * Once the restore has settled, a key or touch ends the claim: focus moved off W1's control after that (here: a direct
+     * request, no size change) is not pulled back. (Recheck 17: without the key it is; see the tests below.)
      */
-    @Test fun afterTheRestoreSettledNoRestoreRunsUntilTheNextInputOrRelayout() {
+    @Test fun afterTheRestoreSettledAKeyOrTouchEndsTheClaim() {
         snackbarLeavesWithFocusOn("B2")
         assertEquals("B2", viewFocus())
         val (_, w2) = hosts()
         compose.mainClock.autoAdvance = true
-        compose.runOnUiThread { button(w2, "C1").requestFocus() }
+        compose.runOnUiThread { UserInput.pulse(); button(w2, "C1").requestFocus() }
         repeat(20) { compose.waitForIdle(); compose.mainClock.advanceTimeByFrame() }
-        assertEquals("not pulled back to W1: the restore for that relayout already ran", "C1", viewFocus())
+        assertEquals("not pulled back to W1: the user acted since", "C1", viewFocus())
     }
 
     /**
@@ -295,5 +296,132 @@ class HomeWidgetSnackbarBounce511Test {
         assertEquals("the second snackbar leaving laid W1 out again, hiding B2 for that pass", 1, hid)
         assertEquals("the later relayout let the restore run again: back on B2", "B2", viewFocus())
         compose.mainClock.autoAdvance = true
+    }
+    /**
+     * Recheck 17 (rows 283 to 287): after the relayout restore put focus back on W1's control, something that is not the user
+     * moves focus to W2's first control about 0.3 s after W1 was laid out again (W1's size doesn't change again). Focus goes
+     * back to W1's control once, and then stays there: no bounce.
+     */
+    @Test fun focusThatMovesToW2AfterTheRestoreRanGoesBackToW1sControl() {
+        var moves = 0
+        val changes = snackbarLeavesWithFocusOn("B2") { w1, w2 ->
+            w1.postDelayed({ moves++; button(w2, "C1").requestFocus() }, 300)
+        }
+        assertEquals("W2 took focus once, 0.3 s after the relayout", 1, moves)
+        assertEquals("back on W1's control (changes: " + changes.take(12) + ")", "B2", viewFocus())
+        val settledAt = changes.size
+        repeat(45 * 60) { frame() }
+        assertEquals("focus stays on W1's control (changes after: " + changes.drop(settledAt).take(12) + ")", "B2", viewFocus())
+        assertEquals("nothing moves focus once it is back: " + changes.drop(settledAt).take(12), settledAt, changes.size)
+        assertEquals("away, back, away to W2, back: no bounce (" + changes.take(12) + ")", listOf("C1", "B2", "C1", "B2"), changes.filter { it == "B2" || it == "C1" })
+        compose.mainClock.autoAdvance = true
+        assertEquals("B2", focused())
+        tab()
+        assertEquals("Tab goes on from W1's control", "B3", focused())
+    }
+
+    /** Something keeps moving focus to W2: W1's control is restored a bounded number of times, then focus is left where it is. */
+    @Test fun focusThatKeepsMovingToW2IsRestoredOnlyABoundedNumberOfTimes() {
+        var moves = 0
+        val changes = snackbarLeavesWithFocusOn("B2") { w1, w2 ->
+            for (i in 1..8) w1.postDelayed({ moves++; button(w2, "C1").requestFocus() }, 100L * i)
+        }
+        assertEquals(8, moves)
+        val backs = changes.count { it == "B2" }
+        assertTrue("restored a bounded number of times, not after every move (" + backs + ": " + changes.take(24) + ")", backs in 2..4)
+        val at = changes.size
+        repeat(45 * 60) { frame() }
+        assertEquals("then nothing moves focus at all: " + changes.drop(at).take(12), at, changes.size)
+        compose.mainClock.autoAdvance = true
+    }
+
+    /**
+     * Recheck 17: the restore runs while neither W1's control nor W1 itself can take focus yet (here: both disabled for two
+     * frames). It doesn't count as settled: it tries again on the next layout pass and ends on W1's control.
+     */
+    @Test fun aRestoreThatCannotLandYetTriesAgainOnTheNextPass() {
+        val changes = snackbarLeavesWithFocusOn("B2") { w1, _ ->
+            val held = button(w1, "B2")
+            w1.isEnabled = false; held.isEnabled = false
+            w1.postDelayed({ w1.isEnabled = true; held.isEnabled = true }, 40)
+        }
+        assertEquals("on W1's control once it could take focus (changes: " + changes.take(12) + ")", "B2", viewFocus())
+        compose.mainClock.autoAdvance = true
+    }
+    /**
+     * Grace #525 should-fix (A51 rows 316/317): a relayout restore is pending (W1's control is still hidden, so it waits for
+     * another pass), and a newer size change of W1 comes in a later layout pass before it runs. The older restore must not
+     * run any more, even once the control is back. The size changes of the pass the restore was scheduled in (W2 is laid
+     * out in it too) don't cancel it: see theSnackbarLeavingKeepsFocusOnW1sControlWithoutABounce.
+     */
+    @Test fun aPendingRelayoutRestoreBailsOutAfterANewerSizeChange() {
+        var resized = 0
+        val changes = snackbarLeavesWithFocusOnHidden("B2") { w1, held ->
+            w1.postDelayed({ resized++; w1.layout(w1.left, w1.top, w1.right, w1.bottom - 20) }, 20)
+            w1.postDelayed({ held.visibility = View.VISIBLE }, 60)
+        }
+        assertEquals(1, resized)
+        assertEquals("the older restore didn't run after the newer relayout (changes: " + changes.take(12) + ")", "C1", viewFocus())
+        compose.mainClock.autoAdvance = true
+    }
+
+    /** The control case for the test above: no newer size change, so the pending restore runs once the control is back. */
+    @Test fun aPendingRelayoutRestoreRunsOnceTheControlIsBack() {
+        val changes = snackbarLeavesWithFocusOnHidden("B2") { w1, held -> w1.postDelayed({ held.visibility = View.VISIBLE }, 40) }
+        assertEquals("back on W1's control (changes: " + changes.take(12) + ")", "B2", viewFocus())
+        compose.mainClock.autoAdvance = true
+    }
+
+    /** Like [snackbarLeavesWithFocusOn], but the control stays hidden until [then] shows it again. */
+    private fun snackbarLeavesWithFocusOnHidden(control: String, then: (w1: ViewGroup, held: View) -> Unit): MutableList<String> {
+        addControls()
+        removeViaTalkBackAction("AppA")
+        reach(control)
+        val (w1, w2) = hosts()
+        val held = button(w1, control)
+        val withSnack = w1.height
+        var hid = 0
+        w1.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top > withSnack && bottom - top != oldBottom - oldTop && hid++ == 0) {
+                held.visibility = View.GONE
+                button(w2, "C1").requestFocus()
+                then(w1, held)
+            }
+        }
+        val changes = mutableListOf<String>()
+        compose.activity.window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener { _, n -> changes += ((n as? Button)?.text?.toString() ?: n?.javaClass?.simpleName ?: "null") }
+        compose.mainClock.autoAdvance = false
+        repeat(11_000 / 16 + 60) { frame() }
+        assertTrue("W1 grew back (" + withSnack + " -> " + w1.height + ")", hid >= 1)
+        return changes
+    }
+    /**
+     * Recheck 17 (row 286): the control is gone after the relayout, so the restore lands on W1's own view; 0.3 s later
+     * something that is not the user moves focus to W2. It goes back to W1's own view, never staying on W2.
+     */
+    @Test fun focusMovedOffW1sOwnViewToW2GoesBackToW1() {
+        addControls()
+        removeViaTalkBackAction("AppA")
+        reach("B2")
+        val (w1, w2) = hosts()
+        val held = button(w1, "B2")
+        val fallback = button(w2, "C1")
+        val withSnack = w1.height
+        var hid = 0
+        var moved = 0
+        w1.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top > withSnack && bottom - top != oldBottom - oldTop && hid++ == 0) {
+                held.visibility = View.GONE
+                fallback.requestFocus()
+                w1.postDelayed({ moved++; fallback.requestFocus() }, 300)
+            }
+        }
+        compose.mainClock.autoAdvance = false
+        repeat(11_000 / 16 + 60 + 45 * 60) { frame() }
+        compose.mainClock.autoAdvance = true
+        assertEquals(1, hid)
+        assertEquals(1, moved)
+        assertEquals("W1's own view again, not W2's control", "HOST", focused())
+        assertTrue(w1.isFocused)
     }
 }
