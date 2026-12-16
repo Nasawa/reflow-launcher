@@ -33,7 +33,8 @@ import androidx.compose.ui.semantics.getOrNull
 /** The semantics node this modifier is attached to, while it is attached. */
 internal class SemanticsIdHolder {
     /** -1 when the node is not attached (the callers test `id >= 0` for "still there"); otherwise attached. */
-    var id: Int = -1
+    /** Whether the node is attached (the callers test it for "still there"). Not a semantics id. */
+    var attached: Boolean = false
     var view: View? = null
     internal var node: SemanticsIdNode? = null
 }
@@ -44,7 +45,7 @@ private data class SemanticsIdElement(val holder: SemanticsIdHolder) : ModifierN
     override fun create() = SemanticsIdNode(holder)
     override fun update(node: SemanticsIdNode) {
         if (node.holder !== holder) {
-            if (node.holder.node === node) { node.holder.id = -1; node.holder.view = null; node.holder.node = null }
+            if (node.holder.node === node) { node.holder.attached = false; node.holder.view = null; node.holder.node = null }
             node.holder = holder
             if (node.isAttached) node.capture()
         }
@@ -59,10 +60,10 @@ internal class SemanticsIdNode(var holder: SemanticsIdHolder) : Modifier.Node() 
     override fun onAttach() { capture() }
     override fun onDetach() {
         // So a forgotten Approved-section row is not restored to a stale node (a silent no-op).
-        if (holder.node === this) { holder.id = -1; holder.view = null; holder.node = null }
+        if (holder.node === this) { holder.attached = false; holder.view = null; holder.node = null }
     }
     fun capture() {
-        holder.id = 0
+        holder.attached = true
         holder.view = runCatching { requireView() }.getOrNull()
         holder.node = this
     }
@@ -87,7 +88,7 @@ internal class SemanticsIdNode(var holder: SemanticsIdHolder) : Modifier.Node() 
 /** The semantics id of the node [holder] is attached to, or -1. */
 internal fun semanticsIdOf(holder: SemanticsIdHolder): Int {
     val node = holder.node ?: return -1
-    if (holder.id < 0 || !node.isAttached) return -1
+    if (!holder.attached || !node.isAttached) return -1
     val view = holder.view ?: return -1
     val owner = (view as? RootForTest)?.semanticsOwner ?: return -1
     val want = node.boundsInWindow() ?: return -1
@@ -103,6 +104,15 @@ private fun SemanticsNode.sameTouchBounds(want: Rect, rootNode: SemanticsNode): 
     val rootBounds = rootNode.boundsInWindow
     val t = touchBoundsInRoot
     return same(Rect(t.left + rootBounds.left, t.top + rootBounds.top, t.right + rootBounds.left, t.bottom + rootBounds.top), want)
+}
+
+private fun SemanticsNode.exactBounds(want: Rect, touch: Rect?, rootNode: SemanticsNode): Boolean {
+    fun eq(b: Rect, w: Rect) = b.left == w.left && b.top == w.top && b.right == w.right && b.bottom == w.bottom
+    if (eq(boundsInWindow, want)) return true
+    if (touch == null) return false
+    val o = rootNode.boundsInWindow
+    val t = touchBoundsInRoot
+    return eq(Rect(t.left + o.left, t.top + o.top, t.right + o.left, t.bottom + o.top), touch)
 }
 
 private fun same(b: Rect, want: Rect): Boolean {
@@ -129,7 +139,10 @@ private fun findByBounds(root: SemanticsNode, want: Rect, touch: Rect?): Semanti
     // A stop smaller than the minimum touch target (a top-bar button): its touch bounds are what the modifier's layout is.
     if (matches.isEmpty() && touch != null) walk(root) { it.sameTouchBounds(touch, root) }
     if (matches.size <= 1) return matches.firstOrNull()
-    return matches.firstOrNull { it.isStop() } ?: matches.first()
+    // Grace #521 nit 2: among several nodes with (nearly) the same bounds, an exact match wins over one within the 1 px
+    // tolerance; among equals, the first TalkBack stop in tree order, else the first node in tree order.
+    val pool = matches.filter { it.exactBounds(want, touch, root) }.ifEmpty { matches }
+    return pool.firstOrNull { it.isStop() } ?: pool.first()
 }
 
 /** Request TalkBack accessibility focus on the Compose semantics node [holder] is attached to. */

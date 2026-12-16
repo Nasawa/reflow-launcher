@@ -472,7 +472,7 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
         // still-attached approved secret row (the one after the forgotten row's old position, or the previous
         // row if it was last), or the Approved section heading.
         val approvedHeading = "approved-heading" to ""
-        fun liveHolder(k: Pair<String, String>): SemanticsIdHolder? = semanticsOf(k).takeIf { it.id >= 0 }
+        fun liveHolder(k: Pair<String, String>): SemanticsIdHolder? = semanticsOf(k).takeIf { it.attached }
         fun fallback(): Pair<String, String> {
             if (liveHolder(key) != null) return key
             val remaining = unusedStoredApprovedKeys().filter { liveHolder(it) != null }
@@ -487,7 +487,7 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
             runCatching { focusOf(targetKey).requestFocus() }
             val holder = semanticsOf(targetKey)
             val targetView = holder.view ?: dialogView[0]
-            if (targetView != null && holder.id >= 0) {
+            if (targetView != null && holder.attached) {
                 requestAccessibilityFocus(holder)
             }
         }

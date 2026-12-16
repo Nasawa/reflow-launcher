@@ -164,6 +164,7 @@ class CheckR8ReflectionTest(unittest.TestCase):
                         text = fh.read()
                     self.assertNotIn("Class.forName(", text, n)
                     self.assertNotIn("requireLayoutNode", text, n)
+                    self.assertNotIn("getMethod(", text, n)
                     self.assertNotIn("getSemanticsId", text, n)
 
     def test_sources_without_lookups_pass_even_if_those_compose_names_are_renamed(self):

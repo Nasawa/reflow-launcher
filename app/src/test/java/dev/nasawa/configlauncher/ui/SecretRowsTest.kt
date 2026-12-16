@@ -656,10 +656,10 @@ class SecretRowsTest {
             }
         }
         rule.waitForIdle()
-        assertTrue("id was captured", holder.id >= 0)
+        assertTrue("attachment was recorded", holder.attached)
         rule.runOnIdle { show = false }
         rule.waitForIdle()
-        assertEquals("a detached node clears the id so restore cannot no-op on a stale id", -1, holder.id)
+        assertFalse("a detached node clears the flag so restore cannot no-op on a stale node", holder.attached)
     }
 
     @Test fun requestAccessibilityFocusIsFalseWhenTheIdIsMissing() {
