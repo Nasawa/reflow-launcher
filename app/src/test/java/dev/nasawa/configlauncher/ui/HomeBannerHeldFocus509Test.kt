@@ -59,12 +59,15 @@ class HomeBannerHeldFocus509Test {
         extraElements = listOf(HomeScreenSeed.consentCard("w-ok", 0, 3), HomeScreenSeed.widget("w-gal", 2, 2)),
         hostedProvider = true, boundWidget = "w-gal" to 7,
     )
+    /** Set before the activity launches (field initializers run before the rules), so the first composition reports it. */
+    private var seenTab: HomeTab? = null
+    init { HomeTab.homeTabSeen = { seenTab = it } }
     @get:Rule val chain: RuleChain = RuleChain.outerRule(seed).around(compose)
     private val ctx get() = ApplicationProvider.getApplicationContext<android.content.Context>()
     private val seen = mutableListOf<String>()
     private var fm: FocusManager? = null
     @Before fun hooks() { HomeTab.focusManagerSeen = { fm = it }; HomeTab.bannerFocusSeen = { seen += it }; compose.waitForIdle() }
-    @After fun clearHooks() { HomeTab.focusManagerSeen = null; HomeTab.bannerFocusSeen = null }
+    @After fun clearHooks() { HomeTab.homeTabSeen = null; HomeTab.focusManagerSeen = null; HomeTab.bannerFocusSeen = null }
 
     private fun said(n: SemanticsNode): String =
         (n.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" ")
@@ -209,6 +212,8 @@ class HomeBannerHeldFocus509Test {
         compose.waitForIdle()
         dismiss().performSemanticsAction(SemanticsActions.RequestFocus)
         compose.waitForIdle()
+        // #509: the banner was blocked from focus at this touch's first down, not only after the click.
+        assertTrue("close could not take focus during the touch (focus " + focused() + ")", focused() != "Dismiss")
         dismiss().performTouchInput { up() }
         settle()
         assertFalse("the banner collapsed", bannerShown())
@@ -269,5 +274,29 @@ class HomeBannerHeldFocus509Test {
         settle()
         assertFalse("the banner collapsed", bannerShown())
         assertEquals("HOST", hostLabel())
+    }
+
+    /**
+     * Grace #516 nit (mutant R01): focus on a control inside the hosted widget; during the close touch the widget gets a new host
+     * view (its old views are forgotten). The held control is dropped but its widget is not: focus goes to that widget's stop,
+     * never the page label.
+     */
+    @Test fun closeAfterTheWidgetsHostViewWasSwappedMidTouchStaysOnThatWidget() {
+        val tab = seenTab
+        try {
+            assertNotNull("the home screen's HomeTab was seen", tab)
+            compose.waitForIdle(); addControls()
+            tabTo("B2")
+            takeFocusAway()
+            dismiss().performTouchInput { down(center) }
+            compose.waitForIdle()
+            compose.runOnUiThread { tab!!.setHostView("h:w-gal", android.widget.FrameLayout(compose.activity)) }
+            dismiss().performTouchInput { up() }
+            settle()
+            assertFalse("the banner collapsed", bannerShown())
+            val f = focused()
+            assertNotNull("something is focused", f)
+            assertTrue("focus stays with the widget, not the page label (was " + f + ")", f!!.startsWith("B") || f.contains("widget", ignoreCase = true) || f.contains("Gallery", ignoreCase = true))
+        } finally { HomeTab.homeTabSeen = null }
     }
 }

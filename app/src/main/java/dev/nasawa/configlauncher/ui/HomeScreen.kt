@@ -299,6 +299,7 @@ fun HomeScreen(vm: HomeViewModel) {
         }
     }
     androidx.compose.runtime.SideEffect { HomeTab.focusManagerSeen?.invoke(homeFocusManager) }
+    androidx.compose.runtime.SideEffect { HomeTab.homeTabSeen?.invoke(homeTab) }
     // #448: focus that was on the Undo snackbar when it left (dismissed or timed out, not undone) goes on to Apps.
     // This lives here, not in the snackbar: an effect inside the snackbar is cancelled when the snackbar leaves, so it
     // never ran, and the platform's own focus search picked the next focusable (Grace saw More options on a device).

@@ -823,6 +823,9 @@ internal class HomeTab {
         /** Test hook (#497): the home screen's focus manager, so a test can take focus away from every stop the way the A51's touch does. */
         internal var focusManagerSeen: ((androidx.compose.ui.focus.FocusManager) -> Unit)? = null
 
+        /** Test hook (Grace #516 nit, mutant R01): the home screen's [HomeTab], so a test can swap a widget's host view mid-touch. */
+        internal var homeTabSeen: ((HomeTab) -> Unit)? = null
+
         /** Test hook (#479): the stop key of a widget whose views just had focus cleared by [releaseHostFocus]. */
         internal var hostFocusReleased: ((String) -> Unit)? = null
 

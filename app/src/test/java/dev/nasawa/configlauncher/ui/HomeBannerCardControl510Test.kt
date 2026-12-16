@@ -206,4 +206,30 @@ class HomeBannerCardControl510Test {
         assertFalse("the banner collapsed", bannerShown())
         assertTrue("focus is on the page label (was " + focused() + ")", focused()?.startsWith("Page 1") == true)
     }
+
+    /**
+     * Grace #516 nit (mutant R10): after a keyboard dismissal (focus on the page label) focus moves on to the card's Reload data
+     * button; then the banner comes back and the page label is composed anew. The card's button keeps focus: a card control
+     * counts as "something else has focus" for the #512 page-label refocus.
+     */
+    @Test fun theBannerComingBackLeavesFocusOnTheCardsReloadButton() {
+        compose.waitForIdle()
+        tabTo("Dismiss")
+        compose.runOnUiThread { windowTouchMode(compose.activity.window.decorView, false) }; compose.onRoot().performKeyInput { pressKey(Key.Enter) }
+        settle()
+        assertFalse("the banner collapsed", bannerShown())
+        assertTrue("focus on the page label (was " + focused() + ")", focused()?.startsWith("Page 1") == true)
+        tabTo("Reload data")
+        val app = ApplicationProvider.getApplicationContext<dev.nasawa.configlauncher.ConfigLauncherApp>()
+        val src = java.io.File(app.filesDir, "config/source/launcher.json")
+        val json = (kotlinx.serialization.json.Json.parseToJsonElement(src.readText()) as kotlinx.serialization.json.JsonObject).toMutableMap()
+        json["elements"] = kotlinx.serialization.json.JsonArray((json["elements"] as kotlinx.serialization.json.JsonArray) + HomeScreenSeed.consentCard("w-ok2", 0, 4, 1, 1))
+        src.writeText(kotlinx.serialization.json.JsonObject(json).toString())
+        kotlinx.coroutines.runBlocking { app.store.engine.flush() }
+        assertTrue("the rewritten file was loaded", kotlinx.coroutines.runBlocking { app.store.engine.poll(force = true) })
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        compose.waitForIdle(); settle()
+        assertTrue("the banner is back", bannerShown())
+        assertEquals("Reload data", focused())
+    }
 }
