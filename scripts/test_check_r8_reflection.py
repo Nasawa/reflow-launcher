@@ -18,8 +18,20 @@ androidx.compose.ui.node.DelegatableNode -> androidx.compose.ui.node.Delegatable
 """
 
 
-def run(mapping_text, src=None):
-    """Runs the check on [mapping_text]; with [src] (file name -> Kotlin text) against that source tree instead of the app's."""
+# #518: the app no longer looks names up (AccessibilityFocus.kt uses public API only), so the tests that check how lookups
+# are judged run against this sample source tree, which looks the names in OK up the way the app used to.
+SAMPLE = {"Sample.kt": """package sample
+fun f() {
+    val m = Class.forName("androidx.compose.ui.node.DelegatableNodeKt")
+        .getMethod("requireLayoutNode", Class.forName("androidx.compose.ui.node.DelegatableNode"))
+    val id = layout.javaClass.getMethod("getSemanticsId").invoke(layout)
+    val owner = layout.javaClass.getMethod("getOwner\\$ui").invoke(layout)
+}
+"""}
+
+
+def run(mapping_text, src=SAMPLE):
+    """Runs the check on [mapping_text] against [src] (file name -> Kotlin text); src=None checks the app's own sources."""
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
         f.write(mapping_text)
     d = None
@@ -142,6 +154,7 @@ class CheckR8ReflectionTest(unittest.TestCase):
         self.assertEqual(0, r.returncode, r.stdout)
 
     # #518: AccessibilityFocus.kt finds the semantics node through public API, so the app looks nothing up by name.
+
     def test_the_app_no_longer_looks_up_compose_internals_by_name(self):
         root = os.path.dirname(HERE)
         for base, _, files in os.walk(os.path.join(root, "app", "src", "main")):
