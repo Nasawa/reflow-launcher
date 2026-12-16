@@ -13,7 +13,7 @@ the minified build (release, or the debug-signed r8debug build CI publishes) and
 3. the app code still reaches into Compose internals that R8 may rename: ComposeFocusAccess, or a reflective
    getDeclaredMethod on Compose classes, or the hidden ViewRootImpl.ensureTouchMode.
 
-Usage: check_r8_reflection.py [mapping.txt]   (default app/build/outputs/mapping/r8debug/mapping.txt)
+Usage: check_r8_reflection.py [mapping.txt] [--src DIR]   (default app/build/outputs/mapping/r8debug/mapping.txt)
 """
 import glob
 import os
@@ -24,8 +24,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "app", "src", "main")
 
 
-def sources():
-    for base, _, files in os.walk(SRC):
+def sources(src=SRC):
+    for base, _, files in os.walk(src):
         for f in files:
             if f.endswith((".kt", ".java")):
                 p = os.path.join(base, f)
@@ -55,14 +55,21 @@ def parse_mapping(path):
 
 
 def main():
-    mapping = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "app", "build", "outputs", "mapping", "r8debug", "mapping.txt")
+    args = list(sys.argv[1:])
+    src = SRC
+    # --src DIR checks another source tree (used by the tests, so they don't depend on what the app looks up).
+    if "--src" in args:
+        i = args.index("--src")
+        src = os.path.abspath(args[i + 1])
+        del args[i:i + 2]
+    mapping = args[0] if args else os.path.join(ROOT, "app", "build", "outputs", "mapping", "r8debug", "mapping.txt")
     if not os.path.isfile(mapping):
         print("check_r8_reflection: mapping not found: " + mapping)
         return 1
     classes, methods = parse_mapping(mapping)
     problems = []
     looked_classes, looked_methods = set(), set()
-    for rel, text in sources():
+    for rel, text in sources(src):
         for m in re.finditer(r'Class\.forName\(\s*"([^"]+)"', text):
             looked_classes.add((m.group(1), rel))
         for m in re.finditer(r'get(?:Declared)?Method\(\s*"([^"]+)"', text):

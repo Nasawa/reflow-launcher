@@ -18,13 +18,31 @@ androidx.compose.ui.node.DelegatableNode -> androidx.compose.ui.node.Delegatable
 """
 
 
-def run(mapping_text):
+# #518: the app no longer looks these names up (AccessibilityFocus.kt uses public API only), so the tests check a sample
+# source tree that does, instead of the app's own sources.
+SAMPLE_SRC = """package sample
+fun f() {
+    val m = Class.forName("androidx.compose.ui.node.DelegatableNodeKt")
+        .getMethod("requireLayoutNode", Class.forName("androidx.compose.ui.node.DelegatableNode"))
+    val id = layout.javaClass.getMethod("getSemanticsId").invoke(layout)
+    val owner = layout.javaClass.getMethod("getOwner\\$ui").invoke(layout)
+}
+"""
+
+
+def run(mapping_text, source=SAMPLE_SRC):
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
         f.write(mapping_text)
+    d = tempfile.mkdtemp()
     try:
-        return subprocess.run([sys.executable, SCRIPT, f.name], capture_output=True, text=True)
+        with open(os.path.join(d, "Sample.kt"), "w") as g:
+            g.write(source)
+        return subprocess.run([sys.executable, SCRIPT, f.name, "--src", d], capture_output=True, text=True)
     finally:
         os.unlink(f.name)
+        for n in os.listdir(d):
+            os.unlink(os.path.join(d, n))
+        os.rmdir(d)
 
 
 class CheckR8ReflectionTest(unittest.TestCase):
@@ -51,6 +69,22 @@ class CheckR8ReflectionTest(unittest.TestCase):
         r = run(OK.replace("androidx.compose.ui.node.DelegatableNode -> androidx.compose.ui.node.DelegatableNode:" + chr(10), ""))
         self.assertEqual(1, r.returncode)
         self.assertIn("DelegatableNode is not in the R8 output", r.stdout)
+
+    def test_sources_without_lookups_pass_even_if_names_are_renamed(self):
+        # #518: with no lookup by name in the sources, renaming those Compose internals is not a problem.
+        r = run(OK.replace("getSemanticsId() -> getSemanticsId", "getSemanticsId() -> a"), source="package sample\nfun f() = 1\n")
+        self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+
+    def test_the_app_no_longer_looks_up_compose_internals_by_name(self):
+        # #518: AccessibilityFocus.kt finds the semantics node through public API.
+        root = os.path.dirname(HERE)
+        for base, _, files in os.walk(os.path.join(root, "app", "src", "main")):
+            for n in files:
+                if n.endswith((".kt", ".java")):
+                    with open(os.path.join(base, n), encoding="utf-8") as fh:
+                        text = fh.read()
+                    self.assertNotIn("Class.forName(", text, n)
+                    self.assertNotIn("requireLayoutNode", text, n)
 
     def test_missing_mapping_fails(self):
         r = subprocess.run([sys.executable, SCRIPT, "/nonexistent/mapping.txt"], capture_output=True, text=True)
