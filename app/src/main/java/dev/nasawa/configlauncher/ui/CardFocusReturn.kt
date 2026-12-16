@@ -43,18 +43,18 @@ internal var restoreFocusSeen: ((FocusReturn) -> Unit)? = null
 
 internal suspend fun HomeTab.restoreFocus(fr: FocusReturn, accessibility: Boolean, inputFocus: Boolean, frames: Int = FOCUS_RESTORE_FRAMES) {
     restoreFocusSeen?.invoke(fr)
-    if (fr.removed) { var n = 0; while (holder(fr.key).id >= 0 && n++ < GONE_WAIT_FRAMES) withFrameNanos { } }
-    if (fr.arriving) { var n = 0; while ((listOf(fr.key) + fr.neighbours).none { holder(it).id >= 0 } && n++ < GONE_WAIT_FRAMES) withFrameNanos { } }
+    if (fr.removed) { var n = 0; while (holder(fr.key).attached && n++ < GONE_WAIT_FRAMES) withFrameNanos { } }
+    if (fr.arriving) { var n = 0; while ((listOf(fr.key) + fr.neighbours).none { holder(it).attached } && n++ < GONE_WAIT_FRAMES) withFrameNanos { } }
     repeat(frames) {
         withFrameNanos { }
         val order = fr.order()
-        val target = order.firstOrNull { holder(it).id >= 0 }
+        val target = order.firstOrNull { holder(it).attached }
         if (inputFocus) {
             // Try each still-attached stop that can take input focus; a bound widget with no control fails
             // `requestFocus` and must not be the only attempt. The dots are not keyboard-focusable and the
             // label only with two pages: the top bar is the last resort.
             val ok = order.any { k ->
-                if (holder(k).id < 0) return@any false
+                if (!holder(k).attached) return@any false
                 // #507 / #515: a bound hosted widget takes focus on its own view, not on a view inside it (its search field),
                 // with TalkBack on or off.
                 val widget = hostView(k)
@@ -69,7 +69,7 @@ internal suspend fun HomeTab.restoreFocus(fr: FocusReturn, accessibility: Boolea
             // #465: a bound hosted widget is focused through its own view (see [HomeTab.hostView]).
             val widget = hostView(target)
             if (widget != null) widget.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
-            else if (h != null && v != null) requestAccessibilityFocus(v, h.id)
+            else if (h != null && v != null) requestAccessibilityFocus(h)
         }
     }
 }

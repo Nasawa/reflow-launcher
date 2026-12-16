@@ -18,8 +18,20 @@ androidx.compose.ui.node.DelegatableNode -> androidx.compose.ui.node.Delegatable
 """
 
 
-def run(mapping_text, src=None):
-    """Runs the check on [mapping_text]; with [src] (file name -> Kotlin text) against that source tree instead of the app's."""
+# #518: the app no longer looks names up (AccessibilityFocus.kt uses public API only), so the tests that check how lookups
+# are judged run against this sample source tree, which looks the names in OK up the way the app used to.
+SAMPLE = {"Sample.kt": """package sample
+fun f() {
+    val m = Class.forName("androidx.compose.ui.node.DelegatableNodeKt")
+        .getMethod("requireLayoutNode", Class.forName("androidx.compose.ui.node.DelegatableNode"))
+    val id = layout.javaClass.getMethod("getSemanticsId").invoke(layout)
+    val owner = layout.javaClass.getMethod("getOwner\\$ui").invoke(layout)
+}
+"""}
+
+
+def run(mapping_text, src=SAMPLE):
+    """Runs the check on [mapping_text] against [src] (file name -> Kotlin text); src=None checks the app's own sources."""
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
         f.write(mapping_text)
     d = None
@@ -140,6 +152,25 @@ class CheckR8ReflectionTest(unittest.TestCase):
     def test_a_clean_source_tree_passes(self):
         r = run(OK, {"Clean.kt": "fun f() = 1\n"})
         self.assertEqual(0, r.returncode, r.stdout)
+
+    # #518: AccessibilityFocus.kt finds the semantics node through public API, so the app looks nothing up by name.
+
+    def test_the_app_no_longer_looks_up_compose_internals_by_name(self):
+        root = os.path.dirname(HERE)
+        for base, _, files in os.walk(os.path.join(root, "app", "src", "main")):
+            for n in files:
+                if n.endswith((".kt", ".java")):
+                    with open(os.path.join(base, n), encoding="utf-8") as fh:
+                        text = fh.read()
+                    self.assertNotIn("Class.forName(", text, n)
+                    self.assertNotIn("requireLayoutNode", text, n)
+                    self.assertNotIn("getMethod(", text, n)
+                    self.assertNotIn("getSemanticsId", text, n)
+
+    def test_sources_without_lookups_pass_even_if_those_compose_names_are_renamed(self):
+        renamed = OK.replace("getSemanticsId() -> getSemanticsId", "getSemanticsId() -> a")
+        r = run(renamed, {"Clean.kt": "fun f() = 1\n"})
+        self.assertEqual(0, r.returncode, r.stdout + r.stderr)
 
     def test_missing_mapping_fails(self):
         r = subprocess.run([sys.executable, SCRIPT, "/nonexistent/mapping.txt"], capture_output=True, text=True)
