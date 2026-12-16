@@ -38,6 +38,13 @@ class MainActivity : ComponentActivity() {
                 if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN || event.actionMasked == android.view.MotionEvent.ACTION_POINTER_DOWN) dev.nasawa.configlauncher.ui.UserInput.pulse()
                 return activityCallback.dispatchTouchEvent(event)
             }
+            // Grace #520 nit: spelled out, so these reach the activity even if the delegation above ever changes.
+            override fun onProvideKeyboardShortcuts(data: MutableList<android.view.KeyboardShortcutGroup>?, menu: android.view.Menu?, deviceId: Int) {
+                activityCallback.onProvideKeyboardShortcuts(data, menu, deviceId)
+            }
+            override fun onPointerCaptureChanged(hasCapture: Boolean) {
+                activityCallback.onPointerCaptureChanged(hasCapture)
+            }
         }
     }
 
