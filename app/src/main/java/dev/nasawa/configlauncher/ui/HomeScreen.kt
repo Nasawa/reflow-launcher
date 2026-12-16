@@ -288,12 +288,21 @@ fun HomeScreen(vm: HomeViewModel) {
     // #509: while nothing may be focused (see [HomeTab.holdingNothing]), focus that turns up anyway is cleared a moment later,
     // outside the focus callback that reported it: Compose's, and a hosted widget's view's.
     val holdScope = androidx.compose.runtime.rememberCoroutineScope()
+    // Grace #520 nit (mutant M21): at most one clear is queued or running at a time. If a broken touch-mode check let a
+    // clear hand focus on, which asks for another clear, the clears can't pile up without bound (it ran out of memory);
+    // the loop stops and the test fails on its assertion instead.
+    val holdClearing = remember { booleanArrayOf(false) }
     androidx.compose.runtime.SideEffect {
         homeTab.holdNothingClear = {
-            holdScope.launch {
-                if (homeTab.holdingNothing()) {
-                    homeFocusManager.clearFocus(force = true)
-                    homeRootView.rootView.findFocus()?.takeIf { it !== homeRootView && it.isFocused }?.clearFocus()
+            if (!holdClearing[0]) {
+                holdClearing[0] = true
+                holdScope.launch {
+                    try {
+                        if (homeTab.holdingNothing()) {
+                            homeFocusManager.clearFocus(force = true)
+                            homeRootView.rootView.findFocus()?.takeIf { it !== homeRootView && it.isFocused }?.clearFocus()
+                        }
+                    } finally { holdClearing[0] = false }
                 }
             }
         }
