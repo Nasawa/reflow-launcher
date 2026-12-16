@@ -119,6 +119,9 @@ internal class TabChain(val keys: List<String>) {
  * home screen's own key and touch hooks, and touch-mode changes). Focus that moves while it stays the same moved without the
  * user: the framework's fallback, a widget's relayout, a late Compose callback.
  */
+/** #512 audit: how long a widget marked as leaving may stay blocked from focus while still attached. */
+internal const val LEAVING_BLOCK_MS = 2_000L
+
 internal object UserInput {
     var count = 0
         private set
@@ -219,6 +222,12 @@ internal class HomeTab {
     private class InnerFocus(val cardKey: String, val id: String, val req: FocusRequester)
     private var focusedInner: InnerFocus? = null
     fun innerRequester(cardKey: String, id: String): FocusRequester = innerReqs.getOrPut("$cardKey/$id") { FocusRequester() }
+    /** Grace #516 nit (#512 audit): a card control left composition; its requester is dropped so the map does not grow forever. */
+    fun forgetInner(cardKey: String, id: String) {
+        val r = innerReqs.remove("$cardKey/$id") ?: return
+        if (focusedInner?.req === r) focusedInner = null
+    }
+    internal fun innerRequesterCount(): Int = innerReqs.size
     fun noteInnerFocus(cardKey: String, id: String, req: FocusRequester, focused: Boolean) {
         if (focused) {
             focusedInner = InnerFocus(cardKey, id, req)
@@ -539,6 +548,8 @@ internal class HomeTab {
         keptHeld = withoutView(keptHeld)
         lastHeld = withoutView(lastHeld)
         lostHeld = withoutView(lostHeld)
+        touchModeHeld = withoutView(touchModeHeld)
+        if (inside(focusedHostChild)) watchHostChild(null, null)
     }
     fun setHostView(key: String, v: android.view.View?) {
         if (v == null) {
@@ -731,6 +742,9 @@ internal class HomeTab {
                 blockedHosts.remove(g)?.let { g.descendantFocusability = it }
             }
         })
+        // #512 audit: a widget that was marked leaving but stayed (the write did not land, or it was composed again) must not stay
+        // blocked from focus for the rest of the process. Its nodes are long gone by then if it was really leaving.
+        g.postDelayed({ if (g.isAttachedToWindow) blockedHosts.remove(g)?.let { g.descendantFocusability = it } }, LEAVING_BLOCK_MS)
     }
 
     /**
