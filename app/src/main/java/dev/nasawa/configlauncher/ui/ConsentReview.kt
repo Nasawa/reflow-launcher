@@ -488,7 +488,7 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
             val holder = semanticsOf(targetKey)
             val targetView = holder.view ?: dialogView[0]
             if (targetView != null && holder.id >= 0) {
-                requestAccessibilityFocus(targetView, holder.id)
+                requestAccessibilityFocus(holder)
             }
         }
     }

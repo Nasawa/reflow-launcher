@@ -666,6 +666,6 @@ class SecretRowsTest {
         rule.setContent { MaterialTheme { Box(Modifier.size(8.dp).semantics { contentDescription = "x" }) } }
         rule.waitForIdle()
         val v = rule.onNodeWithContentDescription("x").fetchSemanticsNode().root as View
-        assertFalse(requestAccessibilityFocus(v, -1))
+        assertFalse(requestAccessibilityFocus(SemanticsIdHolder()))
     }
 }
