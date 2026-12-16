@@ -249,10 +249,21 @@ internal class HomeTab {
     /** The card or hosted widget stop whose requester is [r], if [r] is one. */
     private fun ownerKeyOfStop(r: FocusRequester): String? =
         holders.keys.firstOrNull { (it.startsWith("l:") || it.startsWith("h:")) && entry(it) === r }
-    /** #511: [UserInput.count] when a hosted widget's view last gained focus. */
-    private var viewFocusInputs = -1
+    /**
+     * #511 (recheck 15 row 267): the control inside a hosted widget that focus is to be kept on: where the user's own key or
+     * touch put it ([claimInputs] is [UserInput.count] then). Focus that arrives in another widget's control with no input in
+     * between (the framework's fallback while a relayout hides the claimed control, or a restore) does not take the claim, so
+     * only one widget's control is ever restored. Before, the fallback target was claimed too, and the two restores took
+     * turns: focus bounced between W1's control and W2's search pill several times a second.
+     */
+    private var claimView: android.view.View? = null
+    private var claimKey: String? = null
+    private var claimId = android.view.View.NO_ID
+    private var claimInputs = -1
     private fun viewFocused(v: android.view.View, key: String) {
-        viewFocusInputs = UserInput.count
+        if (claimInputs != UserInput.count || claimKey == null || claimKey == key) {
+            claimView = v; claimKey = key; claimId = v.id; claimInputs = UserInput.count
+        }
         lastHeld = HeldFocus(view = v, ownerKey = key, ownerViewId = v.id)
         lostHeld = null
     }
@@ -539,6 +550,7 @@ internal class HomeTab {
     private fun forgetViewsInside(old: android.view.View) {
         fun inside(x: android.view.View?): Boolean { var p = x; while (p != null) { if (p === old) return true; p = p.parent as? android.view.View }; return false }
         if (inside(focusedView)) { focusedView = null; focusedViewOwner = null }
+        if (inside(claimView)) claimView = null
         if (inside(keptViewSaved)) { keptViewSaved = null; keptOwnerSaved = null }
         if (inside(keptView)) { keptView = null; keptOwner = null }
         if (inside(lost?.view)) lost = null
@@ -554,10 +566,11 @@ internal class HomeTab {
     fun setHostView(key: String, v: android.view.View?) {
         if (v == null) {
             // The widget's view is gone: drop references to views inside it.
-            hostViews.remove(key)?.let { forgetViewsInside(it) }
+            hostViews.remove(key)?.let { forgetViewsInside(it); watchHostSize(it, false) }
         } else {
-            hostViews[key]?.takeIf { it !== v }?.let { forgetViewsInside(it) }
+            hostViews[key]?.takeIf { it !== v }?.let { forgetViewsInside(it); watchHostSize(it, false) }
             hostViews[key] = v
+            watchHostSize(v, true)
         }
     }
     fun hostView(key: String): android.view.View? = hostViews[key]?.takeIf { it.isAttachedToWindow }
@@ -579,14 +592,19 @@ internal class HomeTab {
             // #517: a widget that is leaving (or already gone) gets no focus back; its nodes are detaching.
             if (!h.isAttachedToWindow || isLeaving(h)) return
             val id = v.id
+            // #511 (recheck 15): a rebuild is a relayout event of its own; its restore supersedes any pending one.
+            relayouts++
+            val token = ++restoreToken
+            val at = UserInput.count
+            fun current() = token == restoreToken && UserInput.count == at
             // Removing the old views can run posted work, animation callbacks and idle handlers before the new views are
             // added, so wait for the widget's next layout pass, which follows the new views being added.
             val g = h as? android.view.ViewGroup
-            if (g == null) { h.post { if (h.isAttachedToWindow && hostViews[key] === h) restoreAfterRebuild(h, key, id, v) }; return }
+            if (g == null) { h.post { if (current() && h.isAttachedToWindow && hostViews[key] === h) restoreAfterRebuild(h, key, id, v) }; return }
             lateinit var layoutWatch: android.view.ViewTreeObserver.OnGlobalLayoutListener
             layoutWatch = android.view.ViewTreeObserver.OnGlobalLayoutListener {
                 if (g.viewTreeObserver.isAlive) g.viewTreeObserver.removeOnGlobalLayoutListener(layoutWatch)
-                if (g.isAttachedToWindow && hostViews[key] === g && !isLeaving(g)) restoreAfterRebuild(g, key, id, v)
+                if (current() && g.isAttachedToWindow && hostViews[key] === g && !isLeaving(g)) restoreAfterRebuild(g, key, id, v)
             }
             g.viewTreeObserver.addOnGlobalLayoutListener(layoutWatch)
             g.requestLayout()
@@ -595,19 +613,51 @@ internal class HomeTab {
 
     /** #511: our own release of a widget's focus is under way (not a relayout to undo). */
     private var releasing = 0
-    private var relayoutPending: android.view.View? = null
+    /**
+     * #511 (recheck 15): one restore at a time. Scheduling a restore (after a relayout or a rebuild) supersedes any restore
+     * still pending; a restore runs only if it is still the latest and no key or touch came since it was scheduled.
+     */
+    private var restoreToken = 0
+    /** Relayout events of hosted widgets: a widget laid out at another size, or the focused control's views rebuilt. */
+    private var relayouts = 0
+    /** [UserInput.count] and [relayouts] when the last restore settled: no restore may move focus again until either changes. */
+    private var settledInputs = -1
+    private var settledRelayouts = -1
+    private fun restoreSettled() { settledInputs = UserInput.count; settledRelayouts = relayouts }
+    private fun mayRestore(): Boolean = settledInputs != UserInput.count || settledRelayouts != relayouts
+    /**
+     * #512: what this object holds on to, for the banner-cycle test (a fresh process against an aged one): each count must stay
+     * flat however many cycles run.
+     */
+    internal fun heldCountsForTest(): Map<String, Int> = linkedMapOf(
+        "focusedStops" to focusedStops.size, "holders" to holders.size, "innerRequesters" to innerReqs.size,
+        "dockRequesters" to dockReqs.size, "pages" to pages.size, "hostViews" to hostViews.size,
+        "blockedHosts" to blockedHosts.size, "hostSizeWatches" to hostSizeWatches.size,
+    )
+    /** Counts [relayouts] for each bound widget view; removed when the view is replaced or gone (#512: nothing piles up). */
+    private val hostSizeWatches = HashMap<android.view.View, android.view.View.OnLayoutChangeListener>()
+    private fun watchHostSize(v: android.view.View?, on: Boolean) {
+        if (v == null) return
+        if (!on) { hostSizeWatches.remove(v)?.let { v.removeOnLayoutChangeListener(it) }; return }
+        if (v in hostSizeWatches) return
+        val l = android.view.View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) relayouts++
+        }
+        hostSizeWatches[v] = l
+        v.addOnLayoutChangeListener(l)
+    }
     /**
      * #511: give focus back to [old] (or the control with its id, else the widget's own view) after a relayout moved it away while
      * the views stayed attached. Runs on the widget's next layout pass, or a frame later; nothing happens if the user has pressed
      * a key or touched since, if the widget is leaving, or if focus is already back inside it.
      */
     private fun restoreAfterRelayout(key: String, h: android.view.View, old: android.view.View) {
-        if (relayoutPending === old) return
-        relayoutPending = old
+        if (!mayRestore()) return
+        val token = ++restoreToken
         val at = UserInput.count
         val id = old.id
         fun stillWanted(): Boolean {
-            if (UserInput.count != at || hostViews[key] !== h || !h.isAttachedToWindow || isLeaving(h) || holdingNothing()) return false
+            if (token != restoreToken || UserInput.count != at || hostViews[key] !== h || !h.isAttachedToWindow || isLeaving(h) || holdingNothing()) return false
             val now = rootView?.rootView?.findFocus()
             return !(now != null && now !== h && hostKeyOf(now)?.first == key)
         }
@@ -621,10 +671,11 @@ internal class HomeTab {
             watch = android.view.ViewTreeObserver.OnGlobalLayoutListener {
                 if (vto.isAlive) vto.removeOnGlobalLayoutListener(watch)
                 h.post {
-                    if (!stillWanted()) { if (relayoutPending === old) relayoutPending = null; return@post }
+                    if (!stillWanted()) return@post
                     val target = candidate()
                     if (target == null && left > 0) { attempt(left - 1); h.requestLayout(); return@post }
-                    if (relayoutPending === old) relayoutPending = null
+                    restoreToken++
+                    restoreSettled()
                     toKeyboardMode()
                     if (target != null && runCatching { target.requestFocus() }.getOrDefault(false) && target.hasFocus()) return@post
                     if (!focusHostItself(h)) entry(key)?.let { r -> runCatching { r.requestFocus() } }
@@ -637,6 +688,8 @@ internal class HomeTab {
     }
 
     private fun restoreAfterRebuild(h: android.view.View, key: String, id: Int, old: android.view.View) {
+        restoreToken++
+        restoreSettled()
         val now = rootView?.rootView?.findFocus()
         // Focus already landed back on a control inside this widget: leave it.
         if (now != null && now !== h && hostKeyOf(now)?.first == key) return
@@ -671,7 +724,7 @@ internal class HomeTab {
         val prev = old ?: focusedHostChild?.takeIf { !it.isFocused }
         val o = ownerOf(prev)
         if (o != null && prev != null && prev !== o.second && (n == null || n.first != o.first) && prev.isAttachedToWindow &&
-            viewFocusInputs == UserInput.count && releasing == 0 && !holdingNothing()) restoreAfterRelayout(o.first, o.second, prev)
+            claimed(o.first, prev) && releasing == 0 && !holdingNothing()) restoreAfterRelayout(o.first, o.second, prev)
         if (n != null) {
             if (new !== n.second) { noteViewFocus(new, entry(n.first)); viewFocused(new!!, n.first); watchHostChild(new, n.first) } else { noteViewFocus(null, null); watchHostChild(null, null); hostItselfFocused(n.first) }
             return
@@ -686,6 +739,10 @@ internal class HomeTab {
             focusMaybeLost()
         }
     }
+
+    /** #511 (recheck 15): [v] in widget [key] is the claimed control, and no key or touch came since it was claimed. */
+    private fun claimed(key: String, v: android.view.View): Boolean =
+        claimInputs == UserInput.count && claimKey == key && (v === claimView || (claimId != android.view.View.NO_ID && v.id == claimId))
 
     private fun hostItselfFocused(key: String) {
         lastHeld = HeldFocus(view = hostViews[key], stop = entry(key), ownerKey = key)
@@ -945,7 +1002,7 @@ internal class HomeTab {
         if (id != null) {
             val key = DOCK + id
             val req = dockReq(key)
-            m = m.focusRequester(req).onFocusChanged { noteFocus(req, it.isFocused) }.semanticsId(holder(key))
+            m = m.focusRequester(req).noteFocusAs(req, ::noteFocus).semanticsId(holder(key))
         }
         return m
     }
@@ -985,7 +1042,38 @@ internal fun Modifier.tabStop(chain: TabChain?, key: String, card: Boolean = fal
             previous = chain.previous(key)
         }
         .focusRequester(entry)
-        .onFocusChanged { chain.note(entry, it.isFocused) }
+        .noteFocusAs(entry) { r, f -> chain.note(r, f) }
+}
+
+/**
+ * #512 (recheck 15 row 272): reports a stop's focus to [note] under [r], the requester it has now. Compose's onFocusChanged only
+ * reports a change of focus state, so when a layout write gave the focused stop a new requester (a new [TabChain]) the old one
+ * stayed noted as focused for the life of the process. In a long session these piled up, the home screen believed something
+ * else had focus, and the page label was not given focus back when the banner returned (focus stayed on Apps). Here a new
+ * requester takes over the focus noted for the old one, and a stop that leaves the tree while focused reports that it lost it.
+ */
+internal fun Modifier.noteFocusAs(r: FocusRequester, note: (FocusRequester, Boolean) -> Unit): Modifier = this.then(NoteFocusElement(r, note))
+
+private class NoteFocusElement(val r: FocusRequester, val note: (FocusRequester, Boolean) -> Unit) : androidx.compose.ui.node.ModifierNodeElement<NoteFocusNode>() {
+    override fun create() = NoteFocusNode(r, note)
+    override fun update(node: NoteFocusNode) = node.retarget(r, note)
+    override fun equals(other: Any?) = other is NoteFocusElement && other.r === r && other.note === note
+    override fun hashCode() = System.identityHashCode(r) * 31 + System.identityHashCode(note)
+}
+
+private class NoteFocusNode(var r: FocusRequester, var note: (FocusRequester, Boolean) -> Unit) : Modifier.Node(), androidx.compose.ui.focus.FocusEventModifierNode {
+    private var focused = false
+    override fun onFocusEvent(focusState: androidx.compose.ui.focus.FocusState) {
+        val f = focusState.isFocused
+        if (f != focused) { focused = f; note(r, f) }
+    }
+    fun retarget(nr: FocusRequester, nn: (FocusRequester, Boolean) -> Unit) {
+        val old = r; val oldNote = note
+        r = nr; note = nn
+        // The new requester is noted first, so nothing reads "nothing focused" in between.
+        if (focused && nr !== old) { nn(nr, true); oldNote(old, false) }
+    }
+    override fun onDetach() { if (focused) { focused = false; note(r, false) } }
 }
 
 /**
