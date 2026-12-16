@@ -351,6 +351,8 @@ fun HomeScreen(vm: HomeViewModel) {
         val am = ctx.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager
         homeTab.restoreFocus(fr, accessibility = am.isEnabled, inputFocus = am.isEnabled || inputMode.inputMode == androidx.compose.ui.input.InputMode.Keyboard)
     }
+    // #517: focus taken off a widget that a layout write removed goes on by the usual rules (next stop, previous, page label, top).
+    homeTab.leavingFocusReturn = { fr -> scope.launch { restoreFocusTo(fr) } }
     // §1.4: the part of the system-gesture inset not already covered by safeDrawing padding.
     val density = androidx.compose.ui.platform.LocalDensity.current
     val gestureBottomPx = (WindowInsets.systemGestures.getBottom(density) - WindowInsets.navigationBars.getBottom(density)).coerceAtLeast(0).toFloat()
@@ -1560,7 +1562,8 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
     if (tab != null) {
         val shownHere = remember { HashSet<String>() }
         val nowHere = hosted.mapTo(HashSet()) { it.id }
-        shownHere.filter { it !in nowHere }.forEach { tab.releaseHostFocus("h:$it") }
+        // #517: all leaving widgets at once, so focus released in one can't move into another that is leaving too.
+        tab.releaseLeavingHosts(shownHere.filter { it !in nowHere }.map { "h:$it" })
         shownHere.clear(); shownHere.addAll(nowHere)
     }
     // Recompose tab stops when a bound widget gains or loses a focusable control (#442 S1).

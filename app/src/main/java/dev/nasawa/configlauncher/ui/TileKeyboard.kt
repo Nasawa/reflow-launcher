@@ -488,16 +488,17 @@ internal class HomeTab {
             if (focusedHostChild !== v || key == null) return
             focusedHostChild = null; focusedHostKey = null
             val h = hostViews[key] ?: return
-            if (!h.isAttachedToWindow) return
+            // #517: a widget that is leaving (or already gone) gets no focus back; its nodes are detaching.
+            if (!h.isAttachedToWindow || isLeaving(h)) return
             val id = v.id
             // Removing the old views can run posted work, animation callbacks and idle handlers before the new views are
             // added, so wait for the widget's next layout pass, which follows the new views being added.
             val g = h as? android.view.ViewGroup
-            if (g == null) { h.post { restoreAfterRebuild(h, key, id, v) }; return }
+            if (g == null) { h.post { if (h.isAttachedToWindow && hostViews[key] === h) restoreAfterRebuild(h, key, id, v) }; return }
             lateinit var layoutWatch: android.view.ViewTreeObserver.OnGlobalLayoutListener
             layoutWatch = android.view.ViewTreeObserver.OnGlobalLayoutListener {
                 if (g.viewTreeObserver.isAlive) g.viewTreeObserver.removeOnGlobalLayoutListener(layoutWatch)
-                if (g.isAttachedToWindow) restoreAfterRebuild(g, key, id, v)
+                if (g.isAttachedToWindow && hostViews[key] === g && !isLeaving(g)) restoreAfterRebuild(g, key, id, v)
             }
             g.viewTreeObserver.addOnGlobalLayoutListener(layoutWatch)
             g.requestLayout()
@@ -567,6 +568,40 @@ internal class HomeTab {
         hostViews[key]?.let { forgetViewsInside(it) }
         hostFocusReleased?.invoke(key)
         return true
+    }
+
+    /**
+     * #517: hosted widgets that are leaving this page together (a layout write replaced or moved them). Before any focus is
+     * released, each leaving widget's views are blocked from taking focus, so clearing focus in one of them can't hand focus to
+     * another one that is leaving too: the framework's own fallback (the first focusable in the window) used to pick the next
+     * widget's first control, which then left the tree while focused ("LayoutNode should be attached to an owner"). The block is
+     * lifted when that view detaches. When a leaving widget held focus, [leavingFocusReturn] sends it on by the usual rules.
+     */
+    fun releaseLeavingHosts(keys: Collection<String>) {
+        if (keys.isEmpty()) return
+        val leaving = keys.mapNotNull { k -> hostView(k)?.let { k to it } }
+        leaving.forEach { (_, v) -> blockLeaving(v) }
+        var released: String? = null
+        leaving.forEach { (k, _) -> if (releaseHostFocus(k) && released == null) released = k }
+        released?.let { k -> leavingFocusReturn(FocusReturn(k, neighbours(k).filter { it !in keys }, removed = true)) }
+    }
+    /** #517: set by the home screen: give focus back by the usual rules after a leaving widget's focus was released. */
+    var leavingFocusReturn: (FocusReturn) -> Unit = {}
+    /** #517: leaving widgets' views whose descendants are blocked from focus, with the value to put back once they detach. */
+    private val blockedHosts = HashMap<android.view.View, Int>()
+    internal fun isLeaving(v: android.view.View): Boolean = v in blockedHosts
+    private fun blockLeaving(v: android.view.View) {
+        val g = v as? android.view.ViewGroup ?: return
+        if (g in blockedHosts) return
+        blockedHosts[g] = g.descendantFocusability
+        g.descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        g.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: android.view.View) {}
+            override fun onViewDetachedFromWindow(v: android.view.View) {
+                v.removeOnAttachStateChangeListener(this)
+                blockedHosts.remove(g)?.let { g.descendantFocusability = it }
+            }
+        })
     }
 
     /**
