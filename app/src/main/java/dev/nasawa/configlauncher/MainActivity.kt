@@ -45,6 +45,13 @@ class MainActivity : ComponentActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         (application as ConfigLauncherApp).widgets.onActivityResult(this, requestCode, resultCode)
     }
+    // #509 / #511: every key and every finger-down the window gets is counted, before anything handles it, so focus that moves
+    // with no key or touch in between (the framework's or a widget's doing, not the user's) can be told apart.
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean { if (event.action == android.view.KeyEvent.ACTION_DOWN) dev.nasawa.configlauncher.ui.UserInput.pulse(); return super.dispatchKeyEvent(event) }
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN || ev.actionMasked == android.view.MotionEvent.ACTION_POINTER_DOWN) dev.nasawa.configlauncher.ui.UserInput.pulse()
+        return super.dispatchTouchEvent(ev)
+    }
     override fun onStop() { vm.store.stop(); (application as ConfigLauncherApp).widgetHost.stop(); super.onStop() }
 
 }

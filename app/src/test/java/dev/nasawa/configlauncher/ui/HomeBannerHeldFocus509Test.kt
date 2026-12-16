@@ -13,6 +13,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTouchInput
@@ -85,7 +86,7 @@ class HomeBannerHeldFocus509Test {
         return composeFocused()
     }
 
-    private fun tab() { compose.onRoot().performKeyInput { pressKey(Key.Tab) }; compose.waitForIdle() }
+    private fun tab() { compose.runOnUiThread { windowTouchMode(compose.activity.window.decorView, false) }; compose.onRoot().performKeyInput { pressKey(Key.Tab) }; compose.waitForIdle() }
     private fun tabTo(label: String, max: Int = 24) {
         var n = 0
         while (focused()?.startsWith(label) != true) { assertTrue("Tab never reached " + label + " (focus " + focused() + ")", n++ < max); tab() }
@@ -149,8 +150,11 @@ class HomeBannerHeldFocus509Test {
         compose.waitForIdle()
     }
     private fun gridTapThatDropsFocus() {
+        // The device order: the window enters touch mode, then the grid finger's down is delivered, then focus goes.
+        enterTouchMode()
         compose.onRoot().performTouchInput { down(androidx.compose.ui.geometry.Offset(width * 0.9f, height * 0.62f)) }
-        takeFocusAway()
+        compose.runOnUiThread { fm!!.clearFocus(force = true) }
+        compose.waitForIdle()
         compose.onRoot().performTouchInput { up() }
         settle()
     }
@@ -164,6 +168,32 @@ class HomeBannerHeldFocus509Test {
         settle()
         assertFalse("the banner collapsed", bannerShown())
         assertEquals("nothing is refocused", "(none)", focused() ?: "(none)")
+    }
+
+    /**
+     * #509 (Archimedes, recheck 14): after a close that found nothing focused, nothing may take focus until the next key or
+     * touch, however late: here a view that can take focus in touch mode asks for it well after FOCUS_RESTORE_FRAMES, and
+     * Apps asks too. Both are cleared. The next key ends the hold.
+     */
+    @Test fun focusTakenLongAfterANothingFocusedCloseIsStillCleared() {
+        tabTo("Apps")
+        gridTapThatDropsFocus()
+        dismiss().performTouchInput { click() }
+        settle()
+        assertEquals("(none)", focused() ?: "(none)")
+        repeat(FOCUS_RESTORE_FRAMES * 3) { compose.mainClock.advanceTimeByFrame(); compose.waitForIdle() }
+        val late = Button(compose.activity).apply { text = "LATE"; isFocusable = true; isFocusableInTouchMode = true }
+        compose.runOnUiThread { hostView()!!.addView(late) }
+        compose.waitForIdle()
+        compose.runOnUiThread { late.requestFocus() }
+        compose.waitForIdle(); settle()
+        assertEquals("a late view focus is cleared", "(none)", focused() ?: "(none)")
+        compose.runOnUiThread { fm!!.moveFocus(androidx.compose.ui.focus.FocusDirection.Enter) }
+        runCatching { compose.onAllNodesWithText("Apps").onFirst().performSemanticsAction(SemanticsActions.RequestFocus) }
+        compose.waitForIdle(); settle()
+        assertEquals("late Compose focus (Apps included) is cleared", "(none)", focused() ?: "(none)")
+        tab()
+        assertNotNull("the next key ends the hold", focused())
     }
 
     /** Row 220 variant: close takes focus itself during the touch (the probe that reproduced the page-label landing). */
@@ -183,6 +213,9 @@ class HomeBannerHeldFocus509Test {
         settle()
         assertFalse("the banner collapsed", bannerShown())
         assertEquals("nothing is refocused", "(none)", focused() ?: "(none)")
+        // Grace #516 should-fix 3 (R09): the keep-nothing clearing gave focusability back; the keyboard reaches a stop again.
+        tab()
+        assertNotNull("Tab after the collapse focuses something", focused())
     }
 
     /** Row 227: focus on a control inside a hosted widget, then close: the same control keeps it. */

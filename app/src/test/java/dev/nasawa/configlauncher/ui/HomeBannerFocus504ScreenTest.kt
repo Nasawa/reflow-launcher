@@ -83,7 +83,7 @@ class HomeBannerFocus504ScreenTest {
         return composeFocused()
     }
 
-    private fun tab() { compose.onRoot().performKeyInput { pressKey(Key.Tab) }; compose.waitForIdle() }
+    private fun tab() { compose.runOnUiThread { windowTouchMode(compose.activity.window.decorView, false) }; compose.onRoot().performKeyInput { pressKey(Key.Tab) }; compose.waitForIdle() }
     private fun tabTo(label: String, max: Int = 24) {
         var n = 0
         while (focused()?.startsWith(label) != true) { assertTrue("Tab never reached " + label + " (focus " + focused() + ")", n++ < max); tab() }
@@ -154,8 +154,11 @@ class HomeBannerFocus504ScreenTest {
     @Test fun anEarlierGridTapThatLiftedDoesNotSpoilALaterGenuineCloseTouch() {
         tabTo("Apps")
         // Tap the empty grid: down, focus lost, up.
+        // The device order: the window enters touch mode, then the grid finger's down is delivered, then focus goes.
+        enterTouchMode()
         compose.onRoot().performTouchInput { down(androidx.compose.ui.geometry.Offset(width * 0.9f, height * 0.62f)) }
-        takeFocusAway()
+        compose.runOnUiThread { fm!!.clearFocus(force = true) }
+        compose.waitForIdle()
         compose.onRoot().performTouchInput { up() }
         settle()
         tab()

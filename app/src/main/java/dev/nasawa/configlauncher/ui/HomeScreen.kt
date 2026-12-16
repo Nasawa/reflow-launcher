@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -266,13 +267,37 @@ fun HomeScreen(vm: HomeViewModel) {
     androidx.compose.runtime.DisposableEffect(homeRootView, homeTab) {
         homeTab.rootView = homeRootView
         val listener = android.view.ViewTreeObserver.OnGlobalFocusChangeListener { old, new -> homeTab.noteGlobalFocus(old, new) }
-        homeRootView.viewTreeObserver.addOnGlobalFocusChangeListener(listener)
+        // #509 / #510: the window entering touch mode (a finger going down) is told before the framework moves or drops the
+        // keyboard focus it had, so what had focus is read right there (see [HomeTab.touchModeChanged]).
+        val touchMode = android.view.ViewTreeObserver.OnTouchModeChangeListener { inTouch -> homeTab.touchModeChanged(inTouch) }
+        // #512: remove the listeners from the observer they were added to, and from the current one; a view's observer can be
+        // replaced (merged into the window's on attach), and a listener left behind on a long-running process fires again.
+        val observer = homeRootView.viewTreeObserver
+        observer.addOnGlobalFocusChangeListener(listener)
+        observer.addOnTouchModeChangeListener(touchMode)
         onDispose {
-            homeRootView.viewTreeObserver.takeIf { it.isAlive }?.removeOnGlobalFocusChangeListener(listener)
+            listOf(observer, homeRootView.viewTreeObserver).distinct().filter { it.isAlive }.forEach {
+                it.removeOnGlobalFocusChangeListener(listener)
+                it.removeOnTouchModeChangeListener(touchMode)
+            }
+            if (homeTab.rootView === homeRootView) homeTab.rootView = null
         }
     }
     val homeFocusManager = androidx.compose.ui.platform.LocalFocusManager.current
     androidx.compose.runtime.SideEffect { homeTab.clearFocus = { homeFocusManager.clearFocus(force = true) } }
+    // #509: while nothing may be focused (see [HomeTab.holdingNothing]), focus that turns up anyway is cleared a moment later,
+    // outside the focus callback that reported it: Compose's, and a hosted widget's view's.
+    val holdScope = androidx.compose.runtime.rememberCoroutineScope()
+    androidx.compose.runtime.SideEffect {
+        homeTab.holdNothingClear = {
+            holdScope.launch {
+                if (homeTab.holdingNothing()) {
+                    homeFocusManager.clearFocus(force = true)
+                    homeRootView.rootView.findFocus()?.takeIf { it !== homeRootView && it.isFocused }?.clearFocus()
+                }
+            }
+        }
+    }
     androidx.compose.runtime.SideEffect { HomeTab.focusManagerSeen?.invoke(homeFocusManager) }
     // #448: focus that was on the Undo snackbar when it left (dismissed or timed out, not undone) goes on to Apps.
     // This lives here, not in the snackbar: an effect inside the snackbar is cancelled when the snackbar leaves, so it
@@ -1014,7 +1039,9 @@ fun HomeScreen(vm: HomeViewModel) {
             } // HomeBody
 
             // #497: every finger-down is counted (after the banner's button has seen it), so a stop that lost focus to THIS touch can be told from one that lost it to an earlier one.
-            Box(Modifier.fillMaxSize().countTouches(homeTab)) {
+            // Grace #516 should-fix 1: any keyboard focus inside home, so a focused control with no record of its own (edit mode's
+            // + Page, a title-bar page button) is still seen as held.
+            Box(Modifier.fillMaxSize().countTouches(homeTab).onPreviewKeyEvent { if (it.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) homeTab.keyStarted(); false }.onFocusChanged { homeTab.noteHomeFocus(it.hasFocus) }) {
             if (useRail) {
                 Row(rootMod) {
                     HomeBody(
