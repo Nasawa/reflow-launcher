@@ -84,7 +84,7 @@ class HomeBannerBackFocus512Test {
         return composeFocused()
     }
 
-    private fun tab() { compose.onRoot().performKeyInput { pressKey(Key.Tab) }; compose.waitForIdle() }
+    private fun tab() { compose.runOnUiThread { windowTouchMode(compose.activity.window.decorView, false) }; compose.onRoot().performKeyInput { pressKey(Key.Tab) }; compose.waitForIdle() }
     private fun tabTo(label: String, max: Int = 24) {
         var n = 0
         while (focused()?.startsWith(label) != true) { assertTrue("Tab never reached " + label + " (focus " + focused() + ")", n++ < max); tab() }
@@ -151,7 +151,7 @@ class HomeBannerBackFocus512Test {
     }
     private fun dismissByKeyboard() {
         tabTo("Dismiss")
-        compose.onRoot().performKeyInput { pressKey(Key.Enter) }
+        compose.runOnUiThread { windowTouchMode(compose.activity.window.decorView, false) }; compose.onRoot().performKeyInput { pressKey(Key.Enter) }
         settle()
         assertFalse("the banner collapsed", bannerShown())
         assertEquals("Page 1, page 1 of 2", focused())

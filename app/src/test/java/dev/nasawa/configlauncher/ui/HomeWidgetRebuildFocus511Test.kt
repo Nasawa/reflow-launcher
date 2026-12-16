@@ -86,7 +86,7 @@ class HomeWidgetRebuildFocus511Test {
         return composeFocused()
     }
 
-    private fun tab() { compose.onRoot().performKeyInput { pressKey(Key.Tab) }; compose.waitForIdle() }
+    private fun tab() { compose.runOnUiThread { windowTouchMode(compose.activity.window.decorView, false) }; compose.onRoot().performKeyInput { pressKey(Key.Tab) }; compose.waitForIdle() }
     private fun tabTo(label: String, max: Int = 24) {
         var n = 0
         while (focused()?.startsWith(label) != true) { assertTrue("Tab never reached " + label + " (focus " + focused() + ")", n++ < max); tab() }
@@ -174,10 +174,38 @@ class HomeWidgetRebuildFocus511Test {
         val before = host.height
         removeViaTalkBackAction("AppA")
         tabTo("B2")
+        val heightWithSnack = host.height
         compose.mainClock.advanceTimeBy(11_000)
         compose.waitForIdle(); settle()
         val undo = ctx.getString(R.string.merge_undo)
         assertTrue("snackbar gone", compose.onAllNodesWithText(undo, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        assertEquals("B2", focused())
+        // Grace #516 nit: the widget area really was laid out again at another size.
+        assertTrue("the widget's height changed (" + before + " -> " + host.height + ")", host.height != heightWithSnack)
+    }
+
+    /**
+     * #511 widened (recheck 14): the snackbar leaving re-lays out the widget area while the widget's views stay attached; during
+     * that relayout the focused control briefly can't hold focus (here: hidden for the pass, as a RemoteViews reapply can do),
+     * and the framework hands focus elsewhere (on the A51: the next widget's search field). No key or touch came in between, so
+     * focus goes back to the same control.
+     */
+    @Test fun aRelayoutThatKeepsTheViewsAttachedGivesFocusBackToTheSameControl() {
+        compose.waitForIdle(); addControls()
+        val host = hostView()!!
+        removeViaTalkBackAction("AppA")
+        tabTo("B2")
+        val b2 = (0 until (host as ViewGroup).childCount).map { host.getChildAt(it) }.first { (it as? Button)?.text == "B2" }
+        var hid = 0
+        host.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top != oldBottom - oldTop && hid++ == 0) { b2.visibility = View.GONE; host.post { b2.visibility = View.VISIBLE } }
+        }
+        val heightWithSnack = host.height
+        compose.mainClock.advanceTimeBy(11_000)
+        compose.waitForIdle(); settle()
+        assertTrue("the widget area was re-laid out at another size", host.height != heightWithSnack)
+        assertEquals("the relayout hid the control once", 1, hid)
+        assertTrue("B2 is still attached (no rebuild)", b2.isAttachedToWindow)
         assertEquals("B2", focused())
     }
 

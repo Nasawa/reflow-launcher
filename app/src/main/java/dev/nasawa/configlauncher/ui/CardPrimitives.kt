@@ -141,6 +141,7 @@ private fun Modifier.node(r: CardResolve.R, spoken: String? = null): Modifier {
     val track = LocalCardFocusTrack.current
     val inner = if (track == null) Modifier else {
         val req = track.first.innerRequester(track.second, r.path)
+        androidx.compose.runtime.DisposableEffect(track.first, track.second, r.path) { onDispose { track.first.forgetInner(track.second, r.path) } }
         Modifier.focusRequester(req).onFocusChanged { track.first.noteInnerFocus(track.second, r.path, req, it.isFocused) }
     }
     return this.onKeyEvent { menuKeyOpens(it, env.onLong) }
