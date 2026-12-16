@@ -618,6 +618,8 @@ internal class HomeTab {
      * still pending; a restore runs only if it is still the latest and no key or touch came since it was scheduled.
      */
     private var restoreToken = 0
+    /** The token of the relayout restore that is scheduled and has not run or bailed out yet, or -1. */
+    private var pendingRelayoutToken = -1
     /** Relayout events of hosted widgets: a widget laid out at another size, or the focused control's views rebuilt. */
     private var relayouts = 0
     /** [UserInput.count] and [relayouts] when the last restore settled: no restore may move focus again until either changes. */
@@ -641,7 +643,12 @@ internal class HomeTab {
         if (!on) { hostSizeWatches.remove(v)?.let { v.removeOnLayoutChangeListener(it) }; return }
         if (v in hostSizeWatches) return
         val l = android.view.View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
-            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) relayouts++
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                relayouts++
+                // Grace #524 should-fix: a newer size-only relayout also supersedes a restore scheduled earlier (a rebuild's
+                // restore waits for its layout pass and checks the token), unless the pending restore was scheduled for this very relayout.
+                if (pendingRelayoutToken != restoreToken) restoreToken++
+            }
         }
         hostSizeWatches[v] = l
         v.addOnLayoutChangeListener(l)
@@ -654,6 +661,7 @@ internal class HomeTab {
     private fun restoreAfterRelayout(key: String, h: android.view.View, old: android.view.View) {
         if (!mayRestore()) return
         val token = ++restoreToken
+        pendingRelayoutToken = token
         val at = UserInput.count
         val id = old.id
         fun stillWanted(): Boolean {
@@ -671,7 +679,8 @@ internal class HomeTab {
             watch = android.view.ViewTreeObserver.OnGlobalLayoutListener {
                 if (vto.isAlive) vto.removeOnGlobalLayoutListener(watch)
                 h.post {
-                    if (!stillWanted()) return@post
+                    if (!stillWanted()) { if (token == restoreToken) pendingRelayoutToken = -1; return@post }
+                    pendingRelayoutToken = -1
                     val target = candidate()
                     if (target == null && left > 0) { attempt(left - 1); h.requestLayout(); return@post }
                     restoreToken++
@@ -1056,7 +1065,8 @@ internal fun Modifier.noteFocusAs(r: FocusRequester, note: (FocusRequester, Bool
 
 private class NoteFocusElement(val r: FocusRequester, val note: (FocusRequester, Boolean) -> Unit) : androidx.compose.ui.node.ModifierNodeElement<NoteFocusNode>() {
     override fun create() = NoteFocusNode(r, note)
-    override fun update(node: NoteFocusNode) = node.retarget(r, note)
+    // Nothing to retarget when neither the requester nor the callback changed (update also runs for a reused node).
+    override fun update(node: NoteFocusNode) { if (node.r !== r || node.note !== note) node.retarget(r, note) }
     override fun equals(other: Any?) = other is NoteFocusElement && other.r === r && other.note === note
     override fun hashCode() = System.identityHashCode(r) * 31 + System.identityHashCode(note)
 }
