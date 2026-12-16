@@ -25,6 +25,20 @@ class MainActivity : ComponentActivity() {
             override fun handleOnBackPressed() {}
         })
         setContent { HomeScreen(vm) }
+        // #509 / #511: every key-down and finger-down the window gets is counted before anything handles it, so focus that moves
+        // with no key or touch in between (the framework's or a widget's doing, not the user's) can be told apart. Public
+        // Window.Callback, delegating everything else to the activity (ComponentActivity.dispatchKeyEvent is restricted API).
+        val activityCallback = window.callback
+        window.callback = object : android.view.Window.Callback by activityCallback {
+            override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+                if (event.action == android.view.KeyEvent.ACTION_DOWN) dev.nasawa.configlauncher.ui.UserInput.pulse()
+                return activityCallback.dispatchKeyEvent(event)
+            }
+            override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+                if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN || event.actionMasked == android.view.MotionEvent.ACTION_POINTER_DOWN) dev.nasawa.configlauncher.ui.UserInput.pulse()
+                return activityCallback.dispatchTouchEvent(event)
+            }
+        }
     }
 
     // singleTask: the Home key while we're in front arrives here (leave edit mode, go to page 1).
@@ -44,13 +58,6 @@ class MainActivity : ComponentActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         (application as ConfigLauncherApp).widgets.onActivityResult(this, requestCode, resultCode)
-    }
-    // #509 / #511: every key and every finger-down the window gets is counted, before anything handles it, so focus that moves
-    // with no key or touch in between (the framework's or a widget's doing, not the user's) can be told apart.
-    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean { if (event.action == android.view.KeyEvent.ACTION_DOWN) dev.nasawa.configlauncher.ui.UserInput.pulse(); return super.dispatchKeyEvent(event) }
-    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
-        if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN || ev.actionMasked == android.view.MotionEvent.ACTION_POINTER_DOWN) dev.nasawa.configlauncher.ui.UserInput.pulse()
-        return super.dispatchTouchEvent(ev)
     }
     override fun onStop() { vm.store.stop(); (application as ConfigLauncherApp).widgetHost.stop(); super.onStop() }
 
