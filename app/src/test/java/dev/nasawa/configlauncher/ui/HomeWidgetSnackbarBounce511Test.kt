@@ -229,4 +229,71 @@ class HomeWidgetSnackbarBounce511Test {
         repeat(20) { compose.waitForIdle(); compose.mainClock.advanceTimeByFrame() }
         assertEquals("not pulled back to W1: the restore for that relayout already ran", "C1", viewFocus())
     }
+
+    /**
+     * Grace #524 should-fix: W1's focused control's views are rebuilt, which schedules a rebuild restore. Before it runs, a
+     * newer size-only relayout happens on W2, and then focus is moved to W2's control by something that is not the user. The
+     * older rebuild restore must not run any more: it would pull focus back to W1.
+     */
+    private fun rebuildThenMaybeRelayout(sizeChange: Boolean): String {
+        addControls()
+        if (sizeChange) removeViaTalkBackAction("AppA")
+        reach("B2")
+        val (w1, w2) = hosts()
+        val held = button(w1, "B2")
+        val next = button(w2, "C1")
+        val h0 = w1.height
+        compose.mainClock.autoAdvance = false
+        if (sizeChange) repeat(608) { frame() }
+        compose.runOnUiThread {
+            w1.removeView(held)
+            w1.addView(Button(compose.activity).apply { text = "N2"; isFocusable = true; id = 2002 })
+            next.requestFocus()
+        }
+        if (sizeChange) repeat(11_000 / 16 + 60) { frame() } else { compose.runOnUiThread { compose.activity.window.decorView.requestLayout() }; repeat(30) { frame() } }
+        val f = viewFocus()
+        compose.mainClock.autoAdvance = true
+        return f
+    }
+
+    @Test fun aRebuildRestoreRunsWhenNoNewerRelayoutFollows() {
+        assertEquals("N2", rebuildThenMaybeRelayout(false))
+    }
+
+    @Test fun aRebuildRestoreBailsOutAfterANewerSizeOnlyRelayout() {
+        assertEquals("C1", rebuildThenMaybeRelayout(true))
+    }
+
+    /**
+     * Grace #524 nit: after a restore settled, a later relayout lets restores run again. After the first snackbar left and
+     * focus settled on B2, a second removal shows the snackbar again; when it leaves, W1 is laid out again, B2 is hidden for
+     * that pass and focus falls to C1. That relayout is newer than the settle, so B2 gets focus back.
+     */
+    @Test fun aLaterRelayoutLetsRestoresRunAgainAfterASettle() {
+        snackbarLeavesWithFocusOn("B2")
+        assertEquals("B2", viewFocus())
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        removeViaTalkBackAction("AppC")
+        if (viewFocus() != "B2") compose.runOnUiThread { button(hosts()[0], "B2").requestFocus() }
+        compose.waitForIdle()
+        assertEquals("B2", viewFocus())
+        val (w1, w2) = hosts()
+        val held = button(w1, "B2")
+        val fallback = button(w2, "C1")
+        val withSnack = w1.height
+        var hid = 0
+        w1.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top > withSnack && bottom - top != oldBottom - oldTop && hid++ == 0) {
+                held.visibility = View.GONE
+                fallback.requestFocus()
+                w1.post { held.visibility = View.VISIBLE }
+            }
+        }
+        compose.mainClock.autoAdvance = false
+        repeat(11_000 / 16 + 60) { frame() }
+        assertEquals("the second snackbar leaving laid W1 out again, hiding B2 for that pass", 1, hid)
+        assertEquals("the later relayout let the restore run again: back on B2", "B2", viewFocus())
+        compose.mainClock.autoAdvance = true
+    }
 }
