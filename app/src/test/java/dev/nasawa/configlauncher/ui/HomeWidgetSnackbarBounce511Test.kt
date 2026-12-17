@@ -746,4 +746,154 @@ class HomeWidgetSnackbarBounce511Test {
         assertTrue("the trace saw the resize park, with the injected clock: " + trace, trace.any { it.startsWith("t=7 park resize on") })
         assertTrue("and the hand-back once the new control was laid out: " + trace, trace.any { it.contains("unpark resize -> 'S2'") })
     }
+
+    // Grace #528 test gaps (test-only follow-ups).
+
+    /**
+     * Grace #528 nit 2 (GRACE_UNPARK_other_focus_overridden): W1's content is rebuilt inside its layout pass, so the hand-back
+     * is deferred until the new control is laid out. Before that, something else (here W2's C1) takes focus. The deferred
+     * hand-back must leave it there, not pull focus back to W1.
+     */
+    @Test fun aDeferredHandBackLeavesFocusWhereSomethingElseMovedIt() {
+        compose.waitForIdle()
+        val (w1, w2) = hosts()
+        class Content(c: android.content.Context) : android.widget.FrameLayout(c) {
+            var rebuilds = 0
+            var armed = false
+            fun fill(prefix: String) {
+                removeAllViews()
+                val row = android.widget.LinearLayout(context)
+                for (t in 1..3) row.addView(Button(context).apply { text = prefix + t; isFocusable = true; id = 4000 + t })
+                addView(row)
+            }
+            override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+                if (changed && armed) { armed = false; rebuilds++; fill("S") }
+                super.onLayout(changed, l, t, r, b)
+            }
+        }
+        val content = Content(w1.context).apply { fill("R") }
+        compose.runOnUiThread { w1.addView(content) }
+        compose.waitForIdle()
+        removeViaTalkBackAction("AppA")
+        compose.runOnUiThread { windowTouchMode(compose.activity.window.decorView, false); w1.findViewById<View>(4002).requestFocus() }
+        compose.waitForIdle()
+        assertEquals("R2", (w1.findFocus() as? Button)?.text?.toString())
+        compose.runOnUiThread { w2.addView(Button(w2.context).apply { text = "C1"; isFocusable = true; id = 5001 }) }
+        compose.waitForIdle()
+        content.armed = true
+        var moved = 0
+        val trace = mutableListOf<String>()
+        FocusTrace.clock = { 9L }
+        FocusTrace.sink = { line ->
+            trace += line
+            if (moved == 0 && line.contains("unpark resize deferred")) {
+                moved++
+                // Not button(): while W2 lays out, its control may sit deeper than its direct children.
+                fun find(v: View): Button? { if (v is Button && v.text.toString() == "C1") return v; if (v is ViewGroup) for (i in 0 until v.childCount) find(v.getChildAt(i))?.let { return it }; return null }
+                find(w2)!!.requestFocus()
+            }
+        }
+        compose.mainClock.autoAdvance = false
+        try { repeat(11_000 / 16 + 60 + 120) { frame() } } finally { FocusTrace.sink = null; FocusTrace.clock = { android.os.SystemClock.uptimeMillis() } }
+        compose.mainClock.autoAdvance = true
+        assertTrue("W1's content was rebuilt inside its layout", content.rebuilds >= 1)
+        assertEquals("the hand-back was deferred (" + trace + ")", 1, moved)
+        assertEquals("focus stays where it was moved meanwhile (" + trace + ")", "C1", viewFocus())
+    }
+
+    /**
+     * Grace #528 nit 3 (GRACE_HANDBACK_to_any_view): W1's content is rebuilt inside its layout pass (the size-change path), and
+     * in that same pass, before the new controls are added, the held control is moved out of W1 into W2 (still attached,
+     * focusable and shown). The hand-back must not follow it there: focus goes to the control with the same id in the new views.
+     */
+    @Test fun aHandBackDoesNotFollowTheHeldControlOutOfItsWidget() {
+        compose.waitForIdle()
+        val (w1, w2) = hosts()
+        class Content(c: android.content.Context) : android.widget.FrameLayout(c) {
+            var rebuilds = 0
+            var armed = false
+            var held: View? = null
+            var movedOut = 0
+            fun fill(prefix: String) {
+                removeAllViews()
+                val row = android.widget.LinearLayout(context)
+                for (t in 1..3) row.addView(Button(context).apply { text = prefix + t; isFocusable = true; id = 4000 + t })
+                addView(row)
+            }
+            override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+                if (changed && armed) {
+                    armed = false; rebuilds++
+                    val h = held!!
+                    (h.parent as ViewGroup).removeView(h)
+                    w2.addView(h)
+                    movedOut++
+                    fill("S")
+                }
+                super.onLayout(changed, l, t, r, b)
+            }
+        }
+        val content = Content(w1.context).apply { fill("R") }
+        compose.runOnUiThread { w1.addView(content) }
+        compose.waitForIdle()
+        removeViaTalkBackAction("AppA")
+        compose.runOnUiThread { windowTouchMode(compose.activity.window.decorView, false); w1.findViewById<View>(4002).requestFocus() }
+        compose.waitForIdle()
+        val held = w1.findViewById<View>(4002)
+        assertTrue("R2 has focus", held.isFocused)
+        content.held = held
+        content.armed = true
+        val seen = watchFocus(w1)
+        val trace = mutableListOf<String>()
+        FocusTrace.clock = { 11L }
+        FocusTrace.sink = { trace += it }
+        compose.mainClock.autoAdvance = false
+        try { repeat(11_000 / 16 + 60 + 120) { frame() } } finally { FocusTrace.sink = null; FocusTrace.clock = { android.os.SystemClock.uptimeMillis() } }
+        compose.mainClock.autoAdvance = true
+        assertTrue("W1's content was rebuilt inside its layout", content.rebuilds >= 1)
+        assertEquals("the held control was moved out of W1", 1, content.movedOut)
+        assertTrue("focus never went to the control that left W1 (" + seen + ")", !held.isFocused)
+        assertEquals("ends on the control with the same id in the new views (" + seen + ")", "S2", (w1.findFocus() as? Button)?.text?.toString())
+    }
+
+    /**
+     * Grace #528 nit 2, the guard at the start of unpark: W1 only grows (its controls stay, laid out), so the hand-back is not
+     * deferred. While W1 lays out at the new size, after the park and before the unpark, something else (W2's C1) takes focus.
+     * The unpark must leave it there.
+     */
+    @Test fun anUnparkLeavesFocusWhereSomethingElseMovedItDuringTheLayout() {
+        compose.waitForIdle()
+        val (w1, w2) = hosts()
+        class Content(c: android.content.Context) : android.widget.FrameLayout(c) {
+            var armed = false
+            var moved = 0
+            override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+                super.onLayout(changed, l, t, r, b)
+                if (changed && armed) { armed = false; moved++; button(w2, "C1").requestFocus() }
+            }
+        }
+        val content = Content(w1.context)
+        val row = android.widget.LinearLayout(w1.context)
+        for (t in 1..3) row.addView(Button(w1.context).apply { text = "R" + t; isFocusable = true; id = 4000 + t })
+        content.addView(row)
+        compose.runOnUiThread {
+            w1.addView(content)
+            w2.addView(Button(w2.context).apply { text = "C1"; isFocusable = true; id = 5001 })
+        }
+        compose.waitForIdle()
+        removeViaTalkBackAction("AppA")
+        compose.runOnUiThread { windowTouchMode(compose.activity.window.decorView, false); w1.findViewById<View>(4002).requestFocus() }
+        compose.waitForIdle()
+        assertEquals("R2", (w1.findFocus() as? Button)?.text?.toString())
+        content.armed = true
+        val trace = mutableListOf<String>()
+        FocusTrace.clock = { 13L }
+        FocusTrace.sink = { trace += it }
+        compose.mainClock.autoAdvance = false
+        try { repeat(11_000 / 16 + 60 + 120) { frame() } } finally { FocusTrace.sink = null; FocusTrace.clock = { android.os.SystemClock.uptimeMillis() } }
+        compose.mainClock.autoAdvance = true
+        assertEquals("C1 took focus during W1's layout", 1, content.moved)
+        assertTrue("the resize park happened: " + trace, trace.any { it.contains("park resize on") })
+        assertTrue("the hand-back was not deferred: " + trace, trace.none { it.contains("deferred") })
+        assertEquals("focus stays where it was moved meanwhile (" + trace + ")", "C1", viewFocus())
+    }
 }
