@@ -555,6 +555,9 @@ internal class HomeTab {
         if (inside(focusedView)) { focusedView = null; focusedViewOwner = null }
         if (inside(claimView)) claimView = null
         if (inside(settledOld)) { settledOld = null; settledKey = null }
+        // Recheck 18: a rebuild restore that landed on the widget's own view keeps the detached old control (for its id); drop
+        // it with the widget it belonged to.
+        settledKey?.let { k -> hostViews[k].let { if (it == null || it === old) { settledOld = null; settledKey = null } } }
         if (inside(keptViewSaved)) { keptViewSaved = null; keptOwnerSaved = null }
         if (inside(keptView)) { keptView = null; keptOwner = null }
         if (inside(lost?.view)) lost = null
@@ -606,10 +609,17 @@ internal class HomeTab {
             val g = h as? android.view.ViewGroup
             if (g == null) { h.post { if (current() && h.isAttachedToWindow && hostViews[key] === h) restoreAfterRebuild(h, key, id, v) }; return }
             lateinit var layoutWatch: android.view.ViewTreeObserver.OnGlobalLayoutListener
-            layoutWatch = android.view.ViewTreeObserver.OnGlobalLayoutListener {
+            var ran = false
+            fun go() {
+                if (ran) return
+                ran = true
                 if (g.viewTreeObserver.isAlive) g.viewTreeObserver.removeOnGlobalLayoutListener(layoutWatch)
                 if (current() && g.isAttachedToWindow && hostViews[key] === g && !isLeaving(g)) restoreAfterRebuild(g, key, id, v)
             }
+            layoutWatch = android.view.ViewTreeObserver.OnGlobalLayoutListener { go() }
+            // Recheck 18: as for the relayout restore, the widget may be laid out again inside Compose with no window layout
+            // pass, so the next frame counts as that pass too.
+            g.postOnAnimation { g.post { go() } }
             g.viewTreeObserver.addOnGlobalLayoutListener(layoutWatch)
             g.requestLayout()
         }
@@ -634,8 +644,8 @@ internal class HomeTab {
     private var settledInputs = -1
     private var settledRelayouts = -1
     /**
-     * Recheck 17: the widget and the claimed control of the last relayout restore that landed (on that control, or on the
-     * widget's own view). If something that is not the user moves focus off that widget afterwards, with no key, touch or
+     * Recheck 17: the widget and the claimed control of the last relayout or rebuild restore (recheck 18) that landed (on that
+     * control, or on the widget's own view). If something that is not the user moves focus off that widget afterwards, with no key, touch or
      * relayout since, the claimed control may be restored again, at most [MAX_RESTORES_AGAIN] times until the next key,
      * touch or relayout, so a target that keeps losing focus is not retried forever.
      */
@@ -719,9 +729,10 @@ internal class HomeTab {
                 if (!landed && left > 0) { attempt(left - 1); h.requestLayout(); return }
                 restoreToken++
                 if (landed) { restoreSettled(key, old); return }
-                // Out of passes and nothing in the widget took focus: stop here (no more tries for this relayout).
+                // Out of passes and nothing in the widget took focus: stop here (no more tries for this relayout). Recheck 18:
+                // no fallback to the widget's grid stop: for a bound widget that stop enters the view and lands on its first
+                // control, a sibling of the held one (its mic, say), which is never a valid end.
                 restoreSettled()
-                entry(key)?.let { r -> runCatching { r.requestFocus() } }
             }
             watch = android.view.ViewTreeObserver.OnGlobalLayoutListener { h.post { run() } }
             vto.addOnGlobalLayoutListener(watch)
@@ -731,16 +742,33 @@ internal class HomeTab {
         h.requestLayout()
     }
 
-    private fun restoreAfterRebuild(h: android.view.View, key: String, id: Int, old: android.view.View) {
-        restoreToken++
-        restoreSettled()
+    /**
+     * #511: after a rebuild of the focused control's views, focus goes to the control with its [id] in the new views, else to
+     * the widget's own view. Recheck 18: like the relayout restore, it settles only once focus landed on one of those, and
+     * records the widget, so focus moved off it afterwards with no key or touch is restored again (bounded). While the new
+     * control isn't there yet or nothing can take focus, it tries again on the next frame, up to [left] more times; out of
+     * tries, it leaves focus where it is (never on another control of the widget).
+     */
+    private fun restoreAfterRebuild(h: android.view.View, key: String, id: Int, old: android.view.View, left: Int = 3) {
+        val token = ++restoreToken
+        val at = UserInput.count
+        fun again() {
+            h.postOnAnimation { h.post { if (token == restoreToken && UserInput.count == at && h.isAttachedToWindow && hostViews[key] === h && !isLeaving(h)) restoreAfterRebuild(h, key, id, old, left - 1) } }
+        }
         val now = rootView?.rootView?.findFocus()
-        // Focus already landed back on a control inside this widget: leave it.
-        if (now != null && now !== h && hostKeyOf(now)?.first == key) return
+        // Focus already landed back on a control inside this widget: leave it (it counts as landed only if it is the claimed control).
+        if (now != null && now !== h && hostKeyOf(now)?.first == key) {
+            if (id != android.view.View.NO_ID && now.id == id) restoreSettled(key, now) else restoreSettled()
+            return
+        }
         toKeyboardMode()
         val same = if (id != android.view.View.NO_ID) h.findViewById<android.view.View>(id)?.takeIf { it !== old && it.isFocusable && it.isAttachedToWindow && it.isShown } else null
-        if (same != null && same.requestFocus() && same.hasFocus()) return
-        if (!focusHostItself(h)) entry(key)?.let { r -> runCatching { r.requestFocus() } }
+        if (same != null && runCatching { same.requestFocus() }.getOrDefault(false) && same.hasFocus()) { restoreSettled(key, same); return }
+        if (same == null && id != android.view.View.NO_ID && left > 0) { again(); return }
+        if (focusHostItself(h)) { restoreSettled(key, old); return }
+        if (left > 0) { again(); return }
+        // Out of tries and nothing in the widget took focus: no fallback to its grid stop, which would land on a sibling control.
+        restoreSettled()
     }
 
     private fun watchHostChild(v: android.view.View?, key: String?) {

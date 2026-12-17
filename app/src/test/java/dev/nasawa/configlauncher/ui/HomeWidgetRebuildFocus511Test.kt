@@ -141,7 +141,9 @@ class HomeWidgetRebuildFocus511Test {
         val host = hostView()!!
         compose.runOnUiThread {
             host.removeAllViews()
-            for (t in listOf("1", "2", "3")) host.addView(Button(compose.activity).apply { text = "N" + t; isFocusable = true; if (sameIds) id = 1000 + t.toInt() })
+            // Recheck 18: host.context, not compose.activity: that getter drains the main looper, which ran the (now frame-driven)
+            // rebuild restore between the removal and the new views, something a real RemoteViews apply never does.
+            for (t in listOf("1", "2", "3")) host.addView(Button(host.context).apply { text = "N" + t; isFocusable = true; if (sameIds) id = 1000 + t.toInt() })
         }
         compose.waitForIdle()
         settle()
