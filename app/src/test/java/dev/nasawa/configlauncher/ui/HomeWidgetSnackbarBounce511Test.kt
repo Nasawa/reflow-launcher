@@ -190,6 +190,8 @@ class HomeWidgetSnackbarBounce511Test {
         assertEquals("W1 grew back once (" + withSnack + " -> " + w1.height + ")", 1, hid)
         assertEquals("W1's own view, never W2's control", "HOST", focused())
         assertTrue("and that is W1, not W2", w1.isFocused)
+        assertTrue("not W1's first control (B1)", !button(w1, "B1").isFocused)
+        assertTrue("not any control inside W1", (w1 as ViewGroup).findFocus() === w1)
     }
 
     /** A key or touch after the restore was scheduled and before it ran: the restore bails out, focus stays where the user is. */
@@ -238,20 +240,22 @@ class HomeWidgetSnackbarBounce511Test {
      */
     private fun rebuildThenMaybeRelayout(sizeChange: Boolean): String {
         addControls()
-        if (sizeChange) removeViaTalkBackAction("AppA")
         reach("B2")
         val (w1, w2) = hosts()
         val held = button(w1, "B2")
         val next = button(w2, "C1")
-        val h0 = w1.height
+        val decor = compose.activity.window.decorView
         compose.mainClock.autoAdvance = false
-        if (sizeChange) repeat(608) { frame() }
         compose.runOnUiThread {
             w1.removeView(held)
-            w1.addView(Button(compose.activity).apply { text = "N2"; isFocusable = true; id = 2002 })
+            w1.addView(Button(w1.context).apply { text = "N2"; isFocusable = true; id = 2002 })
             next.requestFocus()
+            // Recheck 18: the rebuild restore now also runs on the next frame, so the newer size-only relayout comes in the
+            // same message as the rebuild, before that restore runs.
+            if (sizeChange) w1.layout(w1.left, w1.top, w1.right, w1.bottom - 20)
         }
-        if (sizeChange) repeat(11_000 / 16 + 60) { frame() } else { compose.runOnUiThread { compose.activity.window.decorView.requestLayout() }; repeat(30) { frame() } }
+        compose.runOnUiThread { decor.requestLayout() }
+        repeat(30) { frame() }
         val f = viewFocus()
         compose.mainClock.autoAdvance = true
         return f
@@ -423,5 +427,182 @@ class HomeWidgetSnackbarBounce511Test {
         assertEquals(1, moved)
         assertEquals("W1's own view again, not W2's control", "HOST", focused())
         assertTrue(w1.isFocused)
+    }
+    /**
+     * Recheck 18: when the snackbar leaves, W1 grows back and its provider's views for the larger size replace the compact ones
+     * (an AppWidgetHostView applying another RemoteViews layout re-inflates its views), so the focused control's views are
+     * rebuilt; [sameIds] says whether the new views keep the control's id. Then [afterRebuild] runs (0.3 s later moves etc.).
+     * Returns the focus changes seen from the start of the leave.
+     */
+    private fun snackbarLeavesAndW1Rebuilds(sameIds: Boolean, addLaterMs: Long = 0, afterRebuild: (w1: ViewGroup, w2: ViewGroup) -> Unit = { _, _ -> }): MutableList<String> {
+        addControls()
+        removeViaTalkBackAction("AppA")
+        reach("B2")
+        val (w1, w2) = hosts()
+        val withSnack = w1.height
+        var rebuilt = 0
+        w1.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top > withSnack && bottom - top != oldBottom - oldTop && rebuilt++ == 0) {
+                w1.post {
+                    w1.removeAllViews()
+                    // w1.context, not compose.activity: that getter drains the main looper, which would run posted work mid-rebuild.
+                    val add = {
+                        for (t in 1..3) w1.addView(Button(w1.context).apply { text = "N" + t; isFocusable = true; id = if (sameIds) 2000 + t else 3000 + t })
+                        afterRebuild(w1, w2)
+                    }
+                    if (addLaterMs > 0) w1.postDelayed(add, addLaterMs) else add()
+                }
+            }
+        }
+        val changes = mutableListOf<String>()
+        compose.activity.window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener { _, n -> changes += ((n as? Button)?.text?.toString() ?: (if (n === w1) "HOST" else n?.javaClass?.simpleName) ?: "null") }
+        compose.mainClock.autoAdvance = false
+        repeat(11_000 / 16 + 60) { frame() }
+        assertEquals("W1 grew back once and its views were rebuilt", 1, rebuilt)
+        return changes
+    }
+
+    @Test fun afterTheCompactRebuildFocusMovedToW2GoesBackToTheSameControl() {
+        var moved = 0
+        val changes = snackbarLeavesAndW1Rebuilds(true) { w1, w2 -> w1.postDelayed({ moved++; button(w2, "C1").requestFocus() }, 300) }
+        assertEquals(1, moved)
+        assertEquals("back on the control with the same id (changes: " + changes.take(12) + ")", "N2", viewFocus())
+        val at = changes.size
+        repeat(45 * 60) { frame() }
+        assertEquals("no bounce: nothing moves afterwards (" + changes.drop(at).take(12) + ")", at, changes.size)
+        assertEquals("N2", viewFocus())
+        compose.mainClock.autoAdvance = true
+        assertEquals("N2", focused())
+        tab()
+        assertEquals("Tab goes on from W1's control", "N3", focused())
+    }
+
+    @Test fun afterTheCompactRebuildWithoutTheControlFocusMovedToW2GoesBackToW1sOwnView() {
+        val changes = snackbarLeavesAndW1Rebuilds(false) { w1, w2 -> w1.postDelayed({ button(w2, "C1").requestFocus() }, 300) }
+        repeat(45 * 60) { frame() }
+        compose.mainClock.autoAdvance = true
+        assertEquals("W1's own view, not W2 or a sibling control (changes: " + changes.take(12) + ")", "HOST", focused())
+        assertTrue(hosts()[0].isFocused)
+        assertTrue("not W1's first control (N1)", !button(hosts()[0], "N1").isFocused)
+        assertTrue("not any control inside W1", hosts()[0].findFocus() === hosts()[0])
+    }
+
+    @Test fun afterTheCompactRebuildAKeyBeforeTheMoveLeavesFocusOnW2() {
+        val changes = snackbarLeavesAndW1Rebuilds(true) { w1, w2 -> w1.postDelayed({ UserInput.pulse(); button(w2, "C1").requestFocus() }, 300) }
+        repeat(600) { frame() }
+        assertEquals("the user acted: focus stays on W2 (changes: " + changes.take(12) + ")", "C1", viewFocus())
+        compose.mainClock.autoAdvance = true
+    }
+    /**
+     * Recheck 18 (Grace's nit): the held control stays hidden, so every pass finds nothing to restore; once the passes run
+     * out, focus ends on W1's own view, never on another control of W1 (B1, its "mic") and never on W2.
+     */
+    @Test fun aRelayoutRestoreOutOfPassesEndsOnW1sOwnViewNotASiblingControl() {
+        val changes = snackbarLeavesWithFocusOnHidden("B2") { _, _ -> }
+        repeat(600) { frame() }
+        compose.mainClock.autoAdvance = true
+        assertEquals("W1's own view (changes: " + changes.take(12) + ")", "HOST", focused())
+        assertTrue(hosts()[0].isFocused)
+    }
+
+    /**
+     * Recheck 18: nothing of W1's own can take focus (W1 and its held control disabled for good), only its other controls can.
+     * The passes run out without settling for a sibling: focus never ends on B1 or B3.
+     */
+    @Test fun aRelayoutRestoreThatCannotLandNeverFallsBackToASiblingControl() {
+        val changes = snackbarLeavesWithFocusOn("B2") { w1, _ -> w1.isEnabled = false; button(w1, "B2").isEnabled = false }
+        repeat(600) { frame() }
+        val f = viewFocus()
+        assertTrue("not another control of W1: " + f + " (changes: " + changes.take(12) + ")", f != "B1" && f != "B3")
+        compose.mainClock.autoAdvance = true
+    }
+
+    /** Recheck 18: the same for the rebuild restore: the new views keep the id, but neither W1 nor its new control can take focus. */
+    @Test fun aRebuildRestoreThatCannotLandNeverFallsBackToASiblingControl() {
+        val changes = snackbarLeavesAndW1Rebuilds(true) { w1, _ -> w1.isEnabled = false; button(w1, "N2").isEnabled = false }
+        repeat(600) { frame() }
+        val f = viewFocus()
+        assertTrue("not another control of W1: " + f + " (changes: " + changes.take(12) + ")", f != "N1" && f != "N3")
+        compose.mainClock.autoAdvance = true
+    }
+
+    /** Recheck 18: the rebuild restore ran while the new control couldn't take focus yet; it tries again and ends on it. */
+    @Test fun aRebuildRestoreThatCannotLandYetTriesAgain() {
+        val changes = snackbarLeavesAndW1Rebuilds(true) { w1, _ ->
+            val n2 = button(w1, "N2")
+            w1.isEnabled = false; n2.isEnabled = false
+            w1.postDelayed({ w1.isEnabled = true; n2.isEnabled = true }, 40)
+        }
+        assertEquals("on the new control with the held id (changes: " + changes.take(12) + ")", "N2", viewFocus())
+        compose.mainClock.autoAdvance = true
+    }
+    /** Recheck 18: the new views come a frame after the old ones left; the restore waits for them and ends on the same control. */
+    @Test fun aRebuildWhoseNewViewsComeAFrameLaterEndsOnTheSameControl() {
+        val changes = snackbarLeavesAndW1Rebuilds(true, addLaterMs = 20)
+        assertEquals("the control with the held id (changes: " + changes.take(12) + ")", "N2", viewFocus())
+        compose.mainClock.autoAdvance = true
+    }
+    /**
+     * Recheck 18: a rebuild with no window layout pass after it (a widget's requestLayout inside Compose only remeasures it), as a
+     * provider redraw on its own can be: the rebuild restore still runs, on the next frame.
+     */
+    @Test fun aRebuildRestoreRunsWithoutAWindowLayoutPass() {
+        addControls()
+        reach("B2")
+        val (w1, w2) = hosts()
+        val held = button(w1, "B2")
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread {
+            w1.removeView(held)
+            w1.addView(Button(w1.context).apply { text = "N2"; isFocusable = true; id = 2002 })
+            button(w2, "C1").requestFocus()
+        }
+        repeat(30) { frame() }
+        assertEquals("N2", viewFocus())
+        compose.mainClock.autoAdvance = true
+    }
+    /**
+     * Archimedes (#527): during the relayout neither the held control nor W1's own view can take focus (both disabled for about
+     * 0.3 s). The restore does nothing and doesn't settle: afterwards, with no key, touch or new relayout, focus put back on the
+     * held control and then moved off it to W2 is restored again. (Had it settled, that move would stay on W2.)
+     */
+    @Test fun aRelayoutRestoreWhoseOwnViewCannotTakeFocusDoesNotSettle() {
+        val changes = snackbarLeavesWithFocusOn("B2") { w1, _ ->
+            w1.isEnabled = false; button(w1, "B2").isEnabled = false
+            w1.postDelayed({ w1.isEnabled = true; button(w1, "B2").isEnabled = true }, 300)
+        }
+        repeat(60) { frame() }
+        val (w1, w2) = hosts()
+        assertTrue("nothing in W1 took focus while it couldn't (changes: " + changes.take(12) + ")", !w1.isFocused)
+        assertTrue("not W1's first control (changes: " + changes.take(12) + ")", !button(w1, "B1").isFocused)
+        compose.runOnUiThread { button(w1, "B2").requestFocus() }
+        repeat(5) { frame() }
+        assertEquals("B2", viewFocus())
+        compose.runOnUiThread { button(w2, "C1").requestFocus() }
+        repeat(60) { frame() }
+        assertEquals("not settled, so the later move off B2 was restored (changes: " + changes.take(16) + ")", "B2", viewFocus())
+        compose.mainClock.autoAdvance = true
+    }
+
+    /**
+     * Archimedes (#527), rebuild restore: the new views have the held id, but neither that control nor W1's own view can take
+     * focus for about 0.3 s. Nothing moves into another control, and it doesn't settle (checked as in the relayout test).
+     */
+    @Test fun aRebuildRestoreWhoseOwnViewCannotTakeFocusDoesNotSettle() {
+        val changes = snackbarLeavesAndW1Rebuilds(true) { w1, _ ->
+            w1.isEnabled = false; button(w1, "N2").isEnabled = false
+            w1.postDelayed({ w1.isEnabled = true; button(w1, "N2").isEnabled = true }, 300)
+        }
+        repeat(60) { frame() }
+        val (w1, w2) = hosts()
+        assertTrue("nothing in W1 took focus while it couldn't (changes: " + changes.take(12) + ")", !w1.isFocused)
+        assertTrue("not W1's first control (changes: " + changes.take(12) + ")", !button(w1, "N1").isFocused)
+        compose.runOnUiThread { button(w1, "N2").requestFocus() }
+        repeat(5) { frame() }
+        assertEquals("N2", viewFocus())
+        compose.runOnUiThread { button(w2, "C1").requestFocus() }
+        repeat(60) { frame() }
+        assertEquals("not settled, so the later move off N2 was restored (changes: " + changes.take(16) + ")", "N2", viewFocus())
+        compose.mainClock.autoAdvance = true
     }
 }
