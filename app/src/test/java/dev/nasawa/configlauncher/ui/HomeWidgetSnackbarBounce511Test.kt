@@ -120,6 +120,24 @@ class HomeWidgetSnackbarBounce511Test {
      * Sets up row 267: focus on [control] of W1 while the snackbar is up; when W1 is next laid out at another size, the control
      * can't hold focus for that pass and focus falls to W2's first control. Returns the focus changes seen from then on.
      */
+    /**
+     * Records focus changes into [changes], leaving out a park (#511 recheck 19): focus moved onto a widget's own view while
+     * its views may be rebuilt, and handed back to the same view right after. Those two hops never leave the widget.
+     */
+    private fun recordChanges(changes: MutableList<String>) {
+        var cur: View? = compose.activity.window.decorView.findFocus()
+        var parkedFrom: View? = null
+        compose.activity.window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener { _, n ->
+            val was = cur
+            cur = n
+            if (n is LongPressHostView && was != null && was !== n && inside(n, was)) { parkedFrom = was; return@addOnGlobalFocusChangeListener }
+            val from = parkedFrom
+            parkedFrom = null
+            if (from != null && n === from) return@addOnGlobalFocusChangeListener
+            changes += ((n as? Button)?.text?.toString() ?: n?.javaClass?.simpleName ?: "null")
+        }
+    }
+
     private fun snackbarLeavesWithFocusOn(control: String, afterHandOff: (w1: ViewGroup, w2: ViewGroup) -> Unit = { _, _ -> }): MutableList<String> {
         addControls()
         removeViaTalkBackAction("AppA")
@@ -138,7 +156,7 @@ class HomeWidgetSnackbarBounce511Test {
             }
         }
         val changes = mutableListOf<String>()
-        compose.activity.window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener { _, n -> changes += ((n as? Button)?.text?.toString() ?: n?.javaClass?.simpleName ?: "null") }
+        recordChanges(changes)
         compose.mainClock.autoAdvance = false
         repeat(11_000 / 16 + 60) { frame() }
         assertEquals("W1 grew back once (" + withSnack + " -> " + w1.height + "), with the control hidden for that pass", 1, hid)
@@ -332,7 +350,8 @@ class HomeWidgetSnackbarBounce511Test {
         }
         assertEquals(8, moves)
         val backs = changes.count { it == "B2" }
-        assertTrue("restored a bounded number of times, not after every move (" + backs + ": " + changes.take(24) + ")", backs in 2..4)
+        // Grace #527 follow-up (b), tightened: the relayout restore plus exactly MAX_RESTORES_AGAIN (2) run-agains, then none.
+        assertEquals("restored a bounded number of times, not after every move (" + changes.take(24) + ")", 3, backs)
         val at = changes.size
         repeat(45 * 60) { frame() }
         assertEquals("then nothing moves focus at all: " + changes.drop(at).take(12), at, changes.size)
@@ -393,7 +412,7 @@ class HomeWidgetSnackbarBounce511Test {
             }
         }
         val changes = mutableListOf<String>()
-        compose.activity.window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener { _, n -> changes += ((n as? Button)?.text?.toString() ?: n?.javaClass?.simpleName ?: "null") }
+        recordChanges(changes)
         compose.mainClock.autoAdvance = false
         repeat(11_000 / 16 + 60) { frame() }
         assertTrue("W1 grew back (" + withSnack + " -> " + w1.height + ")", hid >= 1)
@@ -604,5 +623,127 @@ class HomeWidgetSnackbarBounce511Test {
         repeat(60) { frame() }
         assertEquals("not settled, so the later move off N2 was restored (changes: " + changes.take(16) + ")", "N2", viewFocus())
         compose.mainClock.autoAdvance = true
+    }
+    /**
+     * Grace #527 follow-up: right after the rebuild (before the rebuild restore runs) focus lands on N1, a sibling of the held
+     * control, with no input. That leaves the rebuild unsettled for run-again, so focus moved on to W2 later, with no key or
+     * touch, stays on W2.
+     */
+    @Test fun afterTheRebuildFocusOnASiblingThenMovedToW2StaysOnW2() {
+        val changes = snackbarLeavesAndW1Rebuilds(true) { w1, w2 ->
+            button(w1, "N1").requestFocus()
+            w1.postDelayed({ button(w2, "C1").requestFocus() }, 300)
+        }
+        repeat(120) { frame() }
+        assertEquals("stays on W2 (changes: " + changes.take(12) + ")", "C1", viewFocus())
+        compose.mainClock.autoAdvance = true
+    }
+
+    // #511 recheck 19 (Archimedes: prevent the loss): focus is parked on W1's own view while its views are rebuilt.
+
+    private fun inside(w: View, v: View?): Boolean { var p = v; while (p != null) { if (p === w) return true; p = p.parent as? View }; return false }
+
+    private fun remoteViews(layout: Int): android.widget.RemoteViews {
+        val pi = android.app.PendingIntent.getActivity(ctx, 0, android.content.Intent(), android.app.PendingIntent.FLAG_IMMUTABLE)
+        return android.widget.RemoteViews(ctx.packageName, layout).apply {
+            // Clickable views are keyboard-focusable (focusable auto).
+            setTextViewText(android.R.id.text1, "T1"); setOnClickPendingIntent(android.R.id.text1, pi)
+            if (layout != android.R.layout.simple_list_item_1) { setTextViewText(android.R.id.text2, "T2"); setOnClickPendingIntent(android.R.id.text2, pi) }
+        }
+    }
+
+    /** Every view that gets focus from now on, with whether it is inside [w1]. */
+    private fun watchFocus(w1: View): MutableList<Pair<String, Boolean>> {
+        val seen = mutableListOf<Pair<String, Boolean>>()
+        compose.activity.window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener { _, n -> seen += FocusTrace.name(n) to inside(w1, n) }
+        return seen
+    }
+
+    private fun providerUpdate(next: Int): Triple<ViewGroup, MutableList<Pair<String, Boolean>>, MutableList<String>> {
+        compose.waitForIdle()
+        val (w1, _) = hosts()
+        compose.runOnUiThread { w1.updateAppWidget(remoteViews(android.R.layout.simple_list_item_2)) }
+        compose.waitForIdle()
+        compose.runOnUiThread { windowTouchMode(compose.activity.window.decorView, false); w1.findViewById<View>(android.R.id.text2).requestFocus() }
+        compose.waitForIdle()
+        assertTrue("T2 has focus", w1.findViewById<View>(android.R.id.text2).isFocused)
+        val old = w1.findViewById<View>(android.R.id.text2)
+        val seen = watchFocus(w1)
+        val trace = mutableListOf<String>()
+        FocusTrace.clock = { 4242L }
+        FocusTrace.sink = { trace += it }
+        try {
+            compose.runOnUiThread { w1.updateAppWidget(remoteViews(next)) }
+            compose.mainClock.autoAdvance = false
+            repeat(120) { frame() }
+            compose.mainClock.autoAdvance = true
+        } finally { FocusTrace.sink = null; FocusTrace.clock = { android.os.SystemClock.uptimeMillis() } }
+        assertTrue("the provider's new layout rebuilt the views", !old.isAttachedToWindow)
+        return Triple(w1, seen, trace)
+    }
+
+    /** A provider update with another layout rebuilds W1's views (same ids): focus never leaves W1, and ends on the same control. */
+    @Test fun aProviderRebuildNeverPutsFocusOnAnotherWidget() {
+        val (w1, seen, trace) = providerUpdate(android.R.layout.two_line_list_item)
+        assertTrue("focus never left W1, at any point: " + seen, seen.all { it.second })
+        assertTrue("it went somewhere (the park): " + seen, seen.isNotEmpty())
+        val now = w1.findFocus()
+        assertTrue("ends on the control with the same id (" + FocusTrace.name(now) + ")", now != null && now.id == android.R.id.text2 && now.isFocused)
+        assertEquals("the widget's descendant focusability is back", ViewGroup.FOCUS_BEFORE_DESCENDANTS, w1.descendantFocusability)
+        assertTrue("the trace saw the park, with the injected clock: " + trace, trace.any { it.startsWith("t=4242 park update on") })
+        assertTrue("and the hand-back: " + trace, trace.any { it.contains("unpark update -> 'T2'") })
+    }
+
+    /** The new layout has no control with the held id: focus ends on W1's own view, never on another widget or W1's first control. */
+    @Test fun aProviderRebuildWithoutTheControlEndsOnW1sOwnView() {
+        val (w1, seen, _) = providerUpdate(android.R.layout.simple_list_item_1)
+        assertTrue("focus never left W1, at any point: " + seen, seen.all { it.second })
+        assertTrue("W1's own view", w1.isFocused)
+        assertEquals(ViewGroup.FOCUS_BEFORE_DESCENDANTS, w1.descendantFocusability)
+    }
+
+    /**
+     * The size-change path: on API 31+ AppWidgetHostView switches a sized RemoteViews layout inside its own onLayout, not
+     * through updateAppWidget. Here W1's content rebuilds its controls (same ids) inside W1's layout pass when W1 grows back
+     * as the snackbar leaves. Focus never leaves W1, at any point, and ends on the same control.
+     */
+    @Test fun aRebuildInsideW1sLayoutWhenItGrowsNeverPutsFocusOnAnotherWidget() {
+        compose.waitForIdle()
+        val (w1, _) = hosts()
+        class Content(c: android.content.Context) : android.widget.FrameLayout(c) {
+            var rebuilds = 0
+            var armed = false
+            fun fill(prefix: String) {
+                removeAllViews()
+                val row = android.widget.LinearLayout(context)
+                for (t in 1..3) row.addView(Button(context).apply { text = prefix + t; isFocusable = true; id = 4000 + t })
+                addView(row)
+            }
+            override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+                if (changed && armed) { armed = false; rebuilds++; fill("S") }   // the layout for the new size, inflated in this pass
+                super.onLayout(changed, l, t, r, b)
+            }
+        }
+        val content = Content(w1.context).apply { fill("R") }
+        compose.runOnUiThread { w1.addView(content) }
+        compose.waitForIdle()
+        removeViaTalkBackAction("AppA")
+        compose.runOnUiThread { windowTouchMode(compose.activity.window.decorView, false); w1.findViewById<View>(4002).requestFocus() }
+        compose.waitForIdle()
+        assertEquals("R2", (w1.findFocus() as? Button)?.text?.toString())
+        content.armed = true
+        val seen = watchFocus(w1)
+        val trace = mutableListOf<String>()
+        FocusTrace.clock = { 7L }
+        FocusTrace.sink = { trace += it }
+        compose.mainClock.autoAdvance = false
+        try { repeat(11_000 / 16 + 60 + 120) { frame() } } finally { FocusTrace.sink = null; FocusTrace.clock = { android.os.SystemClock.uptimeMillis() } }
+        compose.mainClock.autoAdvance = true
+        assertTrue("W1's content was rebuilt inside its layout (" + content.rebuilds + ")", content.rebuilds >= 1)
+        assertTrue("focus never left W1, at any point: " + seen, seen.all { it.second })
+        assertEquals("the same control (by id) in the new views (" + seen + ")", "S2", (w1.findFocus() as? Button)?.text?.toString())
+        assertEquals(ViewGroup.FOCUS_BEFORE_DESCENDANTS, w1.descendantFocusability)
+        assertTrue("the trace saw the resize park, with the injected clock: " + trace, trace.any { it.startsWith("t=7 park resize on") })
+        assertTrue("and the hand-back once the new control was laid out: " + trace, trace.any { it.contains("unpark resize -> 'S2'") })
     }
 }

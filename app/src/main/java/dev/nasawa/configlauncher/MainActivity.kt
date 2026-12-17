@@ -31,11 +31,11 @@ class MainActivity : ComponentActivity() {
         val activityCallback = window.callback
         window.callback = object : android.view.Window.Callback by activityCallback {
             override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-                if (event.action == android.view.KeyEvent.ACTION_DOWN) dev.nasawa.configlauncher.ui.UserInput.pulse()
+                if (event.action == android.view.KeyEvent.ACTION_DOWN) dev.nasawa.configlauncher.ui.UserInput.pulse("key")
                 return activityCallback.dispatchKeyEvent(event)
             }
             override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
-                if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN || event.actionMasked == android.view.MotionEvent.ACTION_POINTER_DOWN) dev.nasawa.configlauncher.ui.UserInput.pulse()
+                if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN || event.actionMasked == android.view.MotionEvent.ACTION_POINTER_DOWN) dev.nasawa.configlauncher.ui.UserInput.pulse("touch")
                 return activityCallback.dispatchTouchEvent(event)
             }
             // Grace #520 nit: spelled out, so these reach the activity even if the delegation above ever changes.

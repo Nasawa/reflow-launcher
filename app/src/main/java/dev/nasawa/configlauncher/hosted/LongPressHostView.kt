@@ -76,10 +76,83 @@ open class LongPressHostView(context: Context) : AppWidgetHostView(context) {
         return true
     }
 
-    /** dev1 fix (b): rounded corners like Launcher3 on API 31+ ([WidgetCorners]); re-checked after every layout. */
+    /**
+     * dev1 fix (b): rounded corners like Launcher3 on API 31+ ([WidgetCorners]); re-checked after every layout.
+     * #511 recheck 19: on API 31+ a widget with sized RemoteViews switches its layout here when its size changes (the compact
+     * layout and back), which rebuilds its views without going through [updateAppWidget]; a size change while one of its
+     * controls has focus parks focus on this view around it, as [updateAppWidget] does.
+     */
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        super.onLayout(changed, left, top, right, bottom)
+        val w = right - left
+        val h = bottom - top
+        val resized = w != laidW || h != laidH
+        laidW = w; laidH = h
+        if (resized && laidOnce) parkingFocus("resize") { super.onLayout(changed, left, top, right, bottom) }
+        else super.onLayout(changed, left, top, right, bottom)
+        laidOnce = true
         WidgetCorners.enforce(this)
+    }
+    private var laidW = -1
+    private var laidH = -1
+    private var laidOnce = false
+
+    /** #511 recheck 19: a new RemoteViews from the provider may rebuild the views; focus inside them is parked around it. */
+    override fun updateAppWidget(remoteViews: android.widget.RemoteViews?) {
+        parkingFocus("update") { super.updateAppWidget(remoteViews) }
+    }
+
+    /**
+     * #511 recheck 19 (Archimedes: prevent the loss instead of repairing it). When a control inside this widget has keyboard
+     * focus and [block] may rebuild the widget's views, focus is parked on this view first (descendants blocked, so the
+     * request lands here), so removing the focused control doesn't make the framework hand focus to another item (on the
+     * A51: the next widget's search pill). Afterwards the previous descendant focusability is put back, and focus goes back
+     * to the same control if it is still there, else to the control with its id in the new views, else it stays on this
+     * view (the widget's own view). If this view can't take focus, nothing is parked and [block] runs as before.
+     */
+    private inline fun parkingFocus(why: String, block: () -> Unit) {
+        val held = if (hasFocus() && !isFocused) findFocus() else null
+        if (held == null) { block(); return }
+        val id = held.id
+        val was = descendantFocusability
+        val wasFocusable = isFocusable
+        var parked = false
+        try {
+            descendantFocusability = FOCUS_BLOCK_DESCENDANTS
+            isFocusable = true
+            parked = runCatching { requestFocus() }.getOrDefault(false) && isFocused
+            dev.nasawa.configlauncher.ui.FocusTrace.log { "park " + why + (if (parked) " on " else " FAILED on ") + dev.nasawa.configlauncher.ui.FocusTrace.name(this) + " from " + dev.nasawa.configlauncher.ui.FocusTrace.name(held) }
+            if (!parked) { descendantFocusability = was; isFocusable = wasFocusable }
+            block()
+        } finally {
+            descendantFocusability = was
+            if (parked) unpark(held, id, wasFocusable, why) else isFocusable = wasFocusable
+        }
+    }
+
+    private fun unpark(held: android.view.View, id: Int, wasFocusable: Boolean, why: String) {
+        if (!isFocused) { isFocusable = wasFocusable; return }   // something else moved focus meanwhile: leave it there
+        fun ok(v: android.view.View?) = v != null && v !== this && v.isAttachedToWindow && v.isFocusable && v.isShown
+        var inside = false
+        var p: android.view.View? = held
+        while (p != null) { if (p === this) { inside = true; break }; p = p.parent as? android.view.View }
+        val back = held.takeIf { inside && ok(it) }
+            ?: (if (id != NO_ID) findViewById<android.view.View>(id)?.takeIf { ok(it) } else null)
+        // A control inflated in this layout pass isn't laid out yet: focus taken now is moved again by the framework when
+        // the pass lays it out (to the first control, seen in the size-change test). Hand back once it is laid out.
+        if (back != null && (back.isLayoutRequested || !back.isLaidOut)) {
+            dev.nasawa.configlauncher.ui.FocusTrace.log { "unpark " + why + " deferred until " + dev.nasawa.configlauncher.ui.FocusTrace.name(back) + " is laid out" }
+            post { if (isFocused && ok(back)) handBack(back, wasFocusable, why) else if (!isFocused) isFocusable = wasFocusable }
+            return
+        }
+        handBack(back, wasFocusable, why)
+    }
+
+    private fun handBack(back: android.view.View?, wasFocusable: Boolean, why: String) {
+        val moved = back != null && runCatching { back.requestFocus() }.getOrDefault(false) && back.hasFocus()
+        dev.nasawa.configlauncher.ui.FocusTrace.log { "unpark " + why + " -> " + (if (moved) dev.nasawa.configlauncher.ui.FocusTrace.name(back) else "stays on " + dev.nasawa.configlauncher.ui.FocusTrace.name(this)) }
+        // On a control again: this view is no stop of its own. Still on it (the control is gone): it keeps focus, as
+        // focusHostItself leaves it.
+        if (moved) isFocusable = wasFocusable
     }
 
     /** #460: the menu key opens the same sheet as a held Enter, even when a child of the widget has focus. */

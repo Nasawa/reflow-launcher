@@ -41,6 +41,9 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // #511 recheck 19: the ReflowFocus focus trace (ui/FocusTrace.kt). On for debug and r8debug only; a compile-time false
+        // in release, so R8 removes it (scripts/check_focus_trace.py).
+        buildConfigField("boolean", "FOCUS_TRACE", "false")
     }
     // #73: one stable, committed DEBUG-ONLY key, so every dev build (any machine or CI runner) installs over the last.
     // Publicly known passwords; it proves nothing about who built the APK. Never use it for release: the release
@@ -72,6 +75,7 @@ android {
     buildTypes {
         debug {
             signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("boolean", "FOCUS_TRACE", "true")
         }
         release {
             // R8 for release builds (shrink + optimize); matters most on the older wall-display devices.
@@ -86,6 +90,7 @@ android {
         create("r8debug") {
             initWith(getByName("release"))
             signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("boolean", "FOCUS_TRACE", "true")
             matchingFallbacks += "release"
         }
     }
