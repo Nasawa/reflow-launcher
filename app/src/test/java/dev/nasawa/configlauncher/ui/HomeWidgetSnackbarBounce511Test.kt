@@ -190,6 +190,8 @@ class HomeWidgetSnackbarBounce511Test {
         assertEquals("W1 grew back once (" + withSnack + " -> " + w1.height + ")", 1, hid)
         assertEquals("W1's own view, never W2's control", "HOST", focused())
         assertTrue("and that is W1, not W2", w1.isFocused)
+        assertTrue("not W1's first control (B1)", !button(w1, "B1").isFocused)
+        assertTrue("not any control inside W1", (w1 as ViewGroup).findFocus() === w1)
     }
 
     /** A key or touch after the restore was scheduled and before it ran: the restore bails out, focus stays where the user is. */
@@ -481,6 +483,8 @@ class HomeWidgetSnackbarBounce511Test {
         compose.mainClock.autoAdvance = true
         assertEquals("W1's own view, not W2 or a sibling control (changes: " + changes.take(12) + ")", "HOST", focused())
         assertTrue(hosts()[0].isFocused)
+        assertTrue("not W1's first control (N1)", !button(hosts()[0], "N1").isFocused)
+        assertTrue("not any control inside W1", hosts()[0].findFocus() === hosts()[0])
     }
 
     @Test fun afterTheCompactRebuildAKeyBeforeTheMoveLeavesFocusOnW2() {
@@ -555,6 +559,50 @@ class HomeWidgetSnackbarBounce511Test {
         }
         repeat(30) { frame() }
         assertEquals("N2", viewFocus())
+        compose.mainClock.autoAdvance = true
+    }
+    /**
+     * Archimedes (#527): during the relayout neither the held control nor W1's own view can take focus (both disabled for about
+     * 0.3 s). The restore does nothing and doesn't settle: afterwards, with no key, touch or new relayout, focus put back on the
+     * held control and then moved off it to W2 is restored again. (Had it settled, that move would stay on W2.)
+     */
+    @Test fun aRelayoutRestoreWhoseOwnViewCannotTakeFocusDoesNotSettle() {
+        val changes = snackbarLeavesWithFocusOn("B2") { w1, _ ->
+            w1.isEnabled = false; button(w1, "B2").isEnabled = false
+            w1.postDelayed({ w1.isEnabled = true; button(w1, "B2").isEnabled = true }, 300)
+        }
+        repeat(60) { frame() }
+        val (w1, w2) = hosts()
+        assertTrue("nothing in W1 took focus while it couldn't (changes: " + changes.take(12) + ")", !w1.isFocused)
+        assertTrue("not W1's first control (changes: " + changes.take(12) + ")", !button(w1, "B1").isFocused)
+        compose.runOnUiThread { button(w1, "B2").requestFocus() }
+        repeat(5) { frame() }
+        assertEquals("B2", viewFocus())
+        compose.runOnUiThread { button(w2, "C1").requestFocus() }
+        repeat(60) { frame() }
+        assertEquals("not settled, so the later move off B2 was restored (changes: " + changes.take(16) + ")", "B2", viewFocus())
+        compose.mainClock.autoAdvance = true
+    }
+
+    /**
+     * Archimedes (#527), rebuild restore: the new views have the held id, but neither that control nor W1's own view can take
+     * focus for about 0.3 s. Nothing moves into another control, and it doesn't settle (checked as in the relayout test).
+     */
+    @Test fun aRebuildRestoreWhoseOwnViewCannotTakeFocusDoesNotSettle() {
+        val changes = snackbarLeavesAndW1Rebuilds(true) { w1, _ ->
+            w1.isEnabled = false; button(w1, "N2").isEnabled = false
+            w1.postDelayed({ w1.isEnabled = true; button(w1, "N2").isEnabled = true }, 300)
+        }
+        repeat(60) { frame() }
+        val (w1, w2) = hosts()
+        assertTrue("nothing in W1 took focus while it couldn't (changes: " + changes.take(12) + ")", !w1.isFocused)
+        assertTrue("not W1's first control (changes: " + changes.take(12) + ")", !button(w1, "N1").isFocused)
+        compose.runOnUiThread { button(w1, "N2").requestFocus() }
+        repeat(5) { frame() }
+        assertEquals("N2", viewFocus())
+        compose.runOnUiThread { button(w2, "C1").requestFocus() }
+        repeat(60) { frame() }
+        assertEquals("not settled, so the later move off N2 was restored (changes: " + changes.take(16) + ")", "N2", viewFocus())
         compose.mainClock.autoAdvance = true
     }
 }

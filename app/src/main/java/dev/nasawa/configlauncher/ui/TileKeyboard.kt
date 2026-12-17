@@ -729,10 +729,10 @@ internal class HomeTab {
                 if (!landed && left > 0) { attempt(left - 1); h.requestLayout(); return }
                 restoreToken++
                 if (landed) { restoreSettled(key, old); return }
-                // Out of passes and nothing in the widget took focus: stop here (no more tries for this relayout). Recheck 18:
-                // no fallback to the widget's grid stop: for a bound widget that stop enters the view and lands on its first
-                // control, a sibling of the held one (its mic, say), which is never a valid end.
-                restoreSettled()
+                // Out of passes and neither the claimed control nor the widget's own view took focus: stop here, and leave it
+                // unsettled (Archimedes, #527: the restore does nothing and doesn't settle), so the next relayout or rebuild
+                // gets a fresh try. No fallback to the grid stop, the page label or another widget: for a bound widget the grid
+                // stop enters the view and lands on its first control, a sibling of the held one, never a valid end.
             }
             watch = android.view.ViewTreeObserver.OnGlobalLayoutListener { h.post { run() } }
             vto.addOnGlobalLayoutListener(watch)
@@ -767,8 +767,9 @@ internal class HomeTab {
         if (same == null && id != android.view.View.NO_ID && left > 0) { again(); return }
         if (focusHostItself(h)) { restoreSettled(key, old); return }
         if (left > 0) { again(); return }
-        // Out of tries and nothing in the widget took focus: no fallback to its grid stop, which would land on a sibling control.
-        restoreSettled()
+        // Out of tries and neither the control with the id nor the widget's own view took focus: leave it unsettled
+        // (Archimedes, #527), so the next relayout or rebuild gets a fresh try; no fallback to the grid stop, the page label
+        // or another widget.
     }
 
     private fun watchHostChild(v: android.view.View?, key: String?) {
