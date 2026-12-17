@@ -128,7 +128,10 @@ private const val MAX_RESTORES_AGAIN = 2
 internal object UserInput {
     var count = 0
         private set
-    fun pulse() { count++ }
+    /** What the last pulse was (key, touch, touchmode, input), for the focus trace only. */
+    var lastKind = "none"
+        private set
+    fun pulse(kind: String = "input") { count++; lastKind = kind }
 }
 
 /** What the dock and the pages share: the dock's first item, and the current page's chain to come back to. */
@@ -316,9 +319,9 @@ internal class HomeTab {
     /** #504: fingers that were already down when the banner button's own finger went down. */
     private var othersAtPress = 0
     /** A finger went down somewhere on the home screen (counted after the banner's own button has seen it, see [countTouches]). */
-    fun touchStarted() { downs++; pointersDown++; UserInput.pulse() }
+    fun touchStarted() { downs++; pointersDown++; UserInput.pulse("touch") }
     /** A key reached the home screen's content (its root's onPreviewKeyEvent). */
-    fun keyStarted() { UserInput.pulse() }
+    fun keyStarted() { UserInput.pulse("key") }
     /** No finger is pressed any more: the count is 0 whatever ups were missed. */
     fun touchesAllUp() { if (pointersDown != 0) { pointersDown = 0; if (nothingFocused()) { lost = null; lostHeld = null } } }
     /** #504: a finger lifted or its touch was cancelled. When the last one is up and nothing has focus, a lost focus is stale. */
@@ -384,7 +387,7 @@ internal class HomeTab {
     private var touchModeAt = -1
     private var touchModeHeld: HeldFocus? = null
     fun touchModeChanged(inTouch: Boolean) {
-        UserInput.pulse()
+        UserInput.pulse("touchmode")
         if (inTouch) { touchModeAt = downs; touchModeHeld = focusedNow() } else { touchModeAt = -1; touchModeHeld = null }
     }
     /** A hosted widget's view that holds real (view-system) focus right now, if any. */
@@ -601,6 +604,7 @@ internal class HomeTab {
             val id = v.id
             // #511 (recheck 15): a rebuild is a relayout event of its own; its restore supersedes any pending one.
             relayouts++
+            FocusTrace.log { "rebuild " + key + ": focused " + FocusTrace.name(v) + " detached; rebuild restore scheduled" }
             val token = ++restoreToken
             val at = UserInput.count
             fun current() = token == restoreToken && UserInput.count == at
@@ -615,6 +619,7 @@ internal class HomeTab {
                 ran = true
                 if (g.viewTreeObserver.isAlive) g.viewTreeObserver.removeOnGlobalLayoutListener(layoutWatch)
                 if (current() && g.isAttachedToWindow && hostViews[key] === g && !isLeaving(g)) restoreAfterRebuild(g, key, id, v)
+                else FocusTrace.log { "rebuild restore " + key + " skipped: " + (if (!current()) "superseded or input since" else "widget gone or leaving") }
             }
             layoutWatch = android.view.ViewTreeObserver.OnGlobalLayoutListener { go() }
             // Recheck 18: as for the relayout restore, the widget may be laid out again inside Compose with no window layout
@@ -625,6 +630,8 @@ internal class HomeTab {
         }
     }
 
+    /** The focus trace's last seen [UserInput.count] (trace only; never read by focus logic). */
+    private var tracedInputs = -1
     /** #511: our own release of a widget's focus is under way (not a relayout to undo). */
     private var releasing = 0
     /**
@@ -677,6 +684,7 @@ internal class HomeTab {
         val l = android.view.View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
                 relayouts++
+                FocusTrace.log { "relayout " + FocusTrace.name(v) + " " + (oldRight - oldLeft) + "x" + (oldBottom - oldTop) + " -> " + (right - left) + "x" + (bottom - top) + (if (samePassToken == restoreToken) " (same pass as the pending restore)" else "") }
                 // Grace #524 should-fix: a newer size-only relayout also supersedes a restore scheduled earlier (a rebuild's
                 // restore waits for its layout pass and checks the token), unless it is the very layout pass the pending
                 // relayout restore was scheduled in (Grace #525 should-fix: only that pass, not the whole time it is pending).
@@ -693,8 +701,12 @@ internal class HomeTab {
      */
     private fun restoreAfterRelayout(key: String, h: android.view.View, old: android.view.View) {
         val fresh = mayRestore()
-        if (!fresh && !mayRestoreAgain(key)) return
+        if (!fresh && !mayRestoreAgain(key)) {
+            FocusTrace.log { "relayout restore " + key + " for " + FocusTrace.name(old) + " skipped: settled, " + (if (settledKey == key) "run-again used up" else "no run-again for this widget") }
+            return
+        }
         if (!fresh) restoresAgain++
+        FocusTrace.log { "relayout restore " + key + " for " + FocusTrace.name(old) + " scheduled" + (if (fresh) "" else " (run-again " + restoresAgain + ")") }
         val token = ++restoreToken
         samePassToken = token
         // The current layout pass (the looper message running now) ends before anything posted now runs.
@@ -720,12 +732,26 @@ internal class HomeTab {
                 if (ran) return
                 ran = true
                 if (vto.isAlive) vto.removeOnGlobalLayoutListener(watch)
-                if (!stillWanted()) return
+                if (!stillWanted()) {
+                    FocusTrace.log {
+                        val now = rootView?.rootView?.findFocus()
+                        "relayout restore " + key + " skipped: " + when {
+                            token != restoreToken -> "superseded"
+                            UserInput.count != at -> "input since (" + UserInput.lastKind + ")"
+                            hostViews[key] !== h || !h.isAttachedToWindow -> "widget gone"
+                            isLeaving(h) -> "widget leaving"
+                            holdingNothing() -> "holding nothing"
+                            else -> "focus already in the widget (" + FocusTrace.name(now) + ")"
+                        }
+                    }
+                    return
+                }
                 val target = candidate()
                 if (target == null && left > 0) { attempt(left - 1); h.requestLayout(); return }
                 toKeyboardMode()
                 // Recheck 17: settled only once focus is on the claimed control, or on the widget's own view.
                 val landed = (target != null && runCatching { target.requestFocus() }.getOrDefault(false) && target.hasFocus()) || focusHostItself(h)
+                FocusTrace.log { "relayout restore " + key + " ran (" + left + " passes left): " + (if (landed) "landed on " + FocusTrace.name(rootView?.rootView?.findFocus()) else if (target == null) "no control" else "nothing took focus") }
                 if (!landed && left > 0) { attempt(left - 1); h.requestLayout(); return }
                 restoreToken++
                 if (landed) { restoreSettled(key, old); return }
@@ -756,6 +782,7 @@ internal class HomeTab {
             h.postOnAnimation { h.post { if (token == restoreToken && UserInput.count == at && h.isAttachedToWindow && hostViews[key] === h && !isLeaving(h)) restoreAfterRebuild(h, key, id, old, left - 1) } }
         }
         val now = rootView?.rootView?.findFocus()
+        FocusTrace.log { "rebuild restore " + key + " runs (" + left + " tries left), focus on " + FocusTrace.name(now) }
         // Focus already landed back on a control inside this widget: leave it (it counts as landed only if it is the claimed control).
         if (now != null && now !== h && hostKeyOf(now)?.first == key) {
             if (id != android.view.View.NO_ID && now.id == id) restoreSettled(key, now) else restoreSettled()
@@ -763,9 +790,13 @@ internal class HomeTab {
         }
         toKeyboardMode()
         val same = if (id != android.view.View.NO_ID) h.findViewById<android.view.View>(id)?.takeIf { it !== old && it.isFocusable && it.isAttachedToWindow && it.isShown } else null
-        if (same != null && runCatching { same.requestFocus() }.getOrDefault(false) && same.hasFocus()) { restoreSettled(key, same); return }
-        if (same == null && id != android.view.View.NO_ID && left > 0) { again(); return }
-        if (focusHostItself(h)) { restoreSettled(key, old); return }
+        if (same != null && runCatching { same.requestFocus() }.getOrDefault(false) && same.hasFocus()) {
+            FocusTrace.log { "rebuild restore " + key + " landed on " + FocusTrace.name(same) }
+            restoreSettled(key, same); return
+        }
+        if (same == null && id != android.view.View.NO_ID && left > 0) { FocusTrace.log { "rebuild restore " + key + ": no control with the id yet, tries again" }; again(); return }
+        if (focusHostItself(h)) { FocusTrace.log { "rebuild restore " + key + " landed on the widget's own view" }; restoreSettled(key, old); return }
+        FocusTrace.log { "rebuild restore " + key + ": nothing took focus" + (if (left > 0) ", tries again" else ", gives up unsettled") }
         if (left > 0) { again(); return }
         // Out of tries and neither the control with the id nor the widget's own view took focus: leave it unsettled
         // (Archimedes, #527), so the next relayout or rebuild gets a fresh try; no fallback to the grid stop, the page label
@@ -790,6 +821,11 @@ internal class HomeTab {
             return null
         }
         val n = ownerOf(new)
+        FocusTrace.log {
+            val cause = if (UserInput.count != tracedInputs) UserInput.lastKind else "none"
+            tracedInputs = UserInput.count
+            "focus " + FocusTrace.name(old) + " -> " + FocusTrace.name(new) + " cause=" + cause + (n?.let { " in " + it.first } ?: "")
+        }
         if (new != null) focusGained()
         // #511 (widened): focus left a control inside a hosted widget whose views stay attached (a relayout of the widget area,
         // e.g. the snackbar entering or leaving), with no key or touch since it got there: the same control gets it back.
