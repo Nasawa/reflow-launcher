@@ -572,6 +572,41 @@ Grace's emulator QA pass on main `5db9598` (debug builds), against the RW-12 mat
 
 **Known gaps from this pass** (listed in `docs/release-notes/v1.2.0.md`): the signed release APK, real-device TalkBack, fold and tablet, API 36 on the box, a real reboot, and on-screen readout rendering, skip tile, offline fallback and rotation on the box emulators.
 
+## 25. Widget stacks (#474) — target design, not built
+
+**Target for #474, not yet built.** These checks apply only once the #474 milestones land; none describes v1.2.0.
+Design: [design/widget-stacks.md](design/widget-stacks.md) §9–§10. UX: [ux.md](ux.md) §18. Debug and minified (r8) builds must agree.
+
+| ID | Step | Check | Expected |
+|---|---|---|---|
+| WS-1 | S1 | Load a valid mixed stack (`appWidget` + `card`) | Shown; cells reserved; no warnings |
+| WS-2 | S1 | Empty `members`; 9 members; nested stack; app member; placement key on a member | Each rejected with its design §2.2 sentence |
+| WS-3 | S1 | Duplicate id between a member and a top-level element | Duplicate-id error |
+| WS-4 | S1 | 30 top-level elements + a stack of 3 members | Over 32: rejected |
+| WS-5 | S1 | Stack at a launcher level below its own (lower level in a test) | Skipped with the usual warning, kept verbatim on write, cells free of apps |
+| WS-6 | S1 | 1-member stack | Valid, shown, no dots |
+| WS-7 | S2 | Bind a member widget, reload, reorder members, restart | Binding kept; no `Tap to set up` |
+| WS-8 | S2 | Approve a member card, reload, move the stack | Approval kept |
+| WS-9 | S2 | Remove the stack, then Undo within 10 s | Members' bindings and approvals back |
+| WS-10 | S2 | Remove one member, then Undo | Member back in its place with its binding or approval |
+| WS-11 | S2 | `status.json` | Member ids in `appWidgets` / `consent`; `widgetStacks` lists members and the active one |
+| WS-12 | S3 | Switch member, recreate the activity (rotate), reload | Same member shown, by id |
+| WS-13 | S3 | Agent removes the shown member | First member shown |
+| WS-14 | S3 | Member outside its provider's min/max | §16.5 cue when active; warning path `elements[i].members[j]` |
+| WS-15 | S3 | Placeholder member (needs setup or consent) | Normal placeholder inside the stack; not auto-skipped |
+| WS-16 | S4 | Tap the pill repeatedly | Next member each tap, wraps; 150 ms crossfade; instant with reduced motion |
+| WS-17 | S4 | Pill size and placement at `h == 1` and `h >= 2`, font scale 2.0 | ux.md §18.1 sizes; inside the cells; readable over light and dark |
+| WS-18 | S4 | TalkBack on the stack | `%1$s, widget stack, %2$d of %3$d`; `Next widget`, `Previous widget` before `Move to…`; polite `%1$s, %2$d of %3$d` on switch |
+| WS-19 | S4 | TalkBack swipe through the page | Hidden members never visited |
+| WS-20 | S4 | Keyboard Tab through the page | Hidden members never focused; Left/Right on the container switches and keeps focus on the stack |
+| WS-21 | S4 | Left/Right inside a bound widget's controls | Widget handles it; the sheet fallback switches |
+| WS-22 | S4 | Switch member with focus on the stack, on an inner control, and with TalkBack focus, next to another widget | Focus stays on the stack or the new active member; never on a neighbour or the page label; no bounce (ReflowFocus trace) |
+| WS-23 | S4 | Long-press sheet | ux.md §18.5 header, subtitle and order; `Remove "…" from stack` absent at 1 member |
+| WS-24 | S5 | Move, resize and remove the stack in edit mode and from the sheet | Whole stack moves, resizes or leaves; 10 s Undo on remove |
+| WS-25 | S5 | Remove members until one is left | Stays a stack, dots hidden |
+| WS-26 | S5 | Edit mode look | Pill visible; frame and handles around the whole stack; no inline `×` |
+| WS-27 | S5 | RTL layout | Left/Right reversed |
+
 ## Open questions (v3)
 
 All v3 questions are resolved in A§18.6 (Q-v3-1, -2, -3, -4, -6, -9); the rulings are folded into SK-8, DR-6, LB-2, OU-2, CM-6/CM-22–26 and §13. Remaining unknown: the Secure Folder detection heuristic (SF-A51, pending manual run).
