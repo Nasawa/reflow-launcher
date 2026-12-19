@@ -572,6 +572,25 @@ Grace's emulator QA pass on main `5db9598` (debug builds), against the RW-12 mat
 
 **Known gaps from this pass** (listed in `docs/release-notes/v1.2.0.md`): the signed release APK, real-device TalkBack, fold and tablet, API 36 on the box, a real reboot, and on-screen readout rendering, skip tile, offline fallback and rotation on the box emulators.
 
+## 24. Self-signed HTTPS certificate trust (#371, RW-11): target, not built
+
+Design: [design/tofu-https.md](design/tofu-https.md) §9; UX: [ux.md](ux.md) §17.13 (#371 target subsection). These checks apply once #371 lands.
+
+Automated (JVM, `TestNet.kt` / `TestTls`, not MockWebServer):
+- A certificate the system trusts is accepted, with or without a pin for that origin, and the hostname is still checked.
+- A self-signed certificate with no pin gives `NeedsPin`; with a different pin, `CertChanged`; with the same leaf pinned, it is accepted, even when the certificate's name doesn't match the host. In the waiting cases the server receives no request bytes.
+- An expired or not-yet-valid self-signed certificate is an ordinary TLS failure, and no pin is offered.
+- A pin applies only to its own canonical origin (scheme, host and port), including on each redirect hop.
+- A corrupt or non-canonical `cert-pins.json` entry is ignored and never trusted.
+- `NeedsPin` and `CertChanged` make the source wait without backoff, and trusting or forgetting the certificate unblocks it.
+- Compose: sheet copy, `Don't trust` has initial focus, one sheet at a time in order, detail-page rows and buttons, the `Forget certificate` dialog, fingerprint wrapping at font scale 2.0, and TalkBack reading the fingerprint in pairs.
+
+Manual (emulator and a phone against a self-signed LAN server, for example `https://ha.lan:8123`):
+- Approving a widget whose server is self-signed opens the `Trust this certificate?` sheet after `Allow`. `Don't trust` leaves fetching from that origin paused; `Trust certificate…` on the detail page reopens it; `Trust certificate` makes the card update.
+- Replacing the server certificate shows `Certificate changed` behaviour: stale data, `Paused: certificate changed`, and only `Trust new certificate` resumes fetching.
+- `Forget certificate` asks first, then fetching pauses until the certificate is trusted again. `Forget approval` keeps the pin.
+- After a backup or device transfer, pins are not carried over.
+
 ## 25. Widget stacks (#474) — target design, not built
 
 **Target for #474, not yet built.** These checks apply only once the #474 milestones land; none describes v1.2.0.
