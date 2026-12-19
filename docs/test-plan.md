@@ -538,6 +538,40 @@ Automated (JVM and Robolectric, pinned clock, fake pictures, nothing on the emul
 
 Manual (device pass, Grace): the two §8 cards on the second test phone at 320 dp and 411 dp, font scale 2.0, light and dark; a long-press on a picture's overflow ink hits whatever is under it; swipe a page with overflow and watch it move with the page and never cross the title bar, dock or page indicator; TalkBack walks title, summary, tappable nodes and the stale phrase in that order. The emulator screen matrix has no card-specific checks yet (the `cards-large.json` fixture only has L13 size checks).
 
+## 23. Readout QA pass for the v1.2.0 checkpoint (#372, RW-12)
+
+Grace's emulator QA pass on main `5db9598` (debug builds), against the RW-12 matrix in `docs/design/reflow-widgets.md` §12. Results are from Grace's #372 status record. The box has no hardware virtualization, so emulators run in software only. The RW-12 split: Grace runs emulator profiles on debug builds; the signed release APK and hands-on spot checks on a phone and a tablet belong to the maintainer.
+
+**Runs.**
+- CI on `5db9598`, all success: CI 50152460796, Dependency submission 50152460878, Emulator smoke 50152460656 (push, API 29, 35 and 36), 50265245862 and 50470105158 (scheduled).
+- `assembleDebug` plus 41 targeted JVM/Robolectric test classes: 593 tests, 0 failures, 0 skipped.
+- Box emulators: `s29` (API 29) and `s35` (API 35), phone AVDs. API 36 has no system image on the box, so it is covered by CI smoke only.
+- Seed layout: one app, an M1 file card (`requires: 6`, `data.file`) and an M2 fetch card (`requires: 7`, `net.fetch` to `https://status.example.com/status.json`).
+
+**Upgrade note.** Untagged debug builds have `versionCode` 1, lower than v1.1.0's 1010099, so `adb install -r` of an untagged build over v1.1.0 fails with `INSTALL_FAILED_VERSION_DOWNGRADE`. Use `adb install -r -d`, or a tagged build. On API 35 the first `-r -d` install failed with `INSTALL_FAILED_VERIFICATION_FAILURE` (a Play Protect timeout on the software emulator); the rerun turned the verifier off.
+
+**UI dump note.** On the box emulators, dismiss the API 29 "System UI isn't responding" dialog and unlock the API 35 lock screen ("Unlock for all features and data") before taking a `uiautomator` dump. In this pass every dump was covered by one of them, so no launcher UI was observed.
+
+**§7 battery and background wakeups.** The source manifest declares only `VIBRATE`, `INTERNET` and `ACCESS_NETWORK_STATE`; the merged debug manifest adds only the AndroidX `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`. There is no `<service>`, and no WorkManager, JobScheduler or AlarmManager scheduling (AlarmManager is only read for the next alarm clock in `AmbientSources`; broadcast receivers are dynamic and registered while home is started). `RefreshGates` starts and stops with home. After the runs, `dumpsys alarm` and `dumpsys jobscheduler` showed 0 matches for the app on both API 29 and API 35.
+
+**Matrix rows by verification surface.**
+
+| RW-12 matrix row | JVM/Robolectric | Box emulator | CI smoke | Device |
+|---|---|---|---|---|
+| Reboot | – | Not a reboot: 2 force-stop cold starts each on API 29 and API 35, seed `launcher.json` intact | – | Not run |
+| Update over a FEATURE_LEVEL 5 APK (v1.1.0 debug, `versionCode` 1010099) | `CardsLiveTest`, `CardsLiveStatusTest` | In-place upgrade to `5db9598` (debug, `versionCode` 1, `install -r -d`) succeeded on API 29 and API 35, data kept ("Retain data"); the skip tile itself not observed | – | Not run |
+| File mode (M1) | `CardReadoutTest`, `CardTileTest`, `CardTest` | Seeded; not observed on screen | – | Not run |
+| Fetch mode (M2) | `CardFetchTest`, `FetchClientTest`, `SourceFetcherTest`, `SourcePlanTest`, `RefreshSchedulerTest`, `RefreshEndToEndTest`, `CardFetchRenderTest`, `RememberCardHostFetchTest`, `ConsentRw10Test` | Seeded; not observed on screen | – | Not run |
+| Offline | Fetch and refresh tests with failing servers | API 29: started offline, process alive. API 35: start ok, but no process id returned (inconclusive). Fallback display not observed | – | Not run |
+| Rotated screen | `HomeConsentLandscape498Test` (landscape consent tiles) | Landscape dump had no launcher nodes (covered) | – | Not run |
+| Folded screen | `FoldHalfTest`, `FoldSplitTest` | Not run | – | Not run |
+| Token removed (`warn_secret_missing`, last-good stale, no further fetches) | `SecretStoreTest`, `SecretActionsTest`, `FetchWarningsCopyTest` | Not exercised | – | Not run |
+| TalkBack | `CardTalkBackTest` and card focus tests | Not run | – | Not run in #372 |
+| §7 battery budget, no background wakeups | `RefreshGatesTest`, `RefreshSchedulerTest`, `CodeScanTest` | Static audit and `dumpsys` checks above: pass | – | Not run |
+| Crashes | – | 0 app crashes on `5db9598` on API 29 and API 35 | Pass on API 29, 35 and 36 | – |
+
+**Known gaps from this pass** (listed in `docs/release-notes/v1.2.0.md`): the signed release APK, real-device TalkBack, fold and tablet, API 36 on the box, a real reboot, and on-screen readout rendering, skip tile, offline fallback and rotation on the box emulators.
+
 ## Open questions (v3)
 
 All v3 questions are resolved in A§18.6 (Q-v3-1, -2, -3, -4, -6, -9); the rulings are folded into SK-8, DR-6, LB-2, OU-2, CM-6/CM-22–26 and §13. Remaining unknown: the Secure Folder detection heuristic (SF-A51, pending manual run).
