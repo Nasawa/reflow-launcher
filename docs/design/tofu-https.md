@@ -5,7 +5,7 @@ Author: Archimedes. Christopher approved the product defaults below; Pragma's UX
 **Baseline:** main \`5db9598\`.
 **Related:** [reflow-widgets.md](reflow-widgets.md) §6.5(c) and §12 RW-11 (the existing plan, which this doc makes concrete),
 [ux.md](../ux.md) §17.13 (\`pin_*\`, \`tofu_changed_*\`, \`cert_paused_*\`, \`warn_cert_changed\`) and its new #371 target
-subsection, [test-plan.md](../test-plan.md) §23 (target checks). Placeholders only:
+subsection, [test-plan.md](../test-plan.md) §24 (target checks). Placeholders only:
 \`ha.example.com\`, \`status.example.com\`, \`nas.example\`, \`ha.lan\`, \`192.0.2.10\`.
 
 **Goal (RW-11):** let a user on a self-signed local server, for example Home Assistant at
@@ -181,7 +181,7 @@ New \`fetch/CertPins.kt\`, modelled on \`HttpSecretAcks\`. File: \`filesDir/cons
 | **M2 Trust decision** | \`PinnedTrust\`, the \`Reply.NeedsPin\` / \`Reply.CertChanged\` mapping, per-hop origin, hostname rule | \`FetchClientTest\` matrix (§9) passes on \`TestNet\` / \`TestTls\` |
 | **M3 Waiting** | \`Waiting.NeedsPin\` / \`Waiting.CertChanged\`, \`warn_cert_needs_pin\`, unblock after trust or forget | scheduler tests: waiting source pauses without backoff, retries after unblock |
 | **M4 Sheets and detail** | first-pin and re-pin sheets, FIFO queue, detail rows, \`Forget certificate\` dialog, card status text, strings | Compose tests for copy, focus, TalkBack text |
-| **M5 Device pass** | emulator and phone with a self-signed LAN server | test-plan §23 manual rows pass |
+| **M5 Device pass** | emulator and phone with a self-signed LAN server | test-plan §24 manual rows pass |
 
 ## 8. UX (Pragma's calls, target)
 
@@ -263,7 +263,7 @@ and a certificate without a matching name; not MockWebServer).
 | T16 | Pins never appear in \`status.json\`, \`launcher.json\` or logs | grep of outputs |
 | T17 | Compose: sheet copy, \`Don't trust\` initial focus, FIFO queue, detail rows, Forget dialog, fingerprint wrap at font scale 2.0, TalkBack pairs | as §8 |
 
-Device (Grace / R): emulator, and a phone against a self-signed LAN server. See test-plan §23.
+Device (Grace / R): emulator, and a phone against a self-signed LAN server. See test-plan §24.
 
 ## 10. Open points (my calls unless Christopher says otherwise)
 
