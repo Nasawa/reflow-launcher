@@ -2533,6 +2533,49 @@ New strings (R = `strings.xml`, A = TalkBack only; Pragma #377):
 TalkBack keeps the title and the summary as separate nodes, inside one traversal group per card: the card stop is `card_a11y` (`%1$s, widget`; index 0), then the content region (index 1: a **merged** stop that speaks the `summary` when it is set, otherwise its nodes in order), then the card's actions (index 1.5: `Reload data`, tappable icons), then `stale, as of 08:38` (or `stale`) on the header row or the corner marker (index 2). They are not joined into one string, and none of them is read at the top of the page or after the dock (#419, #420, #435).
 
 
+## 18. Widget stacks (#474) — target design, not built
+
+**Target for #474, not yet built.** Nothing in this section describes v1.2.0 behaviour. Design and schema:
+[design/widget-stacks.md](design/widget-stacks.md). A stack is one home-grid slot holding 1–8 `appWidget` and `card`
+members, created and edited in `launcher.json`. No swipe inside a stack and no auto-rotation in v1.
+
+### 18.1 Dots / strip
+- **Always visible** when the member count is more than 1; hidden at 1 member. The strip is the main sighted way to switch, since v1 has no swipe.
+- **Inside the stack's cells, overlaid at bottom center**, about 4 dp up from the bottom edge, in a subtle translucent dark rounded pill (`0x99000000`), so it reads over any light or dark card or widget and never overlaps the row below.
+- Visual pill about 14–16 dp tall: 6 dp active dot (white), 5 dp inactive dots (40% white), 6 dp gap.
+- Hit target: 48 dp tall × (pill + 16 dp) wide when `h >= 2`; 36–40 dp tall × (pill + 8 dp) wide when `h == 1`, so it doesn't swallow taps on short widgets.
+
+### 18.2 Tap
+Tapping anywhere on the pill/strip goes to the **next member, wrapping**, as one hit target. No per-dot hit targets (too small for touch and accessibility).
+
+### 18.3 TalkBack
+- Announcement, active member first, comma-joined, no role word: **`%1$s, widget stack, %2$d of %3$d`** (e.g. `Weather, widget stack, 2 of 3`). A size cue or placeholder reason is appended in the existing order.
+- Custom actions when the count is more than 1, before `Move to…` / `Remove from home`: **`Next widget`** and **`Previous widget`** (wrapping).
+- Switch announcement (`LiveRegionMode.Polite`): **`%1$s, %2$d of %3$d`**.
+- Only the active member is composed, so hidden members are never visited by TalkBack.
+
+### 18.4 Keyboard
+- Focus on the stack container: **Left / Right** switches members (RTL-aware: Previous / Next) and keeps focus on the stack.
+- Focus inside a bound `appWidget`'s own controls: the widget handles Left/Right normally. **`Next widget`** / **`Previous widget`** in the long-press/menu sheet is the guaranteed keyboard fallback.
+- A member switch follows the #511 focus-parking discipline: focus never jumps to a neighbouring widget or the page label.
+
+### 18.5 Long-press sheet
+- Header: the active member's title (or the stack id). Subtitle: **`Widget stack · %1$d of %2$d · from launcher.json`**.
+- **Active member actions first:** `Review` / `Permissions` (card consent), `Reload data` (if applicable), `Reconfigure` / `App info` / `Retry` (hosted widget), `Next widget` / `Previous widget` (when count > 1), **`Remove "%1$s" from stack`** (only when count > 1, so a stack never drops to 0; 10 s Undo).
+- **Stack-level actions below:** `Edit layout`, `Resize` (whole stack), `Move to…` (keyboard/TalkBack open, whole stack), **`Remove stack`** (10 s Undo).
+
+### 18.6 Placeholders inside a stack
+A member that needs setup, binding, consent or an update shows the normal `placeholderFrame()` / `ConsentTile` inside the stack's cells, with the dot pill overlaid at bottom center. A body tap runs setup or review; a pill tap switches member. **Never auto-skip**: stay on the placeholder so the user sees it needs setup or an OK, and dot positions stay predictable.
+
+### 18.7 Motion
+150 ms crossfade between members (`tween(150)`); instant swap (0 ms) when `ReducedMotion.on(ctx)` is on.
+
+### 18.8 Edit mode
+The bottom dot pill stays visible so stacks stay recognizable. Resize handles and the selection frame wrap the **whole stack**. Member removal stays in the long-press sheet (`Remove "%1$s" from stack` for the showing member, 10 s Undo); no inline `×` on the grid in v1.
+
+### 18.9 Size and count
+One shared size: every member fills the stack's span. A member outside its provider's range shows the §16.5 cue (`size may be wrong`) while it is active. A stack with 1 member stays a stack, with no dots. The stack and each member count toward the 32-element cap.
+
 ## Open questions for Christopher
 
 
