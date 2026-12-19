@@ -536,6 +536,25 @@ Automated (JVM and Robolectric, pinned clock, fake pictures, nothing on the emul
 
 Manual (device pass, Grace): the two §8 cards on the second test phone at 320 dp and 411 dp, font scale 2.0, light and dark; a long-press on a picture's overflow ink hits whatever is under it; swipe a page with overflow and watch it move with the page and never cross the title bar, dock or page indicator; TalkBack walks title, summary, tappable nodes and the stale phrase in that order. The emulator screen matrix has no card-specific checks yet (the `cards-large.json` fixture only has L13 size checks).
 
+## 23. Self-signed HTTPS certificate trust (#371, RW-11): target, not built
+
+Design: [design/tofu-https.md](design/tofu-https.md) §9; UX: [ux.md](ux.md) §17.13 (#371 target subsection). These checks apply once #371 lands.
+
+Automated (JVM, `TestNet.kt` / `TestTls`, not MockWebServer):
+- A certificate the system trusts is accepted, with or without a pin for that origin, and the hostname is still checked.
+- A self-signed certificate with no pin gives `NeedsPin`; with a different pin, `CertChanged`; with the same leaf pinned, it is accepted, even when the certificate's name doesn't match the host. In the waiting cases the server receives no request bytes.
+- An expired or not-yet-valid self-signed certificate is an ordinary TLS failure, and no pin is offered.
+- A pin applies only to its own canonical origin (scheme, host and port), including on each redirect hop.
+- A corrupt or non-canonical `cert-pins.json` entry is ignored and never trusted.
+- `NeedsPin` and `CertChanged` make the source wait without backoff, and trusting or forgetting the certificate unblocks it.
+- Compose: sheet copy, `Don't trust` has initial focus, one sheet at a time in order, detail-page rows and buttons, the `Forget certificate` dialog, fingerprint wrapping at font scale 2.0, and TalkBack reading the fingerprint in pairs.
+
+Manual (emulator and a phone against a self-signed LAN server, for example `https://ha.lan:8123`):
+- Approving a widget whose server is self-signed opens the `Trust this certificate?` sheet after `Allow`. `Don't trust` leaves fetching from that origin paused; `Trust certificate…` on the detail page reopens it; `Trust certificate` makes the card update.
+- Replacing the server certificate shows `Certificate changed` behaviour: stale data, `Paused: certificate changed`, and only `Trust new certificate` resumes fetching.
+- `Forget certificate` asks first, then fetching pauses until the certificate is trusted again. `Forget approval` keeps the pin.
+- After a backup or device transfer, pins are not carried over.
+
 ## Open questions (v3)
 
 All v3 questions are resolved in A§18.6 (Q-v3-1, -2, -3, -4, -6, -9); the rulings are folded into SK-8, DR-6, LB-2, OU-2, CM-6/CM-22–26 and §13. Remaining unknown: the Secure Folder detection heuristic (SF-A51, pending manual run).
