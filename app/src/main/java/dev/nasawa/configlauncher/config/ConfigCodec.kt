@@ -58,7 +58,8 @@ object ConfigCodec {
         return ParseResult.Ok(toModel(migrated.tree.jsonObject))
     }
 
-    fun encode(config: LauncherConfig): String = pretty.encodeToString(JsonElement.serializer(), exactNumbers(toJson(config))) + "\n"
+    fun encode(config: LauncherConfig, featureLevel: Int = Elements.FEATURE_LEVEL): String =
+        pretty.encodeToString(JsonElement.serializer(), exactNumbers(toJson(config, featureLevel))) + "\n"
 
     /**
      * #260 review: kotlinx's JsonLiteralSerializer writes a number primitive as Long, then ULong, then Double, so
@@ -76,7 +77,8 @@ object ConfigCodec {
         is JsonPrimitive -> if (!e.isString && JsonPreScan.isNumber(e.content)) JsonUnquotedLiteral(e.content) else e
     }
 
-    fun encodeBytes(config: LauncherConfig): ByteArray = encode(config).toByteArray(Charsets.UTF_8)
+    fun encodeBytes(config: LauncherConfig, featureLevel: Int = Elements.FEATURE_LEVEL): ByteArray =
+        encode(config, featureLevel).toByteArray(Charsets.UTF_8)
 
     fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
@@ -115,7 +117,7 @@ object ConfigCodec {
     private fun JsonObjectBuilder.opt(k: String, v: Number?) { if (v != null) put(k, v) }
     private fun JsonObjectBuilder.extras(e: Extras) { e.toSortedMap().forEach { (k, v) -> put(k, v) } }
 
-    fun toJson(c: LauncherConfig): JsonObject = buildJsonObject {
+    fun toJson(c: LauncherConfig, featureLevel: Int = Elements.FEATURE_LEVEL): JsonObject = buildJsonObject {
         opt("\$schema", c.schemaRef)
         put("schemaVersion", c.schemaVersion)
         opt("revision", c.revision)
@@ -139,7 +141,7 @@ object ConfigCodec {
             }
         }
         // #79: verbatim, file order. A known element type will get canonical key order when it's added (title bar).
-        c.elements?.let { put("elements", JsonArray(it.map(Elements::canonical))) }
+        c.elements?.let { put("elements", JsonArray(it.map { e -> Elements.canonical(e, featureLevel) })) }
         extras(c.extras)
     }
 

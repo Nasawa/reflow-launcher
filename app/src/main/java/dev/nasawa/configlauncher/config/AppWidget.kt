@@ -28,9 +28,18 @@ object AppWidget : Elements.ElementType {
     /** Pragma (#297): the phone and validate.py use the same sentence, after "elements[N]: ". */
     fun styleMessage(id: String?) = "appWidget \"${id ?: ""}\" doesn't support \"style\" yet. Remove it."
 
-    override fun validate(o: JsonObject, path: String, c: Validator.Checks) {
+    override fun validate(o: JsonObject, path: String, c: Validator.Checks) =
+        validateBody(o, path, c, isMember = false)
+
+    fun validateMember(o: JsonObject, path: String, c: Validator.Checks) =
+        validateBody(o, path, c, isMember = true)
+
+    private fun validateBody(o: JsonObject, path: String, c: Validator.Checks, isMember: Boolean) {
         if ("style" in o) c.err(path, styleMessage((o["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content))
-        c.keys(JsonObject(o - "style"), path, KEYS.toSet(), setOf("requires", "page", "content"))
+        val stripped = if (isMember) WidgetStack.MEMBER_PLACEMENT_KEYS + "style" else setOf("style")
+        val allowed = if (isMember) (KEYS - Elements.PLACEMENT.toSet()).toSet() else KEYS.toSet()
+        val required = if (isMember) setOf("content") else setOf("requires", "page", "content")
+        c.keys(JsonObject(o - stripped), path, allowed, required)
         (o["requires"] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toLongOrNull()?.let {
             if (it < MIN_REQUIRES) c.err("$path.requires", "an appWidget needs feature level $MIN_REQUIRES or higher")
         }

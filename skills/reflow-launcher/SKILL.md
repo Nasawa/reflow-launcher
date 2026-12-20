@@ -184,4 +184,4 @@ Feature level 7 lets the **phone** fetch JSON for a card, so you don't write a d
 Private-space apps, user IDs or serials, work-profile items unless `apps.json` lists them, writes inside `.configlauncher/` other than `widgets-data/`, comments, unknown non-`x-` keys, `widget`/`text` items, files over 2 MiB.
 
 ## Limits
-20 pages, 144 items per page, 2000 items, grid 2–12, labels 60 chars, IDs 64, other strings 256, 16 tags.
+20 pages, 144 items per page, 2000 items, 32 elements total (counting `widgetStack` members), 8 members per `widgetStack`, grid 2–12, labels 60 chars, IDs 64, other strings 256, 16 tags.

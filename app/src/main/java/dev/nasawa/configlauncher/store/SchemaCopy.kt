@@ -29,6 +29,7 @@ object SchemaCopy {
         "7ec382323b8fa75dbfa7901389b63d740348f2ce557a23bfd807cbe4df7a2059",   // #364 ui.openDrawer
         "f2ff178f1a7c51fa440f291da1332af94871d08ee9351e8482a63e1061b4f5e8",   // #366 M2 net.fetch, data.sources, auth, headers (FL_FETCH = 7)
         "5518d5c5214aebdcf2d7f7bf34cb726601dcd769071497de87083452e23b5905",   // #466 cellCap deprecated: accepted and ignored
+        "987cb17c7acf485eedcef227196bc4e998fff2849c959d9ddce2eda526e190cf",   // #474 S1 widgetStack (FL_WIDGET_STACK = 8)
     )
 
     enum class Outcome { WROTE, UPDATED, UP_TO_DATE, USER_CHANGED, FAILED }

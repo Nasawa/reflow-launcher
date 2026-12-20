@@ -1,0 +1,601 @@
+{
+  "schemaVersion": 1,
+  "revision": 1,
+  "grid": {
+    "columns": 12,
+    "rows": 12
+  },
+  "pages": [
+    {
+      "id": "home",
+      "title": "Home",
+      "items": [
+        {
+          "id": "a-settings",
+          "type": "app",
+          "package": "com.android.settings",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "id": "s-chrome-incognito",
+          "type": "shortcut",
+          "package": "com.android.chrome",
+          "shortcutId": "incognito-tab",
+          "label": "Incognito",
+          "x": 1,
+          "y": 0
+        },
+        {
+          "id": "f-tools",
+          "type": "folder",
+          "label": "Tools",
+          "items": [
+            {
+              "id": "a-calc",
+              "type": "app",
+              "package": "com.google.android.calculator"
+            },
+            {
+              "id": "a-clock",
+              "type": "app",
+              "package": "com.google.android.deskclock",
+              "activity": "com.android.deskclock.DeskClock"
+            }
+          ],
+          "x": 2,
+          "y": 0
+        }
+      ]
+    }
+  ],
+  "dock": [
+    {
+      "id": "a-dialer",
+      "type": "app",
+      "package": "com.google.android.dialer"
+    },
+    {
+      "id": "a-camera",
+      "type": "app",
+      "package": "com.android.camera2"
+    }
+  ],
+  "drawer": {
+    "sort": "label",
+    "hidden": [],
+    "rules": [
+      {
+        "id": "r-games",
+        "group": "Games",
+        "match": {
+          "category": "game"
+        }
+      }
+    ]
+  },
+  "elements": [
+    {
+      "id": "w-0",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 0,
+      "y": 2,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-1",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 1,
+      "y": 2,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-2",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 2,
+      "y": 2,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-3",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 3,
+      "y": 2,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-4",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 4,
+      "y": 2,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-5",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 5,
+      "y": 2,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-6",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 6,
+      "y": 2,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-7",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 7,
+      "y": 2,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-8",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 8,
+      "y": 2,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-9",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 9,
+      "y": 2,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-10",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 10,
+      "y": 2,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-11",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 11,
+      "y": 2,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-12",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 0,
+      "y": 3,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-13",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 1,
+      "y": 3,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-14",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 2,
+      "y": 3,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-15",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 3,
+      "y": 3,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-16",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 4,
+      "y": 3,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-17",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 5,
+      "y": 3,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-18",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 6,
+      "y": 3,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-19",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 7,
+      "y": 3,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-20",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 8,
+      "y": 3,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-21",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 9,
+      "y": 3,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-22",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 10,
+      "y": 3,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-23",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 11,
+      "y": 3,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-24",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 0,
+      "y": 4,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-25",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 1,
+      "y": 4,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-26",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 2,
+      "y": 4,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-27",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 3,
+      "y": 4,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-28",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 4,
+      "y": 4,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "w-29",
+      "type": "appWidget",
+      "requires": 5,
+      "page": "home",
+      "x": 5,
+      "y": 4,
+      "w": 1,
+      "h": 1,
+      "content": {
+        "provider": {
+          "package": "com.example.weather",
+          "class": "com.example.weather.WeatherWidget"
+        }
+      }
+    },
+    {
+      "id": "stack-cap",
+      "type": "widgetStack",
+      "page": "home",
+      "x": 0,
+      "y": 10,
+      "w": 4,
+      "h": 2,
+      "members": [
+        {
+          "id": "m-0",
+          "type": "appWidget",
+          "content": {
+            "provider": {
+              "package": "com.example.weather",
+              "class": ".WeatherWidget"
+            }
+          }
+        },
+        {
+          "id": "m-1",
+          "type": "appWidget",
+          "content": {
+            "provider": {
+              "package": "com.example.weather",
+              "class": ".WeatherWidget"
+            }
+          }
+        },
+        {
+          "id": "m-2",
+          "type": "appWidget",
+          "content": {
+            "provider": {
+              "package": "com.example.weather",
+              "class": ".WeatherWidget"
+            }
+          }
+        }
+      ],
+      "requires": 8
+    }
+  ]
+}

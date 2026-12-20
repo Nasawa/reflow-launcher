@@ -535,14 +535,17 @@ class AppWidgetLevel(unittest.TestCase):
     """#298 NW-1: appWidget is feature level 5 (level 3 retired); a level-4 app (v1.0.0) skips it and keeps its cells."""
     def test_level_matches_phone(self):
         kt = (ROOT / "app/src/main/java/dev/nasawa/configlauncher/config/Elements.kt").read_text()
-        self.assertEqual(7, V.FEATURE_LEVEL)
+        self.assertEqual(8, V.FEATURE_LEVEL)
         self.assertEqual(6, V.FL_CARDS_READOUT)
         self.assertEqual(7, V.FL_FETCH)
+        self.assertEqual(8, V.FL_WIDGET_STACK)
         self.assertIn("const val FL_CARDS_READOUT = 6", kt)
         self.assertIn("const val FL_FETCH = 7", kt)
-        self.assertIn("const val FEATURE_LEVEL = FL_FETCH", kt)
+        self.assertIn("const val FL_WIDGET_STACK = 8", kt)
+        self.assertIn("const val FEATURE_LEVEL = FL_WIDGET_STACK", kt)
         self.assertEqual(5, V.ELEMENT_TYPES["appWidget"].LEVEL)
-        self.assertEqual({"titleBar", "card", "appWidget"}, set(V.ELEMENT_TYPES))
+        self.assertEqual(8, V.ELEMENT_TYPES["widgetStack"].LEVEL)
+        self.assertEqual({"titleBar", "card", "appWidget", "widgetStack"}, set(V.ELEMENT_TYPES))
 
     def test_level_four_app_skips_and_reserves(self):
         raw = (FIX / "valid" / "appwidget-personal.json").read_bytes()
@@ -1287,6 +1290,63 @@ class CellCapDeprecated(unittest.TestCase):
         self.assertTrue(any('unknown key "cellCaps"' in e for e in errs), errs)
 
 
+
+
+
+class WidgetStackLevel(unittest.TestCase):
+    """#474 S1: widgetStack is feature level 8; WS-1..WS-6 and older-level skip path."""
+    def test_ws1_mixed_stack_valid_no_warnings(self):
+        raw = (FIX / "valid" / "widgetstack-mixed.json").read_bytes()
+        tree, errs = V.validate(raw)
+        self.assertEqual([], errs)
+        self.assertEqual([], V.warnings(tree))
+
+    def test_ws2_exact_error_sentences(self):
+        cases = [
+            ("widgetstack-empty-members.json", "elements[0].members: a widget stack needs at least one member."),
+            ("widgetstack-9-members.json", "elements[0].members: at most 8 members in a stack."),
+            ("widgetstack-nested.json", "elements[0].members[0]: stacks can't be nested."),
+            ("widgetstack-bad-member-type.json", "elements[0].members[0]: a stack holds appWidget and card members only."),
+            ("widgetstack-member-placement.json", "elements[0].members[0]: a stack member has no placement; the stack sets the size."),
+        ]
+        for name, want in cases:
+            _, errs = V.validate((FIX / "invalid" / name).read_bytes(), use_schema=False)
+            self.assertIn(want, errs, (name, errs))
+
+    def test_ws3_duplicate_id_and_ws4_over_32(self):
+        _, errs = V.validate((FIX / "invalid" / "widgetstack-duplicate-id.json").read_bytes(), use_schema=False)
+        self.assertTrue(any('duplicate id "dup-widget"' in e for e in errs), errs)
+        _, errs32 = V.validate((FIX / "invalid" / "widgetstack-over-32.json").read_bytes(), use_schema=False)
+        self.assertIn("elements: has 34 entries (counting stack members), at most 32 allowed", errs32)
+
+    def test_ws5_level_seven_skips_keeps_verbatim_and_reserves_cells(self):
+        raw = (FIX / "valid" / "widgetstack-mixed.json").read_bytes()
+        tree, errs = V.validate(raw, use_schema=False, feature_level=7)
+        self.assertEqual([], errs)
+        self.assertEqual([
+            "elements[0] needs feature level 8, but this Reflow Launcher supports up to 7, so it was skipped. "
+            "It stays in the file. Update the app to show it."
+        ], V.warnings(tree, feature_level=7))
+        raw_order = (FIX / "valid" / "widgetstack-key-order.json").read_bytes()
+        tree_o, errs_o = V.validate(raw_order, use_schema=False, feature_level=7)
+        self.assertEqual([], errs_o)
+        self.assertEqual([
+            'elements[0]: type "widgetStack" isn\'t supported by this Reflow Launcher, so it was skipped. It stays in the file.'
+        ], V.warnings(tree_o, feature_level=7))
+        out7 = V.canonical(tree_o, feature_level=7)
+        self.assertLess(out7.index('"members"'), out7.index('"id": "stack-order"'))
+        plain = json.loads(raw)
+        plain["pages"][0]["items"].append({"id": "a-drop", "type": "app", "package": "com.android.settings", "x": 1, "y": 2})
+        _, errs_ov = V.validate(json.dumps(plain).encode(), use_schema=False, feature_level=7)
+        self.assertTrue(any("overlaps" in e for e in errs_ov), errs_ov)
+
+    def test_ws6_single_member_and_member_override_warning(self):
+        tree, errs = V.validate((FIX / "valid" / "widgetstack-single-member.json").read_bytes())
+        self.assertEqual([], errs)
+        self.assertEqual([], V.warnings(tree))
+        tree_ov, errs_ov = V.validate((FIX / "valid" / "widgetstack-member-override.json").read_bytes())
+        self.assertEqual([], errs_ov)
+        self.assertEqual(['pages[0].overrides: "m-weather" is a stack member, so its override was ignored.'], V.warnings(tree_ov))
 
 if __name__ == "__main__":
     unittest.main()

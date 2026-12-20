@@ -76,7 +76,7 @@ class CardFetchTest {
         val atSix = ConfigCodec.decode(raw, featureLevel = Elements.FL_CARDS_READOUT)
         assertTrue(atSix is ParseResult.Ok)
         val c = (atSix as ParseResult.Ok).config
-        assertEquals(Elements.FL_FETCH, Elements.FEATURE_LEVEL)
+        assertTrue(Elements.FEATURE_LEVEL >= Elements.FL_FETCH)
         assertEquals(Elements.Skip.TooNew(7), Elements.skip(c.elements!![0], featureLevel = Elements.FL_CARDS_READOUT))
         assertEquals(listOf("elements[0] needs feature level 7, but this Reflow Launcher supports up to 6, so it was skipped. It stays in the file. Update the app to show it."),
             Elements.warnings(c, featureLevel = Elements.FL_CARDS_READOUT))

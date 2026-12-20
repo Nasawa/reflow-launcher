@@ -85,7 +85,7 @@ From feature level 7 a card can have the **phone** fetch JSON for it, instead of
 ```
 
 ## Limits
-2 MiB file, 20 pages, 144 items per page, 2000 items total, 48 per folder, 7 in the dock, grid 2–12 × 2–12, labels 60 characters, IDs 64, other strings 256, 16 tags per item.
+2 MiB file, 20 pages, 144 items per page, 2000 items total, 48 per folder, 7 in the dock, 32 elements total (top-level `elements[]` plus every `widgetStack` member, shown or skipped), 8 members per `widgetStack`, grid 2–12 × 2–12, labels 60 characters, IDs 64, other strings 256, 16 tags per item.
 
 ## After you edit
 1. Validate: `python3 validate.py launcher.json` (get it from https://raw.githubusercontent.com/Nasawa/reflow-launcher/main/scripts/validate.py; stdlib only, optional `pip install jsonschema`). `--format` rewrites the file exactly as the phone would.

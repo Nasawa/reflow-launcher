@@ -7,6 +7,7 @@ This repo builds the Reflow Launcher app (formerly config-launcher). If you're e
 - Build and test: `./gradlew testDebugUnitTest`, `./gradlew assembleDebug lintDebug`, `pip install jsonschema && python3 scripts/test_validate.py`, `python3 scripts/test_version.py`.
 - Single module `:app`, Kotlin packages/namespace `dev.nasawa.configlauncher` (unchanged); `applicationId` `com.anigeek.reflowlauncher` with `model`, `config`, `store`, `apps`, `ui`, `settings`. `model` and `config` stay free of Android imports.
 - Keep `scripts/validate.py` in step with the Kotlin validator and codec.
+- Element limits (`Limits.kt`): `MAX_ELEMENTS = 32` counts top-level elements plus every `widgetStack` member (shown or skipped); `MAX_STACK_MEMBERS = 8` members per stack.
 
 ## Attribution
 

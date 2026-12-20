@@ -34,6 +34,7 @@ object Validator {
 
     /** Checks an [Elements.ElementType] uses, so element types share the validator's paths and messages. */
     interface Checks {
+        val featureLevel: Int
         fun err(path: String, msg: String)
         fun obj(e: JsonElement?, path: String): JsonObject?
         fun keys(o: JsonObject, path: String, allowed: Set<String>, required: Set<String>, xKeys: Boolean = true)
@@ -41,12 +42,16 @@ object Validator {
         fun int(o: JsonObject, k: String, path: String, min: Long, max: Long? = null): Long?
         fun bool(o: JsonObject, k: String, path: String): Boolean?
         fun arr(o: JsonObject, k: String, path: String, max: Int? = null, min: Int = 0): JsonArray?
+        fun id(o: JsonObject, path: String)
+        fun countElements(n: Int)
     }
 
-    private class Run(val featureLevel: Int = Elements.FEATURE_LEVEL) : Checks {
+    private class Run(override val featureLevel: Int = Elements.FEATURE_LEVEL) : Checks {
         val errors = mutableListOf<String>()
         val ids = mutableMapOf<String, String>()
         var itemCount = 0
+        var elementCount = 0
+        override fun countElements(n: Int) { elementCount += n }
         var columns = 4
         var rows = 5
         /** Page ID → occupied cells → path, so grid-placed elements are checked against items (#79 Stage 1). */
@@ -119,7 +124,14 @@ object Validator {
             arr(o, "pages", "", max = 20, min = 1)?.forEachIndexed { i, p -> page(p, "pages[$i]") }
             arr(o, "dock", "", max = 7)?.forEachIndexed { i, it -> item(it, "dock[$i]", Ctx.DOCK) }
             o["drawer"]?.let { drawer(it) }
-            arr(o, "elements", "", max = Limits.MAX_ELEMENTS)?.forEachIndexed { i, e -> element(e, "elements[$i]") }
+            arr(o, "elements", "")?.let { els ->
+                elementCount += els.size
+                els.forEachIndexed { i, e -> element(e, "elements[$i]") }
+                if (elementCount > Limits.MAX_ELEMENTS) {
+                    if (elementCount > els.size) err("elements", "has $elementCount entries (counting stack members), at most ${Limits.MAX_ELEMENTS} allowed")
+                    else err("elements", "has $elementCount entries, at most ${Limits.MAX_ELEMENTS} allowed")
+                }
+            }
             for ((id, vp, vo) in overrideEntries) shownIds[id]?.validateOverride(vo, vp, this)
             if (itemCount > Limits.MAX_ITEMS) err("", "$itemCount items in total, at most ${Limits.MAX_ITEMS} allowed")
             o["unsorted"]?.let { u ->
@@ -131,7 +143,7 @@ object Validator {
             }
         }
 
-        fun id(o: JsonObject, path: String) {
+        override fun id(o: JsonObject, path: String) {
             val s = str(o, "id", path, re = ID) ?: return
             val prev = ids.put(s, path)
             if (prev != null) err("$path.id", "duplicate id \"$s\" (also at $prev)")

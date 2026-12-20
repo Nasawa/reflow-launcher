@@ -112,8 +112,17 @@ object Card : Elements.ElementType {
 
     private class Caps(val kinds: Set<String>, val packages: Set<String>, val origins: Set<String>, val secrets: Set<String>)
 
-    override fun validate(o: JsonObject, path: String, c: Validator.Checks) {
-        c.keys(o, path, KEYS.toSet(), setOf("requires", "page", "layouts"))
+    override fun validate(o: JsonObject, path: String, c: Validator.Checks) =
+        validateBody(o, path, c, isMember = false)
+
+    fun validateMember(o: JsonObject, path: String, c: Validator.Checks) =
+        validateBody(o, path, c, isMember = true)
+
+    private fun validateBody(o: JsonObject, path: String, c: Validator.Checks, isMember: Boolean) {
+        val checked = if (isMember) JsonObject(o - WidgetStack.MEMBER_PLACEMENT_KEYS) else o
+        val allowed = if (isMember) (KEYS - Elements.PLACEMENT.toSet()).toSet() else KEYS.toSet()
+        val required = if (isMember) setOf("layouts") else setOf("requires", "page", "layouts")
+        c.keys(checked, path, allowed, required)
         (o["requires"] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toLongOrNull()?.let {
             if (it < MIN_REQUIRES) c.err("$path.requires", "a card needs feature level $MIN_REQUIRES or higher")
             else if (it < Elements.FL_CARDS_READOUT && usesReadoutKeys(o))
@@ -545,7 +554,7 @@ object Card : Elements.ElementType {
      * Load warnings. [files] is the names in the card's pictures folder; null skips missing-file cases
      * (those need a folder listing, wired by #363). The sentences themselves are accepted here.
      */
-    fun loadWarnings(o: JsonObject, path: String, files: Set<String>?): List<String> {
+    fun loadWarnings(o: JsonObject, path: String, files: Set<String>?, wOverride: Int? = null, hOverride: Int? = null): List<String> {
         val out = mutableListOf<String>()
         val headerFalse = isFalse(o["header"])
         if (headerFalse && (hasOpenUrl(o) || hasNetFetch(o)))
@@ -553,11 +562,11 @@ object Card : Elements.ElementType {
         if (headerFalse && (o["surface"] as? JsonPrimitive)?.content == "none")
             out += """$path.surface: "none" can't be used with header: false, so the default card surface was used."""
         // ux.md §17.9: `none` needs the full header row, and a 1-row card has no room for it.
-        if (!headerFalse && (o["surface"] as? JsonPrimitive)?.takeIf { it.isString }?.content == "none" && intOf(o, "h") == 1)
+        if (!headerFalse && (o["surface"] as? JsonPrimitive)?.takeIf { it.isString }?.content == "none" && (hOverride ?: intOf(o, "h")) == 1)
             out += """$path.surface: "none" needs room for the header row, so the default card surface was used."""
         // ux.md §17.10: a span under the declared minimum still renders, at its own span, with the §16.5 cue.
         (o["minSpan"] as? JsonObject)?.let { m ->
-            val mw = intOf(m, "w"); val mh = intOf(m, "h"); val w = intOf(o, "w"); val h = intOf(o, "h")
+            val mw = intOf(m, "w"); val mh = intOf(m, "h"); val w = wOverride ?: intOf(o, "w"); val h = hOverride ?: intOf(o, "h")
             if (mw != null && mh != null && w != null && h != null && (w < mw || h < mh))
                 out += "$path: span ${w}×${h} is below this widget's minimum ${mw}×${mh}. Shown at ${w}×${h} anyway."
         }

@@ -8,7 +8,9 @@ object Limits {
     const val MAX_ITEMS = 2000
     const val MAX_STRING = 256
     const val MAX_TAGS = 16
-    /** #79 element model (docs/design/title-bar.md §8). */
+    /** #79 element model (docs/design/title-bar.md §8); #474 counts top-level elements plus every stack member. */
     const val MAX_ELEMENTS = 32
+    /** #474 S1 (docs/design/widget-stacks.md §2.4): maximum members per widgetStack. */
+    const val MAX_STACK_MEMBERS = 8
     const val MAX_OVERRIDES = 32
 }

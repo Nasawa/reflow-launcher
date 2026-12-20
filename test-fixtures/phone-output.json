@@ -691,6 +691,42 @@
       "pages[0].items[3].type: unknown type \"widget\" (app, shortcut or folder)"
     ]
   },
+  "invalid/widgetstack-9-members.json": {
+    "errors": [
+      "elements[0].members: at most 8 members in a stack."
+    ]
+  },
+  "invalid/widgetstack-bad-member-type.json": {
+    "errors": [
+      "elements[0].members[0]: a stack holds appWidget and card members only."
+    ]
+  },
+  "invalid/widgetstack-duplicate-id.json": {
+    "errors": [
+      "elements[1].members[0].id: duplicate id \"dup-widget\" (also at elements[0])"
+    ]
+  },
+  "invalid/widgetstack-empty-members.json": {
+    "errors": [
+      "elements[0].members: a widget stack needs at least one member."
+    ]
+  },
+  "invalid/widgetstack-member-placement.json": {
+    "errors": [
+      "elements[0].members[0]: a stack member has no placement; the stack sets the size."
+    ]
+  },
+  "invalid/widgetstack-nested.json": {
+    "errors": [
+      "elements[0].members[0]: a stack member has no placement; the stack sets the size.",
+      "elements[0].members[0]: stacks can't be nested."
+    ]
+  },
+  "invalid/widgetstack-over-32.json": {
+    "errors": [
+      "elements: has 34 entries (counting stack members), at most 32 allowed"
+    ]
+  },
   "invalid/x-float.json": {
     "errors": [
       "pages[0].items[0].x: must be an integer"
@@ -868,7 +904,7 @@
     "warnings": [
       "elements[0]: type \"banner\" isn't supported by this Reflow Launcher, so it was skipped. It stays in the file.",
       "elements[1]: type \"gauge\" isn't supported by this Reflow Launcher, so it was skipped. It stays in the file.",
-      "elements[2] needs feature level 9, but this Reflow Launcher supports up to 7, so it was skipped. It stays in the file. Update the app to show it.",
+      "elements[2] needs feature level 9, but this Reflow Launcher supports up to 8, so it was skipped. It stays in the file. Update the app to show it.",
       "pages[0].overrides: \"t-gone\" doesn't match any element, so it was ignored."
     ]
   },
@@ -923,10 +959,10 @@
   "valid/titlebar-preset.json": {
     "canonicalSha256": "07eca8cf0c0448a111655e7df997974a1ff0b4b2875f4d586f9fd264ae579af8"
   },
-  "valid/titlebar-requires-8.json": {
-    "canonicalSha256": "1764a1a82cbd23c12e2c973301a7f5ed7788203689ea5b0b1fe85b1a08aed89f",
+  "valid/titlebar-requires-9.json": {
+    "canonicalSha256": "33655859452d586c1e15c301b86bcf928ead76039327da18e32854572a53c00e",
     "warnings": [
-      "elements[0] needs feature level 8, but this Reflow Launcher supports up to 7, so it was skipped. It stays in the file. Update the app to show it."
+      "elements[0] needs feature level 9, but this Reflow Launcher supports up to 8, so it was skipped. It stays in the file. Update the app to show it."
     ]
   },
   "valid/titlebar-shorthands.json": {
@@ -937,6 +973,27 @@
   },
   "valid/unsorted-deprecated.json": {
     "canonicalSha256": "d0391dfa528a863a6fcefc53211172a82bb00c7dbc9ff37cae48bf3a91bfb800"
+  },
+  "valid/widgetstack-key-order.json": {
+    "canonicalSha256": "483a11da8fe33dd412a2e798195af01a2f235c4e69818998ddf2d3c9f71d5689"
+  },
+  "valid/widgetstack-member-override.json": {
+    "canonicalSha256": "ef81df615fe24400b510e306f6a97d7c8eae85556b7f6bec1e28067655c89426",
+    "warnings": [
+      "pages[0].overrides: \"m-weather\" is a stack member, so its override was ignored."
+    ]
+  },
+  "valid/widgetstack-member-requires-9.json": {
+    "canonicalSha256": "d4000dbc80885a8ebc913c2e97f37275549bcdf7b51c1a4c39f90bd70eab88be",
+    "warnings": [
+      "elements[0].members[1] needs feature level 9, but this Reflow Launcher supports up to 8, so it was skipped. It stays in the file. Update the app to show it."
+    ]
+  },
+  "valid/widgetstack-mixed.json": {
+    "canonicalSha256": "716913c25567759b9247d8d6e076c14bcf0ba56d2b95eb010b3a761e1e8d3765"
+  },
+  "valid/widgetstack-single-member.json": {
+    "canonicalSha256": "5ad40dea3939acd67d7aaaef1e601d96b1b0df5f65f3654a0e3390627dfc37ba"
   },
   "valid/work-profile.json": {
     "canonicalSha256": "068cbc8fa0833d0da0b2b2af25c5224606d73670244627d60249a45ead209c0f"

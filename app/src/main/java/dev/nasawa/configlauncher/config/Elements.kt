@@ -27,8 +27,10 @@ object Elements {
     const val FL_CARDS_READOUT = 6
     /** M2 keys on `card`: `net.fetch`, `data.sources`, `auth`, `headers` (reflow-widgets.md §3 C9, #366). Greater than [FL_CARDS_READOUT]. */
     const val FL_FETCH = 7
-    /** Advertised level of this release: fetch can run (runtime #368, scheduler #369, consent and secrets #370). */
-    const val FEATURE_LEVEL = FL_FETCH
+    /** #474 S1: `widgetStack` element (docs/design/widget-stacks.md §2). */
+    const val FL_WIDGET_STACK = 8
+    /** Advertised level of this release: widgetStack schema (#474 S1). */
+    const val FEATURE_LEVEL = FL_WIDGET_STACK
     val TYPE = Regex("^[a-zA-Z][a-zA-Z0-9]{0,31}$")
     /** Grid-placement base block (docs/research/widgets.md §5.1). An element has these or `anchor`, never both. */
     val PLACEMENT = listOf("page", "x", "y", "w", "h")
@@ -65,16 +67,20 @@ object Elements {
         fun validateOverride(o: JsonObject, path: String, c: Validator.Checks) {}
         /** Load warnings for a shown, valid element (e.g. low contrast). */
         fun warnings(o: JsonObject, path: String): List<String> = emptyList()
+        /** Feature-level-aware load warnings (used by container types such as [WidgetStack]). */
+        fun warnings(o: JsonObject, path: String, featureLevel: Int): List<String> = warnings(o, path)
         /** #118: load warnings for `pages[].overrides[<id>]` ([ov]) of the shown element [base], at [path]. */
         fun overrideWarnings(base: JsonObject, ov: JsonObject, path: String): List<String> = emptyList()
         /** #137: a capability kind this launcher doesn't know: the element is skipped (cells kept) with a warning. */
         fun unknownCapability(o: JsonObject): String? = null
         /** Canonical key order for writing; default verbatim. */
         fun canonical(o: JsonObject): JsonObject = o
+        /** Feature-level-aware canonical key order (keeps skipped members verbatim). */
+        fun canonical(o: JsonObject, featureLevel: Int): JsonObject = canonical(o)
     }
 
     /** Known types by name. */
-    val types: Map<String, ElementType> = listOf<ElementType>(TitleBar, Card, AppWidget).associateBy { it.name }
+    val types: Map<String, ElementType> = listOf<ElementType>(TitleBar, Card, AppWidget, WidgetStack).associateBy { it.name }
 
     sealed interface Skip {
         data class UnknownType(val type: String) : Skip
@@ -91,6 +97,7 @@ object Elements {
         o.requires()?.let { if (it > featureLevel) return Skip.TooNew(it) }
         val type = o.str("type") ?: return null
         val t = types[type] ?: return Skip.UnknownType(type)
+        if (t.level > featureLevel) return Skip.UnknownType(type)
         return t.unknownCapability(o)?.let { Skip.UnknownCapability(it) }
     }
 
@@ -102,7 +109,8 @@ object Elements {
     fun shown(c: LauncherConfig, featureLevel: Int = FEATURE_LEVEL): List<JsonObject> =
         c.elements.orEmpty().filter { skip(it, featureLevel) == null }
 
-    fun canonical(o: JsonObject): JsonObject = typeOf(o)?.canonical(o) ?: o
+    fun canonical(o: JsonObject, featureLevel: Int = FEATURE_LEVEL): JsonObject =
+        typeOf(o, featureLevel)?.canonical(o, featureLevel) ?: o
 
     /**
      * #125: warnings only the phone can check (theme-colour contrast with the current theme). [theme] maps a theme
@@ -137,14 +145,19 @@ object Elements {
                 is Skip.TooNew -> out += "elements[$i] needs feature level ${s.requires}, but this Reflow Launcher supports up to $featureLevel, so it was skipped. It stays in the file. Update the app to show it."
                 is Skip.UnknownType -> out += "elements[$i]: type \"${s.type}\" isn't supported by this Reflow Launcher, so it was skipped. It stays in the file."
                 is Skip.UnknownCapability -> out += "elements[$i]: capability kind \"${s.kind}\" isn't supported by this Reflow Launcher, so the widget was skipped. It stays in the file. Update the app, or check the kind for a typo."
-                null -> typeOf(e, featureLevel)?.let { out += it.warnings(e, "elements[$i]") }
+                null -> typeOf(e, featureLevel)?.let { out += it.warnings(e, "elements[$i]", featureLevel) }
             }
         }
         val ids = c.elements.orEmpty().mapNotNull { it.str("id") }.toSet()
         val byId = shown(c, featureLevel).associateBy { it.str("id") }
+        val memberIds = shown(c, featureLevel)
+            .filter { typeOf(it, featureLevel) == WidgetStack }
+            .flatMap { WidgetStack.memberIds(it) }
+            .toSet()
         c.pages.forEachIndexed { j, p ->
             p.overrides?.forEach { (k, v) ->
-                if (k !in ids) out += "pages[$j].overrides: \"$k\" doesn't match any element, so it was ignored."
+                if (k in memberIds) out += "pages[$j].overrides: \"$k\" is a stack member, so its override was ignored."
+                else if (k !in ids) out += "pages[$j].overrides: \"$k\" doesn't match any element, so it was ignored."
                 else {
                     // #118: an override that changes colours gets the same contrast check as the element itself.
                     val e = byId[k] ?: return@forEach
