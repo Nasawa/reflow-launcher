@@ -62,7 +62,7 @@
       "$ref": "#/$defs/drawer"
     },
     "elements": {
-      "description": "Non-app elements (titleBar, card, appWidget): docs/design/title-bar.md, dynamic-widgets.md, native-widgets.md. An element whose type this launcher doesn't know, or whose requires is above its feature level, is skipped with a warning and kept in the file.",
+      "description": "Non-app elements (titleBar, card, appWidget, widgetStack): docs/design/title-bar.md, dynamic-widgets.md, native-widgets.md, widget-stacks.md. An element whose type this launcher doesn't know, or whose requires is above its feature level, is skipped with a warning and kept in the file. Top-level elements plus every stack member count toward the 32-element cap.",
       "type": "array",
       "maxItems": 32,
       "items": {
@@ -452,7 +452,7 @@
       }
     },
     "element": {
-      "description": "Common element fields, checked for every element (docs/design/title-bar.md §3, docs/research/widgets.md §5.1). An element is anchored (anchor) or grid-placed (page, x, y, w, h), never both; a grid-placed element reserves its cells even when this launcher skips it. No additionalProperties here: an unknown type accepts any other keys (skipped, kept verbatim); each known type's own definition is strict. Known types (feature level 7): titleBar (level 2), card (level 4), appWidget (level 5), M1 readout keys (FL_CARDS_READOUT, 6) and M2 fetch keys (FL_FETCH, 7); level 3 is retired and never used.",
+      "description": "Common element fields, checked for every element (docs/design/title-bar.md §3, docs/research/widgets.md §5.1). An element is anchored (anchor) or grid-placed (page, x, y, w, h), never both; a grid-placed element reserves its cells even when this launcher skips it. No additionalProperties here: an unknown type accepts any other keys (skipped, kept verbatim); each known type's own definition is strict. Known types (feature level 8): titleBar (level 2), card (level 4), appWidget (level 5), M1 readout keys (FL_CARDS_READOUT, 6), M2 fetch keys (FL_FETCH, 7), and widgetStack (FL_WIDGET_STACK, 8); level 3 is retired and never used.",
       "type": "object",
       "required": [
         "id",
@@ -576,7 +576,7 @@
                 "const": "titleBar"
               },
               "requires": {
-                "maximum": 7
+                "maximum": 8
               }
             }
           },
@@ -594,7 +594,7 @@
                 "const": "card"
               },
               "requires": {
-                "maximum": 7
+                "maximum": 8
               }
             }
           },
@@ -612,12 +612,30 @@
                 "const": "appWidget"
               },
               "requires": {
-                "maximum": 7
+                "maximum": 8
               }
             }
           },
           "then": {
             "$ref": "#/$defs/appWidget"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "widgetStack"
+              },
+              "requires": {
+                "maximum": 8
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/widgetStack"
           }
         }
       ]
@@ -1453,207 +1471,13 @@
           }
         },
         "capabilities": {
-          "type": "array",
-          "maxItems": 8,
-          "items": {
-            "type": "object",
-            "required": [
-              "kind"
-            ],
-            "oneOf": [
-              {
-                "properties": {
-                  "kind": {
-                    "const": "data.file"
-                  }
-                },
-                "additionalProperties": false
-              },
-              {
-                "properties": {
-                  "kind": {
-                    "const": "ui.reload"
-                  }
-                },
-                "additionalProperties": false
-              },
-              {
-                "properties": {
-                  "kind": {
-                    "const": "ui.openApp"
-                  },
-                  "packages": {
-                    "type": "array",
-                    "minItems": 1,
-                    "maxItems": 8,
-                    "uniqueItems": true,
-                    "items": {
-                      "$ref": "#/$defs/packageName"
-                    }
-                  }
-                },
-                "required": [
-                  "packages"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "properties": {
-                  "kind": {
-                    "const": "ui.openUrl"
-                  }
-                },
-                "additionalProperties": false
-              },
-              {
-                "properties": {
-                  "kind": {
-                    "const": "ui.openDrawer"
-                  }
-                },
-                "additionalProperties": false
-              },
-              {
-                "description": "Live data from the listed origins (feature level 7, FL_FETCH, #366). origins are scheme://host[:port] with no path or login; the phone canonicalises them (lowercase host, punycode, explicit default port). secrets are names only: the values stay on the phone. A fetch runtime arrives with RW-8.",
-                "properties": {
-                  "kind": {
-                    "const": "net.fetch"
-                  },
-                  "origins": {
-                    "type": "array",
-                    "minItems": 1,
-                    "maxItems": 8,
-                    "items": {
-                      "type": "string",
-                      "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/?#@\\\\]+/?$"
-                    }
-                  },
-                  "secrets": {
-                    "type": "array",
-                    "maxItems": 8,
-                    "uniqueItems": true,
-                    "items": {
-                      "type": "string",
-                      "pattern": "^[a-z][a-z0-9-]{0,31}$"
-                    }
-                  }
-                },
-                "required": [
-                  "kind",
-                  "origins"
-                ],
-                "additionalProperties": false
-              }
-            ]
-          }
+          "$ref": "#/$defs/cardCapabilities"
         },
         "data": {
-          "type": "object",
-          "properties": {
-            "staleAfter": {
-              "description": "ISO-8601 duration after which the card shows stale, e.g. PT30M.",
-              "type": "string",
-              "maxLength": 32,
-              "pattern": "^P(?=[0-9]|T[0-9])([0-9]+D)?(T(?=[0-9])([0-9]+H)?([0-9]+M)?([0-9]+S)?)?$"
-            },
-            "asOf": {
-              "description": "Path of an ISO-8601 timestamp used for as-of / {relative}. A leading data. is accepted. Default is the data file's root updatedAt, else the time a fetch finished.",
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 64
-            },
-            "sources": {
-              "description": "1-6 JSON URLs the card reads (feature level 7, FL_FETCH, #366). Each url is fixed text under one of the card's net.fetch origins; secrets go only in auth, and never in url or headers. A source that sets one header or query name twice, has more than 8 headers, a header value over 1024 UTF-8 bytes, a template in a header value, or a query name already in its url is skipped with a warning; the rest of the card loads.",
-              "type": "array",
-              "minItems": 1,
-              "maxItems": 6,
-              "items": {
-                "type": "object",
-                "required": [
-                  "name",
-                  "url"
-                ],
-                "properties": {
-                  "name": {
-                    "type": "string",
-                    "pattern": "^[a-z][a-z0-9]{0,15}$"
-                  },
-                  "url": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 2048,
-                    "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://"
-                  },
-                  "every": {
-                    "description": "ISO-8601 duration between fetches, e.g. PT5M.",
-                    "type": "string",
-                    "maxLength": 32,
-                    "pattern": "^P(?=[0-9]|T[0-9])([0-9]+D)?(T(?=[0-9])([0-9]+H)?([0-9]+M)?([0-9]+S)?)?$"
-                  },
-                  "auth": {
-                    "description": "Where each secret is injected at request time: bearer (Authorization: Bearer), a named header, or a named query parameter. Every secret must be listed in the net.fetch capability's secrets.",
-                    "type": "array",
-                    "maxItems": 4,
-                    "items": {
-                      "type": "object",
-                      "required": [
-                        "secret",
-                        "as"
-                      ],
-                      "properties": {
-                        "secret": {
-                          "type": "string",
-                          "pattern": "^[a-z][a-z0-9-]{0,31}$"
-                        },
-                        "as": {
-                          "enum": [
-                            "bearer",
-                            "header",
-                            "query"
-                          ]
-                        },
-                        "name": {
-                          "description": "Required for header and query, not allowed for bearer. A header name is not Host, Content-Length, Cookie, Cookie2, Origin, Connection, Keep-Alive, Proxy-*, TE, Trailer, Transfer-Encoding, Upgrade or Referer.",
-                          "type": "string",
-                          "maxLength": 40
-                        }
-                      },
-                      "additionalProperties": false
-                    }
-                  },
-                  "headers": {
-                    "description": "Fixed, non-secret request headers, e.g. Accept. Values are literal text.",
-                    "type": "object",
-                    "propertyNames": {
-                      "pattern": "^[A-Za-z][A-Za-z0-9-]{0,39}$"
-                    },
-                    "additionalProperties": {
-                      "type": "string"
-                    }
-                  }
-                },
-                "additionalProperties": false
-              }
-            }
-          },
-          "additionalProperties": false
+          "$ref": "#/$defs/cardData"
         },
         "layouts": {
-          "description": "1-3 layouts keyed by size \"WxH\" (lowercase x); the launcher picks the largest that fits.",
-          "type": "object",
-          "minProperties": 1,
-          "maxProperties": 3,
-          "propertyNames": {
-            "pattern": "^([1-9]|1[0-2])x([1-9]|1[0-2])$"
-          },
-          "additionalProperties": {
-            "type": "array",
-            "minItems": 1,
-            "maxItems": 12,
-            "items": {
-              "$ref": "#/$defs/cardNode"
-            }
-          }
+          "$ref": "#/$defs/cardLayouts"
         }
       },
       "patternProperties": {
@@ -1693,36 +1517,7 @@
         "w": {},
         "h": {},
         "content": {
-          "type": "object",
-          "required": [
-            "provider"
-          ],
-          "additionalProperties": false,
-          "properties": {
-            "provider": {
-              "type": "object",
-              "required": [
-                "package",
-                "class"
-              ],
-              "additionalProperties": false,
-              "properties": {
-                "package": {
-                  "$ref": "#/$defs/packageName"
-                },
-                "class": {
-                  "$ref": "#/$defs/className"
-                }
-              }
-            },
-            "profile": {
-              "$ref": "#/$defs/profile"
-            },
-            "label": {
-              "type": "string",
-              "maxLength": 40
-            }
-          }
+          "$ref": "#/$defs/appWidgetContent"
         }
       },
       "patternProperties": {
@@ -1928,6 +1723,490 @@
           }
         }
       ]
+    },
+    "appWidgetContent": {
+      "type": "object",
+      "required": [
+        "provider"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "type": "object",
+          "required": [
+            "package",
+            "class"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "package": {
+              "$ref": "#/$defs/packageName"
+            },
+            "class": {
+              "$ref": "#/$defs/className"
+            }
+          }
+        },
+        "profile": {
+          "$ref": "#/$defs/profile"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 40
+        }
+      }
+    },
+    "cardCapabilities": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "oneOf": [
+          {
+            "properties": {
+              "kind": {
+                "const": "data.file"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "ui.reload"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "ui.openApp"
+              },
+              "packages": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 8,
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/packageName"
+                }
+              }
+            },
+            "required": [
+              "packages"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "ui.openUrl"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "ui.openDrawer"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "description": "Live data from the listed origins (feature level 7, FL_FETCH, #366). origins are scheme://host[:port] with no path or login; the phone canonicalises them (lowercase host, punycode, explicit default port). secrets are names only: the values stay on the phone. A fetch runtime arrives with RW-8.",
+            "properties": {
+              "kind": {
+                "const": "net.fetch"
+              },
+              "origins": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 8,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/?#@\\\\]+/?$"
+                }
+              },
+              "secrets": {
+                "type": "array",
+                "maxItems": 8,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,31}$"
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "origins"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "cardData": {
+      "type": "object",
+      "properties": {
+        "staleAfter": {
+          "description": "ISO-8601 duration after which the card shows stale, e.g. PT30M.",
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^P(?=[0-9]|T[0-9])([0-9]+D)?(T(?=[0-9])([0-9]+H)?([0-9]+M)?([0-9]+S)?)?$"
+        },
+        "asOf": {
+          "description": "Path of an ISO-8601 timestamp used for as-of / {relative}. A leading data. is accepted. Default is the data file's root updatedAt, else the time a fetch finished.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "sources": {
+          "description": "1-6 JSON URLs the card reads (feature level 7, FL_FETCH, #366). Each url is fixed text under one of the card's net.fetch origins; secrets go only in auth, and never in url or headers. A source that sets one header or query name twice, has more than 8 headers, a header value over 1024 UTF-8 bytes, a template in a header value, or a query name already in its url is skipped with a warning; the rest of the card loads.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "url"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]{0,15}$"
+              },
+              "url": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048,
+                "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://"
+              },
+              "every": {
+                "description": "ISO-8601 duration between fetches, e.g. PT5M.",
+                "type": "string",
+                "maxLength": 32,
+                "pattern": "^P(?=[0-9]|T[0-9])([0-9]+D)?(T(?=[0-9])([0-9]+H)?([0-9]+M)?([0-9]+S)?)?$"
+              },
+              "auth": {
+                "description": "Where each secret is injected at request time: bearer (Authorization: Bearer), a named header, or a named query parameter. Every secret must be listed in the net.fetch capability's secrets.",
+                "type": "array",
+                "maxItems": 4,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "secret",
+                    "as"
+                  ],
+                  "properties": {
+                    "secret": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,31}$"
+                    },
+                    "as": {
+                      "enum": [
+                        "bearer",
+                        "header",
+                        "query"
+                      ]
+                    },
+                    "name": {
+                      "description": "Required for header and query, not allowed for bearer. A header name is not Host, Content-Length, Cookie, Cookie2, Origin, Connection, Keep-Alive, Proxy-*, TE, Trailer, Transfer-Encoding, Upgrade or Referer.",
+                      "type": "string",
+                      "maxLength": 40
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "headers": {
+                "description": "Fixed, non-secret request headers, e.g. Accept. Values are literal text.",
+                "type": "object",
+                "propertyNames": {
+                  "pattern": "^[A-Za-z][A-Za-z0-9-]{0,39}$"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "cardLayouts": {
+      "description": "1-3 layouts keyed by size \"WxH\" (lowercase x); the launcher picks the largest that fits.",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 3,
+      "propertyNames": {
+        "pattern": "^([1-9]|1[0-2])x([1-9]|1[0-2])$"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 12,
+        "items": {
+          "$ref": "#/$defs/cardNode"
+        }
+      }
+    },
+    "widgetStack": {
+      "description": "Widget stack (#474 S1, feature level 8; docs/design/widget-stacks.md §2). Grid-placed (page, x, y, w, h; never anchored), optional requires (>= 8) and enabled, and 1-8 appWidget or card members without placement keys. The stack plus each member count toward the 32-element cap.",
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "page",
+        "x",
+        "y",
+        "w",
+        "h",
+        "members"
+      ],
+      "properties": {
+        "id": {},
+        "type": {
+          "const": "widgetStack"
+        },
+        "requires": {
+          "type": "integer",
+          "minimum": 8
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "page": {},
+        "x": {},
+        "y": {},
+        "w": {},
+        "h": {},
+        "members": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/widgetStackMember"
+          }
+        }
+      },
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "widgetStackMember": {
+      "description": "One member of a widgetStack (docs/design/widget-stacks.md §2.1): an appWidget or card object without placement keys (page, x, y, w, h, anchor). A member with requires above 8 is skipped inside the stack and kept verbatim.",
+      "type": "object",
+      "required": [
+        "id",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "type": "string",
+          "pattern": "^[a-zA-Z][a-zA-Z0-9]{0,31}$"
+        },
+        "requires": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "page"
+            ]
+          },
+          {
+            "required": [
+              "x"
+            ]
+          },
+          {
+            "required": [
+              "y"
+            ]
+          },
+          {
+            "required": [
+              "w"
+            ]
+          },
+          {
+            "required": [
+              "h"
+            ]
+          },
+          {
+            "required": [
+              "anchor"
+            ]
+          }
+        ]
+      },
+      "if": {
+        "required": [
+          "requires"
+        ],
+        "properties": {
+          "requires": {
+            "minimum": 9
+          }
+        }
+      },
+      "then": {},
+      "else": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/widgetStackAppWidgetMember"
+          },
+          {
+            "$ref": "#/$defs/widgetStackCardMember"
+          }
+        ]
+      }
+    },
+    "widgetStackAppWidgetMember": {
+      "description": "An appWidget member inside a widgetStack (no placement keys; requires optional, >= 5 when set).",
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "content"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "const": "appWidget"
+        },
+        "requires": {
+          "type": "integer",
+          "minimum": 5
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "content": {
+          "$ref": "#/$defs/appWidgetContent"
+        }
+      },
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
+    "widgetStackCardMember": {
+      "description": "A card member inside a widgetStack (no placement keys; requires optional, >= 4 when set).",
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "layouts"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "const": "card"
+        },
+        "requires": {
+          "type": "integer",
+          "minimum": 4
+        },
+        "minSpan": {
+          "type": "object",
+          "required": [
+            "w",
+            "h"
+          ],
+          "properties": {
+            "w": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 12
+            },
+            "h": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 12
+            }
+          },
+          "additionalProperties": false
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "author": {
+          "description": "Who wrote it, quoted in the consent UI; never trusted. Omitted = hidden.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "source": {
+          "description": "The card's own site (Q-D5): taps to it open without asking; any other host asks on every tap. Part of the consent fingerprint; not a fetch origin.",
+          "type": "string",
+          "maxLength": 261,
+          "pattern": "^(https?://)?[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
+        },
+        "surface": {
+          "$ref": "#/$defs/cardSurface"
+        },
+        "header": {
+          "type": "boolean"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/cardLayer"
+          },
+          "minContains": 0,
+          "maxContains": 1,
+          "contains": {
+            "properties": {
+              "kind": {
+                "const": "content"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          }
+        },
+        "capabilities": {
+          "$ref": "#/$defs/cardCapabilities"
+        },
+        "data": {
+          "$ref": "#/$defs/cardData"
+        },
+        "layouts": {
+          "$ref": "#/$defs/cardLayouts"
+        }
+      },
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
     }
   }
 }

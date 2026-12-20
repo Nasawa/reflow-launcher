@@ -30,6 +30,7 @@ object AgentDocs {
         "c6cc66359cdd7c41150ea53a713d3c55d97ade81ee53a3dc454a2129c8e29ceb",   // #365 follow-up: cards only show in debug builds for now
         "a68963ad4c7c4a632cd1a28380ea4e6a9a81bf7a03a3d2a33a69bd3a3fb4eb94",   // #378 RW-13: cards show in release builds; create the root elements array if missing
         "c57c542d65a484e69fcff76e290aa13c1e0575e6c362ad49a50790bfc35b4f63",   // #370 level 7: net.fetch, data.sources, auth, limits, trusted https and the import file are explained (the template no longer says it can't fetch)
+        "3b3e2b8dd11c495a3f7f4f8018ae774d918bf49dbb3f6896c40fce14b0c422b1",   // #474 S1: element & widgetStack member limits
     )
 
     enum class Outcome { WROTE, UPDATED, UP_TO_DATE, USER_CHANGED, USER_DELETED, OFF, FAILED }

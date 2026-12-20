@@ -751,7 +751,7 @@
     "note": "#79"
   },
   {
-    "file": "valid/titlebar-requires-8.json",
+    "file": "valid/titlebar-requires-9.json",
     "expect": "valid with a warning: requires above the feature level skips the bar (kept verbatim, unknown keys allowed)",
     "layer": "both",
     "ref": "title-bar.md §6",
@@ -1431,5 +1431,91 @@
     "layer": "kotlin",
     "ref": "reflow-widgets.md §5",
     "note": "#366"
+  },
+  {
+    "file": "valid/widgetstack-mixed.json",
+    "expect": "valid: mixed appWidget + card stack (WS-1)",
+    "layer": "both",
+    "ref": "widget-stacks.md §2",
+    "note": "#474"
+  },
+  {
+    "file": "valid/widgetstack-single-member.json",
+    "expect": "valid: 1-member widget stack (WS-6)",
+    "layer": "both",
+    "ref": "widget-stacks.md §2",
+    "note": "#474"
+  },
+  {
+    "file": "valid/widgetstack-key-order.json",
+    "expect": "valid: out-of-order keys, optional requires omitted, canonicalised on write",
+    "layer": "both",
+    "ref": "widget-stacks.md §2",
+    "note": "#474"
+  },
+  {
+    "file": "valid/widgetstack-member-requires-9.json",
+    "expect": "valid with a warning: member requires above level 8 is skipped inside the stack and kept verbatim",
+    "layer": "both",
+    "ref": "widget-stacks.md §2.1",
+    "note": "#474"
+  },
+  {
+    "file": "valid/widgetstack-member-override.json",
+    "expect": "valid with a warning: page override naming a stack member id is ignored",
+    "layer": "both",
+    "ref": "widget-stacks.md §2.3",
+    "note": "#474"
+  },
+  {
+    "file": "invalid/widgetstack-empty-members.json",
+    "expect": "invalid, B2: empty members array (WS-2)",
+    "layer": "both",
+    "ref": "widget-stacks.md §2.2",
+    "note": "#474"
+  },
+  {
+    "file": "invalid/widgetstack-9-members.json",
+    "expect": "invalid, B2: 9 members exceeds max 8 (WS-2)",
+    "layer": "both",
+    "ref": "widget-stacks.md §2.2",
+    "note": "#474"
+  },
+  {
+    "file": "invalid/widgetstack-nested.json",
+    "expect": "invalid, B2: nested widgetStack member (WS-2)",
+    "layer": "both",
+    "ref": "widget-stacks.md §2.2",
+    "note": "#474"
+  },
+  {
+    "file": "invalid/widgetstack-bad-member-type.json",
+    "expect": "invalid, B2: non-appWidget/card member type (WS-2)",
+    "layer": "both",
+    "ref": "widget-stacks.md §2.2",
+    "note": "#474"
+  },
+  {
+    "file": "invalid/widgetstack-member-placement.json",
+    "expect": "invalid, B2: placement keys on a stack member (WS-2)",
+    "layer": "both",
+    "ref": "widget-stacks.md §2.2",
+    "note": "#474"
+  },
+  {
+    "file": "invalid/widgetstack-duplicate-id.json",
+    "expect": "invalid, B2: duplicate id between a stack member and a top-level element (WS-3)",
+    "layer": "kotlin-only",
+    "ref": "widget-stacks.md §2.2",
+    "note": "#474",
+    "kotlinOnly": "duplicate-ids"
+  },
+  {
+    "file": "invalid/widgetstack-over-32.json",
+    "expect": "invalid, B2: 30 top-level elements plus a stack of 3 members exceeds 32 cap (WS-4)",
+    "layer": "kotlin-only",
+    "ref": "widget-stacks.md §2.2",
+    "note": "#474",
+    "kotlinOnly": "element-total"
   }
 ]

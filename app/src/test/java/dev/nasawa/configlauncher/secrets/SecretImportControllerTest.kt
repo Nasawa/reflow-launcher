@@ -235,7 +235,7 @@ class SecretImportControllerTest {
     @Test fun theImporterIsInertBelowLevelSeven() {
         file("ha" to marker); folder.deleteFails = false
         val off = SecretImportController({ folder }, store, { changes++ }, featureLevel = dev.nasawa.configlauncher.config.Elements.FL_CARDS_READOUT)   // below FL_FETCH
-        assertEquals(dev.nasawa.configlauncher.config.Elements.FL_FETCH, dev.nasawa.configlauncher.config.Elements.FEATURE_LEVEL)   // the shipped level since #370
+        assertTrue(dev.nasawa.configlauncher.config.Elements.FEATURE_LEVEL >= dev.nasawa.configlauncher.config.Elements.FL_FETCH)   // shipped level >= FL_FETCH since #370
         off.check(); off.importAndDelete(); off.deleteOnly(); off.deleteUnreadable(); off.notNow()
         assertEquals(0, folder.reads)                                              // never opened the file
         assertEquals(0, folder.deletes)                                            // never deleted it

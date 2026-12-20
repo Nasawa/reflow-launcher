@@ -183,7 +183,7 @@ add(V,'titlebar-shorthands.json',m(els(_tb(content={'slots':{'start':'pageTitle'
 add(V,'titlebar-low-contrast.json',m(els(_tb(style={'color':'dark','backdrop':'scrim'}))),'valid with a contrast warning (dark text on the scrim)','both','ux.md §15.1','#79')
 add(V,'override-low-contrast.json',m(lambda c:(els(_tb(style={'color':'light','backdrop':'scrim'}))(c),
     c['pages'][0].__setitem__('overrides',{'t-main':{'style':{'color':'dark'}}}))),'valid with a contrast warning: a page override darkens the text on the scrim','both','#118','#79')
-add(V,'titlebar-requires-8.json',m(els(_tb(requires=8, future={'a':1}))),'valid with a warning: requires above the feature level skips the bar (kept verbatim, unknown keys allowed)','both','title-bar.md §6','#79')
+add(V,'titlebar-requires-9.json',m(els(_tb(requires=9, future={'a':1}))),'valid with a warning: requires above the feature level skips the bar (kept verbatim, unknown keys allowed)','both','title-bar.md §6','#79')
 add(I,'token-unknown.json',m(els(_slot('{wether}'))),'invalid, B2: unknown token','kotlin','ux.md §15.1','#79')
 add(I,'token-letter.json',m(els(_slot('{time:HH:mm:ss}'))),'invalid, B2: seconds are not allowed','kotlin','ux.md §15.1','#79')
 add(I,'token-run.json',m(els(_slot('{date:MMMMMM}'))),'invalid, B2: too many pattern letters in a row','kotlin','title-bar.md §5','#79')
@@ -376,7 +376,39 @@ addf(FI,'card-fetch-auth-5.json',m(els(_fetch([{'name':'usage','url':'https://ha
 addf(FI,'card-fetch-origins-9.json',m(els(_fetch([{'name':'usage','url':'https://o0.example.com/x'}],origins=tuple('https://o%d.example.com'%i for i in range(9)),secrets=None))),'invalid, B2: at most 8 origins','kotlin','reflow-widgets.md §5','#366')
 addf(FI,'card-fetch-secrets-9.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','auth':[{'secret':'s-0','as':'bearer'}]}],secrets=tuple('s-%d'%i for i in range(9))))),'invalid, B2: at most 8 secret names','kotlin','reflow-widgets.md §5','#366')
 addf(FI,'card-fetch-reject-and-skip.json',m(els(_fetch([{'name':'usage','url':'https://ha.example.com/x','auth':[{'secret':'ha','as':'bearer'}],'headers':{**{'X-H%d'%i:'v' for i in range(9)},'X-T':'{data:x}'}}],secrets=('other',)))),'invalid, B2: a reject-class fault (secret not listed) beats a skip-class fault (ninth header, template)','kotlin','reflow-widgets.md §5','#366')
-RULES={'number-too-large.json':'number-range','token-unknown.json':'template-grammar','token-letter.json':'template-grammar','token-run.json':'template-grammar','token-unclosed.json':'template-grammar','token-stray.json':'template-grammar','token-pattern-long.json':'template-grammar','token-pattern-on-page.json':'template-grammar','tokens-many.json':'template-grammar','override-bad-template.json':'template-grammar','titlebar-twice.json':'single-title-bar','duplicate-id.json':'duplicate-ids','overlapping-cells.json':'overlapping-cells','cell-outside-grid.json':'cell-outside-grid','2016-items.json':'item-total','duplicate-key.json':'duplicate-keys','depth-17.json':'parser-depth','deep-nesting.json':'parser-depth','size-just-over-2mib.json':'byte-cap','nul-in-label.json':'nul-or-encoding','invalid-utf8.json':'nul-or-encoding','lone-surrogate.json':'nul-or-encoding','utf16.json':'nul-or-encoding','element-overlaps-item.json':'overlapping-cells','element-overlaps-element.json':'overlapping-cells','element-outside-grid.json':'cell-outside-grid','element-duplicate-id.json':'duplicate-ids','card-tap-undeclared.json':'card-capability-ref','card-opendrawer-undeclared.json':'card-capability-ref','card-readout-requires-4.json':'card-readout','card-thresholds-from.json':'card-readout','appwidget-overlap.json':'overlapping-cells','appwidget-outside-grid.json':'cell-outside-grid'}
+
+# #474 S1: widgetStack at FL_WIDGET_STACK (8), docs/design/widget-stacks.md §2.
+def _ws_aw(id='m-weather', **kw):
+    d={'id':id,'type':'appWidget','content':{'provider':{'package':'com.example.weather','class':'.WeatherWidget'}}}
+    d.update(kw); return d
+def _ws_card(id='m-status', **kw):
+    d={'id':id,'type':'card','title':'Status','layouts':{'4x2':[{'type':'metric','label':'Monitors','value':'{data:monitors.summary}'}]}}
+    d.update(kw); return d
+def _ws(members, id='stack-glance', requires=8, x=0, y=2, w=4, h=2, **kw):
+    d={'id':id,'type':'widgetStack','page':'home','x':x,'y':y,'w':w,'h':h,'members':members}
+    if requires is not None: d['requires']=requires
+    d.update(kw); return d
+add(V,'widgetstack-mixed.json',m(els(_ws([_ws_aw(),_ws_card(requires=6)]))),'valid: mixed appWidget + card stack (WS-1)','both','widget-stacks.md §2','#474')
+add(V,'widgetstack-single-member.json',m(els(_ws([_ws_aw()]))),'valid: 1-member widget stack (WS-6)','both','widget-stacks.md §2','#474')
+add(V,'widgetstack-key-order.json',m(els({'members':[{'content':{'label':'Forecast','provider':{'class':'.WeatherWidget','package':'com.example.weather'}},'type':'appWidget','id':'m-weather'}],'x-note':'reordered','h':2,'w':4,'y':2,'x':0,'page':'home','type':'widgetStack','id':'stack-order'})),'valid: out-of-order keys, optional requires omitted, canonicalised on write','both','widget-stacks.md §2','#474')
+add(V,'widgetstack-member-requires-9.json',m(els(_ws([_ws_aw(),{'id':'m-future','type':'futureWidget','requires':9,'extra':True}]))),'valid with a warning: member requires above level 8 is skipped inside the stack and kept verbatim','both','widget-stacks.md §2.1','#474')
+def _ws_member_ov(c):
+    els(_ws([_ws_aw(),_ws_card()]))(c)
+    c['pages'][0]['overrides']={'m-weather':{'enabled':False}}
+add(V,'widgetstack-member-override.json',m(_ws_member_ov),'valid with a warning: page override naming a stack member id is ignored','both','widget-stacks.md §2.3','#474')
+add(I,'widgetstack-empty-members.json',m(els(_ws([]))),'invalid, B2: empty members array (WS-2)','both','widget-stacks.md §2.2','#474')
+add(I,'widgetstack-9-members.json',m(els(_ws([_ws_aw(id=f'm-w{i}') for i in range(9)]))),'invalid, B2: 9 members exceeds max 8 (WS-2)','both','widget-stacks.md §2.2','#474')
+add(I,'widgetstack-nested.json',m(els(_ws([_ws([_ws_aw(id='m-inner')],id='stack-inner',requires=None)]))),'invalid, B2: nested widgetStack member (WS-2)','both','widget-stacks.md §2.2','#474')
+add(I,'widgetstack-bad-member-type.json',m(els(_ws([{'id':'m-app','type':'app','package':'com.example.app'}]))),'invalid, B2: non-appWidget/card member type (WS-2)','both','widget-stacks.md §2.2','#474')
+add(I,'widgetstack-member-placement.json',m(els(_ws([_ws_aw(page='home',x=0,y=2,w=4,h=2)]))),'invalid, B2: placement keys on a stack member (WS-2)','both','widget-stacks.md §2.2','#474')
+add(I,'widgetstack-duplicate-id.json',m(els(_aw(id='dup-widget',x=0,y=4,w=2,h=1),_ws([_ws_aw(id='dup-widget')]))),'invalid, B2: duplicate id between a stack member and a top-level element (WS-3)','kotlin','widget-stacks.md §2.2','#474')
+def _ws_over_32(c):
+    c['grid']={'columns':12,'rows':12}
+    top=[_aw(id=f'w-{i}',x=i%12,y=2+(i//12),w=1,h=1) for i in range(30)]
+    top.append(_ws([_ws_aw(id=f'm-{i}') for i in range(3)],id='stack-cap',x=0,y=10,w=4,h=2))
+    c['elements']=top
+add(I,'widgetstack-over-32.json',m(_ws_over_32),'invalid, B2: 30 top-level elements plus a stack of 3 members exceeds 32 cap (WS-4)','kotlin','widget-stacks.md §2.2','#474')
+RULES={'number-too-large.json':'number-range','widgetstack-duplicate-id.json':'duplicate-ids','widgetstack-over-32.json':'element-total','token-unknown.json':'template-grammar','token-letter.json':'template-grammar','token-run.json':'template-grammar','token-unclosed.json':'template-grammar','token-stray.json':'template-grammar','token-pattern-long.json':'template-grammar','token-pattern-on-page.json':'template-grammar','tokens-many.json':'template-grammar','override-bad-template.json':'template-grammar','titlebar-twice.json':'single-title-bar','duplicate-id.json':'duplicate-ids','overlapping-cells.json':'overlapping-cells','cell-outside-grid.json':'cell-outside-grid','2016-items.json':'item-total','duplicate-key.json':'duplicate-keys','depth-17.json':'parser-depth','deep-nesting.json':'parser-depth','size-just-over-2mib.json':'byte-cap','nul-in-label.json':'nul-or-encoding','invalid-utf8.json':'nul-or-encoding','lone-surrogate.json':'nul-or-encoding','utf16.json':'nul-or-encoding','element-overlaps-item.json':'overlapping-cells','element-overlaps-element.json':'overlapping-cells','element-outside-grid.json':'cell-outside-grid','element-duplicate-id.json':'duplicate-ids','card-tap-undeclared.json':'card-capability-ref','card-opendrawer-undeclared.json':'card-capability-ref','card-readout-requires-4.json':'card-readout','card-thresholds-from.json':'card-readout','appwidget-overlap.json':'overlapping-cells','appwidget-outside-grid.json':'cell-outside-grid'}
 for e in man:
     r=RULES.get(e['file'].split('/')[1])
     if r: e['kotlinOnly']=r; e['layer']='kotlin-only'

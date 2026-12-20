@@ -36,10 +36,12 @@ PKG = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$")
 CLS = re.compile(r"^[A-Za-z0-9_.$]+$")
 CATEGORIES = {"game", "audio", "video", "image", "social", "news", "maps", "productivity", "accessibility", "undefined"}
 MAX_ELEMENTS = 32
+MAX_STACK_MEMBERS = 8
 MAX_OVERRIDES = 32
 FL_CARDS_READOUT = 6       # Elements.kt: M1 readout keys on card (#360 RW-1)
 FL_FETCH = 7               # Elements.kt: M2 keys on card: net.fetch, data.sources, auth, headers (#366 RW-7 schema step)
-FEATURE_LEVEL = FL_FETCH  # advertised level (#370: fetch can run); tests may pass another to skip/warnings/validate
+FL_WIDGET_STACK = 8        # Elements.kt: widgetStack element (#474 S1)
+FEATURE_LEVEL = FL_WIDGET_STACK  # advertised level (#474 S1); tests may pass another to skip/warnings/validate
 ELEMENT_TYPES = {}         # known element types, name -> class (Elements.types); filled below the classes
 PLACEMENT = ("page", "x", "y", "w", "h")
 TYPE = re.compile(r"^[a-zA-Z][a-zA-Z0-9]{0,31}$")
@@ -285,7 +287,7 @@ def _cps(s):
 class Run:
     def __init__(self, feature_level=None):
         self.feature_level = FEATURE_LEVEL if feature_level is None else feature_level
-        self.errors, self.ids, self.items, self.columns, self.rows = [], {}, 0, 4, 5
+        self.errors, self.ids, self.items, self.element_count, self.columns, self.rows = [], {}, 0, 0, 4, 5
         self.page_cells = {}   # page id -> {(x, y): path}, for grid-placed elements (#79 Stage 1)
         self.singles = {}      # type -> path of the first shown element (one titleBar per file)
         self.shown_ids = {}    # element id -> type, for shown elements
@@ -373,8 +375,16 @@ class Run:
             self.item(it, f"dock[{i}]", "dock")
         if "drawer" in o:
             self.drawer(o["drawer"])
-        for i, e in enumerate(self.arr(o, "elements", "", mx=MAX_ELEMENTS) or []):
-            self.element(e, f"elements[{i}]")
+        els = self.arr(o, "elements", "")
+        if els is not None:
+            self.element_count += len(els)
+            for i, e in enumerate(els):
+                self.element(e, f"elements[{i}]")
+            if self.element_count > MAX_ELEMENTS:
+                if self.element_count > len(els):
+                    self.err("elements", f"has {self.element_count} entries (counting stack members), at most {MAX_ELEMENTS} allowed")
+                else:
+                    self.err("elements", f"has {self.element_count} entries, at most {MAX_ELEMENTS} allowed")
         for k, vp, vo in self.override_entries:
             if k in self.shown_ids:
                 ELEMENT_TYPES[self.shown_ids[k]].override(self, vo, vp)
@@ -1768,7 +1778,18 @@ class Card:
 
     @staticmethod
     def validate(r, o, path):
-        r.keys(o, path, set(Card.KEYS), ["requires", "page", "layouts"])
+        Card._validate_body(r, o, path, is_member=False)
+
+    @staticmethod
+    def validate_member(r, o, path):
+        Card._validate_body(r, o, path, is_member=True)
+
+    @staticmethod
+    def _validate_body(r, o, path, is_member):
+        checked = {k: v for k, v in o.items() if k not in WidgetStack.MEMBER_PLACEMENT_KEYS} if is_member else o
+        allowed = (set(Card.KEYS) - set(PLACEMENT)) if is_member else set(Card.KEYS)
+        required = ["layouts"] if is_member else ["requires", "page", "layouts"]
+        r.keys(checked, path, allowed, required)
         q = o.get("requires")
         if isinstance(q, Num) and q.is_int() and int(q) < Card.MIN_REQUIRES:
             r.err(f"{path}.requires", f"a card needs feature level {Card.MIN_REQUIRES} or higher")
@@ -2396,7 +2417,7 @@ class Card:
         return Card.load_warnings(o, path, files=None)
 
     @staticmethod
-    def load_warnings(o, path, files=None):
+    def load_warnings(o, path, files=None, w_override=None, h_override=None):
         out = []
         header_false = o.get("header") is False
         if header_false and (Card.has_open_url(o) or Card.has_net_fetch(o)):
@@ -2404,12 +2425,15 @@ class Card:
         if header_false and o.get("surface") == "none":
             out.append(f'{path}.surface: "none" can\'t be used with header: false, so the default card surface was used.')
         # ux.md §17.9: `none` needs the full header row, and a 1-row card has no room for it.
-        if not header_false and o.get("surface") == "none" and Card._int_of(o, "h") == 1:
+        eff_h = h_override if h_override is not None else Card._int_of(o, "h")
+        if not header_false and o.get("surface") == "none" and eff_h == 1:
             out.append(f'{path}.surface: "none" needs room for the header row, so the default card surface was used.')
         # ux.md §17.10: a span under the declared minimum still renders, at its own span, with the §16.5 cue.
         ms = o.get("minSpan")
         if isinstance(ms, dict):
-            mw, mh, w, h = (Card._int_of(ms, "w"), Card._int_of(ms, "h"), Card._int_of(o, "w"), Card._int_of(o, "h"))
+            mw, mh = Card._int_of(ms, "w"), Card._int_of(ms, "h")
+            w = w_override if w_override is not None else Card._int_of(o, "w")
+            h = h_override if h_override is not None else Card._int_of(o, "h")
             if None not in (mw, mh, w, h) and (w < mw or h < mh):
                 out.append(f"{path}: span {w}\u00d7{h} is below this widget's minimum {mw}\u00d7{mh}. Shown at {w}\u00d7{h} anyway.")
         arr = o.get("layers")
@@ -2700,9 +2724,20 @@ class AppWidget:
 
     @staticmethod
     def validate(r, o, path):
+        AppWidget._validate_body(r, o, path, is_member=False)
+
+    @staticmethod
+    def validate_member(r, o, path):
+        AppWidget._validate_body(r, o, path, is_member=True)
+
+    @staticmethod
+    def _validate_body(r, o, path, is_member):
         if "style" in o:
             r.err(path, AppWidget.style_message(o.get("id")))
-        r.keys({k: v for k, v in o.items() if k != "style"}, path, set(AppWidget.KEYS), ["requires", "page", "content"])
+        stripped = (WidgetStack.MEMBER_PLACEMENT_KEYS | {"style"}) if is_member else {"style"}
+        allowed = (set(AppWidget.KEYS) - set(PLACEMENT)) if is_member else set(AppWidget.KEYS)
+        required = ["content"] if is_member else ["requires", "page", "content"]
+        r.keys({k: v for k, v in o.items() if k not in stripped}, path, allowed, required)
         q = o.get("requires")
         if isinstance(q, Num) and q.is_int() and int(q) < AppWidget.MIN_REQUIRES:
             r.err(f"{path}.requires", f"an appWidget needs feature level {AppWidget.MIN_REQUIRES} or higher")
@@ -2752,6 +2787,132 @@ class AppWidget:
 ELEMENT_TYPES["appWidget"] = AppWidget
 
 
+class WidgetStack:
+    """#474 S1: the widgetStack element (feature level 8), docs/design/widget-stacks.md §2."""
+    SINGLE = False
+    LEVEL = FL_WIDGET_STACK
+    KEYS = ("id", "type", "requires", "enabled", "page", "x", "y", "w", "h", "members")
+    MEMBER_PLACEMENT_KEYS = set(PLACEMENT) | {"anchor"}
+    MIN_REQUIRES = FL_WIDGET_STACK
+
+    @staticmethod
+    def validate(r, o, path):
+        r.keys(o, path, set(WidgetStack.KEYS), ["page"])
+        q = o.get("requires")
+        if isinstance(q, Num) and q.is_int() and int(q) < WidgetStack.MIN_REQUIRES:
+            r.err(f"{path}.requires", f"a widgetStack needs feature level {WidgetStack.MIN_REQUIRES} or higher")
+        r.bool(o, "enabled", path)
+        members = o.get("members")
+        if not isinstance(members, list) or len(members) == 0:
+            r.err(f"{path}.members", "a widget stack needs at least one member.")
+            return
+        if len(members) > MAX_STACK_MEMBERS:
+            r.err(f"{path}.members", f"at most {MAX_STACK_MEMBERS} members in a stack.")
+        r.element_count += len(members)
+        for j, m in enumerate(members):
+            WidgetStack._validate_member(r, m, f"{path}.members[{j}]")
+
+    @staticmethod
+    def _validate_member(r, e, path):
+        o = r.obj(e, path)
+        if o is None:
+            return
+        for k in ("id", "type"):
+            if k not in o:
+                r.err(path, f'missing required "{k}"')
+        if "id" in o:
+            r.id(o, path)
+        t = r.str(o, "type", path, rx=TYPE)
+        r.int(o, "requires", path, 1)
+        if any(k in o for k in WidgetStack.MEMBER_PLACEMENT_KEYS):
+            r.err(path, "a stack member has no placement; the stack sets the size.")
+        req = _requires(o)
+        if req is not None and req > r.feature_level:
+            return
+        if t is None:
+            return
+        if t == "widgetStack":
+            r.err(path, "stacks can't be nested.")
+            return
+        if t not in ("appWidget", "card"):
+            r.err(path, "a stack holds appWidget and card members only.")
+            return
+        if skip(o, r.feature_level) is not None:
+            return
+        if t == "appWidget":
+            AppWidget.validate_member(r, o, path)
+        elif t == "card":
+            Card.validate_member(r, o, path)
+
+    @staticmethod
+    def override(r, o, path):
+        pass
+
+    @staticmethod
+    def override_warnings(base, ov, path):
+        return []
+
+    @staticmethod
+    def member_ids(o):
+        members = o.get("members")
+        if not isinstance(members, list):
+            return []
+        return [m["id"] for m in members if isinstance(m, dict) and _is_str(m.get("id"))]
+
+    @staticmethod
+    def warnings(o, path, feature_level=None):
+        if feature_level is None:
+            feature_level = FEATURE_LEVEL
+        members = o.get("members")
+        if not isinstance(members, list):
+            return []
+        stack_w = Card._int_of(o, "w")
+        stack_h = Card._int_of(o, "h")
+        out = []
+        for j, m in enumerate(members):
+            if not isinstance(m, dict):
+                continue
+            mp = f"{path}.members[{j}]"
+            s = skip(m, feature_level)
+            if s and s[0] == "level":
+                out.append(f"{mp} needs feature level {s[1]}, but this Reflow Launcher supports up to {feature_level}, "
+                           "so it was skipped. It stays in the file. Update the app to show it.")
+            elif s and s[0] == "kind":
+                out.append(f'{mp}: capability kind "{s[1]}" isn\'t supported by this Reflow Launcher, so the widget was skipped. '
+                           "It stays in the file. Update the app, or check the kind for a typo.")
+            elif s:
+                out.append(f'{mp}: type "{s[1]}" isn\'t supported by this Reflow Launcher, so it was skipped. It stays in the file.')
+            elif m.get("type") == "card":
+                out.extend(Card.load_warnings(m, mp, files=None, w_override=stack_w, h_override=stack_h))
+            elif m.get("type") == "appWidget":
+                out.extend(AppWidget.warnings(m, mp))
+        return out
+
+    @staticmethod
+    def canonical(o, feature_level=None):
+        if feature_level is None:
+            feature_level = FEATURE_LEVEL
+        out = {}
+        for k in WidgetStack.KEYS:
+            if k not in o:
+                continue
+            v = o[k]
+            if k == "members" and isinstance(v, list):
+                out[k] = [
+                    ELEMENT_TYPES[m["type"]].canonical(m)
+                    if isinstance(m, dict) and skip(m, feature_level) is None and m.get("type") in ELEMENT_TYPES
+                    else m
+                    for m in v
+                ]
+            else:
+                out[k] = v
+        out.update(_x(o))
+        return out
+
+
+ELEMENT_TYPES["widgetStack"] = WidgetStack
+
+
 def _requires(o):
     v = o.get("requires")
     return int(v) if isinstance(v, Num) and v.is_int() else None
@@ -2767,7 +2928,7 @@ def skip(o, feature_level=None):
     t = o.get("type")
     if not _is_str(t):
         return None
-    if t not in ELEMENT_TYPES:
+    if t not in ELEMENT_TYPES or ELEMENT_TYPES[t].LEVEL > feature_level:
         return ("type", t)
     k = getattr(ELEMENT_TYPES[t], "unknown_capability", lambda o: None)(o)
     return ("kind", k) if k is not None else None
@@ -2788,13 +2949,18 @@ def warnings(tree, feature_level=None):
                        "It stays in the file. Update the app, or check the kind for a typo.")
         elif s:
             out.append(f'elements[{i}]: type "{s[1]}" isn\'t supported by this Reflow Launcher, so it was skipped. It stays in the file.')
+        elif e.get("type") == "widgetStack":
+            out.extend(WidgetStack.warnings(e, f"elements[{i}]", feature_level))
         elif e.get("type") in ELEMENT_TYPES:
             out.extend(ELEMENT_TYPES[e["type"]].warnings(e, f"elements[{i}]"))
     ids = {e["id"] for e in els if _is_str(e.get("id"))}
     by_id = {e["id"]: e for e in els if isinstance(e, dict) and not skip(e, feature_level) and _is_str(e.get("id"))}
+    member_ids = {mid for e in by_id.values() if e.get("type") == "widgetStack" for mid in WidgetStack.member_ids(e)}
     for j, p in enumerate(tree["pages"]):
         for k, v in (p.get("overrides") or {}).items():
-            if k not in ids:
+            if k in member_ids:
+                out.append(f'pages[{j}].overrides: "{k}" is a stack member, so its override was ignored.')
+            elif k not in ids:
                 out.append(f'pages[{j}].overrides: "{k}" doesn\'t match any element, so it was ignored.')
             elif k in by_id and isinstance(v, dict) and by_id[k].get("type") in ELEMENT_TYPES:
                 # #118: an override that changes colours gets the same contrast check as the element itself.
@@ -2836,6 +3002,17 @@ def ci_errors(tree, feature_level=None):
         elif s is None and e.get("type") == "card":
             # Skip-class source faults: the phone warns and drops the source; CI fails with the same sentence.
             out.extend(Card.source_warnings(e, f"elements[{i}]"))
+        elif s is None and e.get("type") == "widgetStack":
+            for mj, m in enumerate(e.get("members") or []):
+                if not isinstance(m, dict):
+                    continue
+                ms = skip(m, feature_level)
+                if ms and ms[0] == "kind":
+                    cj = next(cj for cj, c in enumerate(m["capabilities"]) if isinstance(c, dict) and c.get("kind") == ms[1])
+                    out.append(f'elements[{i}].members[{mj}].capabilities[{cj}].kind: unknown capability "{ms[1]}". '
+                               "Use " + ", ".join(Card.KINDS) + ".")
+                elif ms is None and m.get("type") == "card":
+                    out.extend(Card.source_warnings(m, f"elements[{i}].members[{mj}]"))
     return out
 
 
@@ -2990,7 +3167,7 @@ def _rule(r):
     return out
 
 
-def canonical(tree):
+def canonical(tree, feature_level=None):
     """Valid tree -> canonical text, as the phone writes it."""
     out = {}
     if "$schema" in tree:
@@ -3024,8 +3201,12 @@ def canonical(tree):
         out["drawer"] = do
     if "elements" in tree:
         # File order; a shown title bar in canonical key order, anything skipped verbatim (#79).
-        out["elements"] = [ELEMENT_TYPES[e["type"]].canonical(e) if skip(e) is None and e.get("type") in ELEMENT_TYPES else e
-                           for e in tree["elements"]]
+        fl = FEATURE_LEVEL if feature_level is None else feature_level
+        out["elements"] = [
+            WidgetStack.canonical(e, fl) if skip(e, fl) is None and e.get("type") == "widgetStack"
+            else (ELEMENT_TYPES[e["type"]].canonical(e) if skip(e, fl) is None and e.get("type") in ELEMENT_TYPES else e)
+            for e in tree["elements"]
+        ]
     out.update(_x(tree))
     return dump(out) + "\n"
 

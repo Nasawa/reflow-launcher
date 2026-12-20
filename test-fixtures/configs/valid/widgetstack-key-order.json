@@ -76,18 +76,27 @@
   },
   "elements": [
     {
-      "id": "t-main",
-      "type": "titleBar",
-      "anchor": "top",
-      "content": {
-        "slots": {
-          "center": "{page}"
+      "members": [
+        {
+          "content": {
+            "label": "Forecast",
+            "provider": {
+              "class": ".WeatherWidget",
+              "package": "com.example.weather"
+            }
+          },
+          "type": "appWidget",
+          "id": "m-weather"
         }
-      },
-      "requires": 8,
-      "future": {
-        "a": 1
-      }
+      ],
+      "x-note": "reordered",
+      "h": 2,
+      "w": 4,
+      "y": 2,
+      "x": 0,
+      "page": "home",
+      "type": "widgetStack",
+      "id": "stack-order"
     }
   ]
 }
