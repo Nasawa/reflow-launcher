@@ -92,31 +92,31 @@ class WidgetBindings(private val dir: File?, private val host: Host) {
 
     /** After a successful load of [c]: GC, provider changes and orphans. Writes only when something changed. */
     @Synchronized fun settle(c: LauncherConfig) {
-        val els = c.elements.orEmpty().filter { (it["type"] as? JsonPrimitive)?.content == AppWidget.name }
-            .mapNotNull { e -> (e["id"] as? JsonPrimitive)?.content?.let { it to e } }.toMap()
+        val els = Elements.walk(c).filter { (it.element["type"] as? JsonPrimitive)?.content == AppWidget.name }
+            .associateBy { it.id }
         lastIds = els.keys
         val next = LinkedHashMap<String, Binding>()
         for ((id, b) in entries) {
-            val e = els[id]
+            val w = els[id]
             when {
-                e == null -> if (id in held && id !in aside) aside[id] = b else host.delete(b.appWidgetId)
-                // A skipped element (e.g. `requires` above this app's level) keeps its binding untouched.
-                Elements.typeOf(e) != AppWidget -> next[id] = b
-                target(e) != (norm(b.provider) to b.profile) -> host.delete(b.appWidgetId)   // → needsSetup
+                w == null -> if (id in held && id !in aside) aside[id] = b else host.delete(b.appWidgetId)
+                // A skipped element or skipped stack keeps its binding untouched.
+                !w.shown || Elements.typeOf(w.element) != AppWidget -> next[id] = b
+                target(w.element) != (norm(b.provider) to b.profile) -> host.delete(b.appWidgetId)   // → needsSetup
                 else -> next[id] = b
             }
             // A held binding seen with its element present (before the Remove write, or after Undo): plain again.
-            if (e != null && id in held && id !in aside) held -= id
+            if (w != null && id in held && id !in aside) held -= id
         }
         // #499 (row 166): a set-aside binding whose element is in the file again (the agent re-added the id during an Undo window)
         // is handed back to it instead of leaving it a "Tap to set up" placeholder next to a held, unused id. Only for the same
         // provider and profile (the rule for any binding), and not when the element already got a binding of its own. Un-held
         // here, so the window's [release] (and a later settle) can't free the id from under the element.
         for ((id, b) in aside.toMap()) {
-            val e = els[id] ?: continue
+            val w = els[id] ?: continue
             if (id in next) continue
-            if (Elements.typeOf(e) != AppWidget) continue   // a skipped element (requires above this app's level) or another type: stays aside
-            if (target(e) != (norm(b.provider) to b.profile)) continue
+            if (!w.shown || Elements.typeOf(w.element) != AppWidget) continue   // a skipped element/stack: stays aside
+            if (target(w.element) != (norm(b.provider) to b.profile)) continue
             next[id] = b; aside.remove(id); held -= id
         }
         val alive = aliveIds()

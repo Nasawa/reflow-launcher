@@ -132,7 +132,7 @@ fun HomeScreen(vm: HomeViewModel) {
     val widgetsVersion by widgets.version.collectAsStateWithLifecycle()
     val bindingsVersion by (widgets.bindings?.version ?: kotlinx.coroutines.flow.MutableStateFlow(0)).collectAsStateWithLifecycle()
     val flowVersion by widgets.flow.version.collectAsStateWithLifecycle()
-    val hostedAll = remember(ui.load.config, widgetsVersion, bindingsVersion, flowVersion) { widgets.tiles(ui.load.config) }
+    val hostedAll = remember(ui.load.config, widgetsVersion, bindingsVersion, flowVersion) { widgets.tiles(ui.load.config).filter { it.stackId == null } }
     if (BuildConfig.DEBUG) LaunchedEffect(hostedAll) {
         hostedAll.forEach { t -> dev.nasawa.configlauncher.hosted.WidgetRuntime.debug { "${t.id} ${t.state.key} ${t.pkg}/${t.cls} ${t.placement.w}x${t.placement.h}${t.range?.let { r -> " range(below=${r.below} ${r.limitW}x${r.limitH})" } ?: ""}" } }
     }

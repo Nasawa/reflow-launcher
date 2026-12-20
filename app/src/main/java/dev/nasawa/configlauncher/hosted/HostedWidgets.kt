@@ -31,20 +31,26 @@ object HostedWidgets {
         val profile: String, val state: State, val appWidgetId: Int?, val range: Range?,
         /** #301: `Tap to allow`, or icon and label only while a silent bind is pending. */
         val hint: BindFlow.Hint? = null,
+        /** #474 S2: enclosing widgetStack id, or null for a top-level appWidget. */
+        val stackId: String? = null,
+        /** #474 S2: JSON path (`elements[i]` or `elements[i].members[j]`) for status.json warnings. */
+        val path: String = "elements[$index]",
     )
 
     /** Provider lookup: (package, class, profile) → facts, or null when not installed on this phone. */
     fun interface Providers { fun facts(pkg: String, cls: String, profile: String): Facts? }
 
-    /** Every shown `appWidget` (file order); [pageId] null = all pages. [failed] = element ids whose host view failed. */
+    /** Every shown `appWidget` (top-level and stack members, file order); [pageId] null = all pages. [failed] = element ids whose host view failed. */
     fun tiles(c: LauncherConfig, bindings: Map<String, WidgetBindings.Binding>, providers: Providers,
               failed: Set<String> = emptySet(), pageId: String? = null, hints: (id: String, pkg: String, cls: String) -> BindFlow.Hint? = { _, _, _ -> null }): List<Tile> =
-        c.elements.orEmpty().mapIndexedNotNull { i, e ->
-            if (Elements.typeOf(e) != AppWidget) return@mapIndexedNotNull null
-            if ((e["enabled"] as? JsonPrimitive)?.content == "false") return@mapIndexedNotNull null
-            val p = Elements.placement(e) ?: return@mapIndexedNotNull null
-            if (pageId != null && p.page != pageId) return@mapIndexedNotNull null
-            val id = (e["id"] as JsonPrimitive).content
+        Elements.walk(c).mapNotNull { w ->
+            if (!w.shown || Elements.typeOf(w.element) != AppWidget) return@mapNotNull null
+            if ((w.stack?.get("enabled") as? JsonPrimitive)?.content == "false") return@mapNotNull null
+            val e = w.element
+            if ((e["enabled"] as? JsonPrimitive)?.content == "false") return@mapNotNull null
+            val p = w.placement ?: return@mapNotNull null
+            if (pageId != null && p.page != pageId) return@mapNotNull null
+            val id = w.id
             val content = e["content"] as JsonObject
             val prov = content["provider"] as JsonObject
             val pkg = (prov["package"] as JsonPrimitive).content
@@ -62,8 +68,8 @@ object HostedWidgets {
                 b.state == WidgetBindings.State.FAILED || id in failed -> State.FAILED
                 else -> State.BOUND
             }
-            Tile(id, i, p, label ?: facts?.label, pkg, cls, profile, state, b?.appWidgetId?.takeIf { state == State.BOUND },
-                facts?.let { range(p.w, p.h, it) }, hint?.takeIf { it != BindFlow.Hint.FINISH })
+            Tile(id, w.index, p, label ?: facts?.label, pkg, cls, profile, state, b?.appWidgetId?.takeIf { state == State.BOUND },
+                facts?.let { range(p.w, p.h, it) }, hint?.takeIf { it != BindFlow.Hint.FINISH }, stackId = w.stackId, path = w.path)
         }
 
     fun range(w: Int, h: Int, f: Facts): Range? {
@@ -81,8 +87,8 @@ object HostedWidgets {
     fun warnings(tiles: List<Tile>): List<String> = tiles.mapNotNull { t ->
         val r = t.range ?: return@mapNotNull null
         val size = "${t.placement.w}×${t.placement.h}"
-        if (r.below) "elements[${t.index}]: size $size is below the provider's minimum ${r.limitW}×${r.limitH}. Shown at $size anyway."
-        else "elements[${t.index}]: size $size is above the provider's maximum ${r.limitW}×${r.limitH}. Shown at $size anyway."
+        if (r.below) "${t.path}: size $size is below the provider's minimum ${r.limitW}×${r.limitH}. Shown at $size anyway."
+        else "${t.path}: size $size is above the provider's maximum ${r.limitW}×${r.limitH}. Shown at $size anyway."
     }
 
     /** Cells a provider dimension (dp) needs on a grid whose cell is [cellDp] wide or tall. */

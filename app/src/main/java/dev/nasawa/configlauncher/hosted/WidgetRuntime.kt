@@ -304,7 +304,7 @@ class WidgetRuntime(
     /** D1: silent binds for every unbound, configure-free widget in [c] (only while home is resumed). */
     fun silentBind(c: LauncherConfig) {
         if (!flow.resumed) return
-        flow.forgetGone(c.elements.orEmpty().mapNotNull { (it["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content }.toSet())
+        flow.forgetGone(dev.nasawa.configlauncher.config.Elements.allIds(c))
         val unbound = tiles(c).filter { it.state == HostedWidgets.State.NEEDS_SETUP }.map { it.id to info(it.pkg, it.cls)?.let(::target) }
         flow.silentBindAll(unbound)
     }

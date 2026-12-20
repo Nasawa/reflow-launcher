@@ -923,6 +923,9 @@ class ConfigEngine(
      */
     @Volatile var extraWarnings: () -> List<String> = { emptyList() }
 
+    /** #474 S2/S3: active member id for a widgetStack (S3 plugs in the device-local selection store; defaults to first shown member). */
+    @Volatile var activeStackMember: (stackId: String, members: List<String>) -> String? = { _, m -> m.firstOrNull() }
+
     /** #367: the extra warnings changed; recompose the Warnings list and status.json (a no-op when nothing differs). */
     suspend fun refreshStatus() = mutex.withLock { emitStatus() }
 
@@ -950,10 +953,14 @@ class ConfigEngine(
         // #334 / #321: agents see the pending phone change that didn't save (hash/result still describe the file).
         val listed = warnings + listOfNotNull(unsaved?.let(::unsavedWarning), conflictWarning().takeIf { _state.value.conflict }, overlap)
         val consentMap = if (consent == null) null else report.associate { it.id to (it.state.key to it.warning) }
-        val key = "$result|$hash|$statusRevision|${errors.hashCode()}|${listed.hashCode()}|$backupError|$conflictFiles|$consentMap|$appWidgetMap"
+        val widgetStacksMap = if (result == "ok" && awConfig != null) {
+            dev.nasawa.configlauncher.config.WidgetStack.status(awConfig, activeStackMember, featureLevel)
+                .mapValues { (_, v) -> StatusJson.StackStatus(v.first, v.second) }
+        } else null
+        val key = "$result|$hash|$statusRevision|${errors.hashCode()}|${listed.hashCode()}|$backupError|$conflictFiles|$consentMap|$appWidgetMap|$widgetStacksMap"
         if (key == lastStatusKey) return
         try {
-            source.writeSidecar("", StatusJson.FILE, StatusJson.encode(result, errors, hash, clock(), backupError, conflictFiles, source.location, revision = statusRevision, warnings = listed, consent = consentMap, appWidgets = appWidgetMap?.takeIf { it.isNotEmpty() }))
+            source.writeSidecar("", StatusJson.FILE, StatusJson.encode(result, errors, hash, clock(), backupError, conflictFiles, source.location, revision = statusRevision, warnings = listed, consent = consentMap, appWidgets = appWidgetMap?.takeIf { it.isNotEmpty() }, widgetStacks = widgetStacksMap?.takeIf { it.isNotEmpty() }))
             lastStatusKey = key
         } catch (_: Exception) { /* folder may be read-only or gone; the banner already says so */ }
         noteSuppression()

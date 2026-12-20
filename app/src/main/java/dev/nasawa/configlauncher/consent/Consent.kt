@@ -151,10 +151,11 @@ object Consent {
         return s to missing
     }
 
-    /** Cards this phone shows (skipped ones have no consent state), with their status.json path. */
-    fun cards(c: LauncherConfig, featureLevel: Int = Elements.FEATURE_LEVEL): List<Pair<String, JsonObject>> = c.elements.orEmpty().mapIndexedNotNull { i, e ->
-        if (Elements.typeOf(e, featureLevel) == Card && e.str("id") != null) "elements[$i]" to e else null
-    }
+    /** Cards this phone shows (top-level and stack members; skipped ones have no consent state), with their status.json path. */
+    fun cards(c: LauncherConfig, featureLevel: Int = Elements.FEATURE_LEVEL): List<Pair<String, JsonObject>> =
+        Elements.walk(c, featureLevel).mapNotNull { w ->
+            if (w.shown && Elements.typeOf(w.element, featureLevel) == Card) w.path to w.element else null
+        }
 
     fun report(c: LauncherConfig, entries: Map<String, Entry>, featureLevel: Int = Elements.FEATURE_LEVEL): List<Status> = cards(c, featureLevel).map { (path, e) ->
         val id = e.str("id")!!
