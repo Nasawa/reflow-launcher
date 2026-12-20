@@ -119,10 +119,10 @@ object CardContrast {
         return out
     }
 
-    /** Every shown card in [c]. */
+    /** Every shown card in [c] (top-level and stack members). */
     fun warnings(c: LauncherConfig, dark: Boolean, theme: (String) -> String?): List<String> =
-        c.elements.orEmpty().flatMapIndexed { i, e ->
-            if (Elements.skip(e) == null && (e["type"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "card")
-                CardSpec.parse(e)?.let { warnings(it, "elements[$i]", dark, theme) }.orEmpty() else emptyList()
+        Elements.walk(c).flatMap { w ->
+            if (w.shown && (w.element["type"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "card")
+                CardSpec.parse(w.element)?.let { warnings(it, w.path, dark, theme) }.orEmpty() else emptyList()
         }
 }

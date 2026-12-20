@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import dev.nasawa.configlauncher.R
 import dev.nasawa.configlauncher.config.Elements
+import dev.nasawa.configlauncher.config.WidgetStack
 import dev.nasawa.configlauncher.model.Edit
 import dev.nasawa.configlauncher.model.ElementEdits
 import dev.nasawa.configlauncher.model.LauncherConfig
@@ -65,8 +66,24 @@ class ElementUndo(
         fun setAside(id: String)
     }
 
-    /** [tokens]: each hold's token at this removal (#502 review), so the window's release only frees what this removal holds. */
-    data class Removed(val id: String, val element: JsonObject, val index: Int, val tokens: List<Long> = emptyList())
+    /** [tokens]: each hold's token at this removal (#502 review); [memberTokens] holds per-member tokens for a widgetStack (#474 S2). */
+    data class Removed(
+        val id: String,
+        val element: JsonObject,
+        val index: Int,
+        val tokens: List<Long> = emptyList(),
+        val memberTokens: Map<String, List<Long>> = emptyMap(),
+    )
+
+    /** #474 S2 (WS-10): a single member removed from a widgetStack (if [deletedStack] is non-null, removing the last member deleted the stack). */
+    data class RemovedMember(
+        val stackId: String,
+        val memberId: String,
+        val member: JsonObject,
+        val memberIndex: Int,
+        val tokens: List<Long> = emptyList(),
+        val deletedStack: Removed? = null,
+    )
 
     sealed interface Undone {
         /** Back in its old cells (no message). */
@@ -77,13 +94,29 @@ class ElementUndo(
         data object NoRoom : Undone
     }
 
+    sealed interface MemberUndone {
+        data object Restored : MemberUndone
+        data object Back : MemberUndone
+        data object Unavailable : MemberUndone
+    }
+
+    private fun holdAll(id: String): List<Long> = holds.map { if (it.hold(id)) it.holdToken(id) else -1L }
+    private fun restoreAll(id: String) = holds.forEach { it.restore(id) }
+    private fun setAsideAll(id: String) = holds.forEach { it.setAside(id) }
+    private fun releaseAll(id: String, tokens: List<Long>) =
+        holds.forEachIndexed { i, h -> if (tokens.isEmpty()) h.release(id) else h.release(id, tokens[i]) }
+
     suspend fun remove(id: String): Removed? {
         val c = config()
         val i = ElementEdits.index(c, id).takeIf { it >= 0 } ?: return null
         val el = c.elements!![i]
-        val tokens = holds.map { if (it.hold(id)) it.holdToken(id) else -1L }   // -1: this hold held nothing
-        if (!edit(Edit.RemoveElement(id))) { holds.forEach { it.restore(id) }; return null }
-        return Removed(id, el, i, tokens)
+        val tokens = holdAll(id)
+        val memberTokens = WidgetStack.memberIds(el).associateWith(::holdAll)
+        if (!edit(Edit.RemoveElement(id))) {
+            restoreAll(id); memberTokens.keys.forEach(::restoreAll)
+            return null
+        }
+        return Removed(id, el, i, tokens, memberTokens)
     }
 
     /** Undo at tap time against the file as it is now (#469 item 4): a reload does not close the snackbar, and this
@@ -92,15 +125,75 @@ class ElementUndo(
     suspend fun undo(r: Removed): Undone {
         val plan = ElementEdits.restorePlan(config(), r.element)
         if (!(plan is ElementEdits.Plan.Same || plan is ElementEdits.Plan.Moved)) return outcome(plan)
+        val memberIds = r.memberTokens.keys.ifEmpty { WidgetStack.memberIds(r.element) }
         // #314 GO follow-up: a failed write after onKept sets the holds aside again, so a Retry that the merge skips
         // (the agent re-added the id meanwhile) never leaves the old binding with the agent's element.
-        val kept = keep(Edit.RestoreElement(r.element, r.index), { holds.forEach { it.restore(r.id) } }, { holds.forEach { it.setAside(r.id) } })
+        val kept = keep(
+            Edit.RestoreElement(r.element, r.index),
+            { restoreAll(r.id); memberIds.forEach(::restoreAll) },
+            { setAsideAll(r.id); memberIds.forEach(::setAsideAll) },
+        )
         // Skipped (here or by the merge at write time): say why from what the file holds now; the holds stay set aside.
         if (!kept) return outcome(ElementEdits.restorePlan(config(), r.element))
         return if (plan is ElementEdits.Plan.Moved) Undone.Moved(plan.pageId) else Undone.Same
     }
 
-    fun release(r: Removed) = holds.forEachIndexed { i, h -> if (r.tokens.isEmpty()) h.release(r.id) else h.release(r.id, r.tokens[i]) }
+    fun release(r: Removed) {
+        releaseAll(r.id, r.tokens)
+        r.memberTokens.forEach { (mid, t) -> releaseAll(mid, t) }
+    }
+
+    /** #474 S2 (WS-10): remove [memberId] from widgetStack [stackId], holding its device-local binding/approval for Undo. */
+    suspend fun removeMember(stackId: String, memberId: String): RemovedMember? {
+        val c = config()
+        val stackIndex = ElementEdits.index(c, stackId).takeIf { it >= 0 } ?: return null
+        val stackEl = c.elements!![stackIndex]
+        val members = (stackEl["members"] as? kotlinx.serialization.json.JsonArray) ?: return null
+        val memberIndex = members.indexOfFirst { ((it as? JsonObject)?.get("id") as? JsonPrimitive)?.content == memberId }
+        if (memberIndex < 0) return null
+        val memberEl = members[memberIndex] as JsonObject
+        val tokens = holdAll(memberId)
+        val stackTokens = if (members.size == 1) holdAll(stackId) else emptyList()
+        if (!edit(Edit.RemoveStackMember(stackId, memberId))) {
+            restoreAll(memberId)
+            if (stackTokens.isNotEmpty()) restoreAll(stackId)
+            return null
+        }
+        val deletedStack = if (members.size == 1) Removed(stackId, stackEl, stackIndex, stackTokens, mapOf(memberId to tokens)) else null
+        return RemovedMember(stackId, memberId, memberEl, memberIndex, tokens, deletedStack)
+    }
+
+    /** #474 S2 (WS-10): Undo [removeMember], putting the member back at its index with its binding and approval. */
+    suspend fun undoMember(r: RemovedMember): MemberUndone {
+        r.deletedStack?.let { ds ->
+            return when (undo(ds)) {
+                Undone.Same, is Undone.Moved -> MemberUndone.Restored
+                Undone.Back -> MemberUndone.Back
+                Undone.NoRoom -> MemberUndone.Unavailable
+            }
+        }
+        return when (ElementEdits.restoreMemberPlan(config(), r.stackId, r.member)) {
+            ElementEdits.MemberPlan.Back -> MemberUndone.Back
+            ElementEdits.MemberPlan.StackGone, ElementEdits.MemberPlan.Full -> MemberUndone.Unavailable
+            ElementEdits.MemberPlan.Ok -> {
+                val kept = keep(
+                    Edit.RestoreStackMember(r.stackId, r.member, r.memberIndex),
+                    { restoreAll(r.memberId) },
+                    { setAsideAll(r.memberId) },
+                )
+                if (kept) MemberUndone.Restored
+                else when (ElementEdits.restoreMemberPlan(config(), r.stackId, r.member)) {
+                    ElementEdits.MemberPlan.Back -> MemberUndone.Back
+                    else -> MemberUndone.Unavailable
+                }
+            }
+        }
+    }
+
+    fun releaseMember(r: RemovedMember) {
+        r.deletedStack?.let { release(it); return }
+        releaseAll(r.memberId, r.tokens)
+    }
 
     companion object {
         /**

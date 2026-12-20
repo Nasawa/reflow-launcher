@@ -58,6 +58,10 @@ sealed interface Edit {
      * #304: a start or top handle also moves the anchor ([x] / [y], null = unchanged), in the same one write.
      */
     data class ResizeElement(val id: String, val w: Int, val h: Int, val x: Int? = null, val y: Int? = null) : Edit
+    /** #474 S2 (widget-stacks.md §5): remove [memberId] from widgetStack [stackId]; deletes the stack if 0 members remain. */
+    data class RemoveStackMember(val stackId: String, val memberId: String) : Edit
+    /** #474 S2 (widget-stacks.md §5, WS-10): restore [member] into widgetStack [stackId] at [index]. */
+    data class RestoreStackMember(val stackId: String, val member: JsonObject, val index: Int) : Edit
     // #302: [newPage] appends that (empty) page first, in the same write, when the file doesn't have it yet (the
     // widget picker's "new page"). A grid-placed element is skipped unless all its cells are inside the grid and free.
     /**
@@ -111,6 +115,8 @@ object Edits {
         is Edit.RestoreElement -> ElementEdits.restore(c, e)
         is Edit.MoveElement -> ElementEdits.move(c, e)
         is Edit.ResizeElement -> ElementEdits.resize(c, e)
+        is Edit.RemoveStackMember -> ElementEdits.removeMember(c, e.stackId, e.memberId)
+        is Edit.RestoreStackMember -> ElementEdits.restoreMember(c, e)
         is Edit.SetElement -> setElement(c, e)
         is Edit.OnNewPages -> onNewPages(c, e)
     }
@@ -139,8 +145,9 @@ object Edits {
         val id = e.element.str("id") ?: return ApplyResult(c, false)
         val type = e.element.str("type")
         val els = c.elements.orEmpty()
-        if (els.any { it.str("id") == id } || c.allItems().any { it.id == id } || c.pages.any { it.id == id } ||
-            c.drawer?.rules.orEmpty().any { (it as? JsonObject)?.str("id") == id }) return ApplyResult(c, false)
+        val newIds = setOf(id) + dev.nasawa.configlauncher.config.WidgetStack.memberIds(e.element)
+        val taken = usedIds(c)
+        if (newIds.any { it in taken }) return ApplyResult(c, false)
         if (dev.nasawa.configlauncher.config.Elements.types[type]?.single == true && els.any { it.str("type") == type }) return ApplyResult(c, false)
         var base = c
         if (e.newPage != null && c.pages.none { it.id == e.newPage }) {
@@ -396,6 +403,6 @@ object Edits {
     }
 
     private fun usedIds(c: LauncherConfig): Set<String> =
-        c.allItems().map { it.id }.toSet() + c.pages.map { it.id } + c.elements.orEmpty().mapNotNull { (it["id"] as? JsonPrimitive)?.contentOrNull } +
+        c.allItems().map { it.id }.toSet() + c.pages.map { it.id } + dev.nasawa.configlauncher.config.Elements.allIds(c) +
             c.drawer?.rules.orEmpty().mapNotNull { ((it as? JsonObject)?.get("id") as? JsonPrimitive)?.contentOrNull }
 }

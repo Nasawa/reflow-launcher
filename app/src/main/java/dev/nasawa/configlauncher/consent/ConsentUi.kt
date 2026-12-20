@@ -129,7 +129,7 @@ object ConsentUi {
 
     fun open(c: LauncherConfig, report: List<Consent.Status>, entry: (String) -> Consent.Entry?, id: String, featureLevel: Int = Elements.FEATURE_LEVEL): Opened? {
         val st = report.firstOrNull { it.id == id }?.takeIf { it.state != Consent.State.Allowed } ?: return null
-        val card = c.elements.orEmpty().firstOrNull { it.str("id") == id && Elements.typeOf(it, featureLevel) == Card } ?: return null
+        val card = cardEntry(c, id, featureLevel)?.element ?: return null
         return Opened(prompt(card, st, entry(id)), st.lines)
     }
 
@@ -195,11 +195,17 @@ object ConsentUi {
         val empty get() = needs.isEmpty() && allowed.isEmpty() && off.isEmpty()
     }
 
-    private fun card(c: LauncherConfig, id: String, featureLevel: Int = Elements.FEATURE_LEVEL) = c.elements.orEmpty().firstOrNull { it.str("id") == id && Elements.typeOf(it, featureLevel) == Card }
+    private fun cardEntry(c: LauncherConfig, id: String, featureLevel: Int = Elements.FEATURE_LEVEL): Elements.Entry? =
+        Elements.walk(c, featureLevel).firstOrNull { it.id == id && it.shown && Elements.typeOf(it.element, featureLevel) == Card }
 
-    private fun where(c: LauncherConfig, card: JsonObject): Where? = Elements.placement(card)?.let { p ->
+    private fun card(c: LauncherConfig, id: String, featureLevel: Int = Elements.FEATURE_LEVEL) = cardEntry(c, id, featureLevel)?.element
+
+    private fun where(c: LauncherConfig, card: JsonObject): Where? {
+        val p = Elements.placement(card)
+            ?: Elements.walk(c).firstOrNull { it.element === card }?.placement
+            ?: return null
         val i = c.pages.indexOfFirst { it.id == p.page }
-        if (i < 0) null else Where(i + 1, p.w, p.h)
+        return if (i < 0) null else Where(i + 1, p.w, p.h)
     }
 
     /** The `Widget permissions` list: one row per card in the file, in file order, by section (no `Allow all`, Q-D2). */

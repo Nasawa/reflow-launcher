@@ -162,4 +162,37 @@ class WidgetStackTest {
             errors(doc(stack(styledAw)))
         )
     }
+
+    // ---- S1 boundary & verbatim nits (Grace review of #536) ----
+
+    @Test fun eightMemberStackIsValidAndThirtyThreeCountedElementsRejected() {
+        val bigGrid = """{"columns":12,"rows":12}"""
+        val eight = (1..8).joinToString(",") {
+            """{"id":"m-$it","type":"appWidget","content":{"provider":{"package":"com.example.w","class":".W"}}}"""
+        }
+        val c8 = ok(doc(stack(eight, y = 2), grid = bigGrid))
+        assertEquals(8, WidgetStack.memberIds(c8.elements!![0]).size)
+
+        fun topAw(i: Int) = """{"id":"w-$i","type":"appWidget","requires":5,"page":"home","x":${i % 12},"y":${i / 12},"w":1,"h":1,"content":{"provider":{"package":"com.example.w","class":".W"}}}"""
+        fun memAw(i: Int) = """{"id":"m-$i","type":"appWidget","content":{"provider":{"package":"com.example.w","class":".W"}}}"""
+        // 30 top-level + 1 stack + 2 members = 33 > 32 -> rejected (exact 33 boundary)
+        val thirtyThree = (0 until 30).map(::topAw) + stack((0 until 2).joinToString(",", transform = ::memAw), id = "s-33", y = 10)
+        assertEquals(
+            listOf("elements: has 33 entries (counting stack members), at most 32 allowed"),
+            errors(doc(thirtyThree.joinToString(","), grid = bigGrid))
+        )
+    }
+
+    @Test fun skippedKnownTypeMemberKeepsOutOfOrderKeysVerbatim() {
+        // Out-of-order appWidget member with requires: 9 (skipped inside stack): key order must survive ConfigCodec.encode verbatim.
+        val futureAw = """{"content":{"provider":{"class":".W","package":"com.example.w"}},"requires":9,"type":"appWidget","id":"m-future-aw"}"""
+        val c = ok(doc(stack("$awMember,$futureAw")))
+        assertEquals(
+            listOf("elements[0].members[1] needs feature level 9, but this Reflow Launcher supports up to 8, so it was skipped. It stays in the file. Update the app to show it."),
+            Elements.warnings(c)
+        )
+        val out = ConfigCodec.encode(c)
+        val skippedMem = Json.parseToJsonElement(out).jsonObject["elements"]!!.jsonArray[0].jsonObject["members"]!!.jsonArray[1].jsonObject
+        assertEquals(listOf("content", "requires", "type", "id"), skippedMem.keys.toList())
+    }
 }

@@ -1,6 +1,9 @@
 package dev.nasawa.configlauncher.model
 
 import dev.nasawa.configlauncher.config.Elements
+import dev.nasawa.configlauncher.config.Limits
+import dev.nasawa.configlauncher.config.WidgetStack
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -54,9 +57,15 @@ object ElementEdits {
         data class Moved(val pageId: String, val x: Int, val y: Int) : Plan
     }
 
+    private fun takenIds(c: LauncherConfig): Set<String> =
+        Elements.allIds(c) + c.allItems().map { it.id } + c.pages.map { it.id } +
+            c.drawer?.rules.orEmpty().mapNotNull { ((it as? JsonObject)?.get("id") as? JsonPrimitive)?.contentOrNull }
+
     fun restorePlan(c: LauncherConfig, element: JsonObject): Plan {
         val id = element.id() ?: return Plan.NoRoom
-        if (c.elements.orEmpty().any { it.id() == id } || c.allItems().any { it.id == id } || c.pages.any { it.id == id }) return Plan.Back
+        val restoreIds = setOf(id) + WidgetStack.memberIds(element)
+        val taken = takenIds(c)
+        if (restoreIds.any { it in taken }) return Plan.Back
         val p = Elements.placement(element) ?: return Plan.NoRoom
         if (fits(c, p.page, p.x, p.y, p.w, p.h)) return Plan.Same(p.page)
         val start = c.pages.indexOfFirst { it.id == p.page }.coerceAtLeast(0)
@@ -113,6 +122,46 @@ object ElementEdits {
         val m = LinkedHashMap<String, JsonElement>(this)
         kv.forEach { (k, v) -> m[k] = v }
         return JsonObject(m)
+    }
+
+    /** #474 S2 (widget-stacks.md §5): remove [memberId] from widgetStack [stackId]; deletes the stack if 0 members remain. */
+    fun removeMember(c: LauncherConfig, stackId: String, memberId: String): ApplyResult {
+        val i = index(c, stackId).takeIf { it >= 0 } ?: return ApplyResult(c, false)
+        val el = c.elements!![i]
+        if ((el["type"] as? JsonPrimitive)?.contentOrNull != WidgetStack.name) return ApplyResult(c, false)
+        val members = el["members"] as? JsonArray ?: return ApplyResult(c, false)
+        val remaining = members.filter { (it as? JsonObject)?.id() != memberId }
+        if (remaining.size == members.size) return ApplyResult(c, false)
+        if (remaining.isEmpty()) return remove(c, stackId)
+        return set(c, i, el.with("members" to JsonArray(remaining)))
+    }
+
+    /** #474 S2: what Undo of [removeMember] will do. */
+    sealed interface MemberPlan {
+        data object Ok : MemberPlan
+        data object Back : MemberPlan
+        data object StackGone : MemberPlan
+        data object Full : MemberPlan
+    }
+
+    fun restoreMemberPlan(c: LauncherConfig, stackId: String, member: JsonObject): MemberPlan {
+        val mid = member.id() ?: return MemberPlan.StackGone
+        if (mid in takenIds(c)) return MemberPlan.Back
+        val el = element(c, stackId) ?: return MemberPlan.StackGone
+        if ((el["type"] as? JsonPrimitive)?.contentOrNull != WidgetStack.name) return MemberPlan.StackGone
+        val members = el["members"] as? JsonArray ?: return MemberPlan.StackGone
+        if (members.size >= Limits.MAX_STACK_MEMBERS) return MemberPlan.Full
+        return MemberPlan.Ok
+    }
+
+    /** #474 S2 (WS-10): put [member] back into widgetStack [stackId] at [index]. */
+    fun restoreMember(c: LauncherConfig, e: Edit.RestoreStackMember): ApplyResult {
+        if (restoreMemberPlan(c, e.stackId, e.member) != MemberPlan.Ok) return ApplyResult(c, false)
+        val i = index(c, e.stackId)
+        val el = c.elements!![i]
+        val members = (el["members"] as JsonArray).toMutableList()
+        members.add(e.index.coerceIn(0, members.size), e.member)
+        return set(c, i, el.with("members" to JsonArray(members)))
     }
 
     private fun set(c: LauncherConfig, i: Int, el: JsonObject) =

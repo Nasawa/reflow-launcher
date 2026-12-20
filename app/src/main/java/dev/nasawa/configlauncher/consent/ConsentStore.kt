@@ -45,10 +45,11 @@ class ConsentStore(private val dir: File?, private val clock: () -> Long = Syste
      */
     @Synchronized fun settle(c: LauncherConfig) {
         val cards = Consent.cards(c, featureLevel)
-        // Every id still in the file, shown or skipped: a card skipped for now (e.g. a newer `requires`) keeps its approval.
-        val ids = c.elements.orEmpty().mapNotNull { (it["id"] as? JsonPrimitive)?.content }.toSet()
-        // Remember what each element is while it is in the file, so a re-add can be compared with it (#502, row 166).
-        for (e in c.elements.orEmpty()) (e["id"] as? JsonPrimitive)?.content?.let { seen[it] = ident(e) }
+        val walked = Elements.walk(c, featureLevel)
+        // Every id still in the file (top-level and stack members, shown or skipped): a skipped card or stack keeps its approval.
+        val ids = walked.map { it.id }.toSet()
+        // Remember what each element/member is while it is in the file, so a re-add can be compared with it (#502, row 166).
+        for (w in walked) seen[w.id] = ident(w.element)
         // #303 §16.7.1: a held record whose card left the file is set aside (not GC'd).
         entries.forEach { (id, e) -> if (id !in ids && id in held && id !in aside) { aside[id] = e; (seen[id] ?: fromLines(e))?.let { asideIdent[id] = it } } }
         held.retainAll { it !in ids || it in aside }
@@ -57,13 +58,13 @@ class ConsentStore(private val dir: File?, private val clock: () -> Long = Syste
         // Undo window) goes back to it, but only when the element id, provider, profile and consent scope (the origins and
         // entities the approval covers) are all unchanged, and the element is a shown card. Otherwise the re-added element
         // gets a fresh consent tile and the record stays aside. The hold ends here, so the window's release can't take it away.
-        val byId = c.elements.orEmpty().mapNotNull { e -> (e["id"] as? JsonPrimitive)?.content?.let { it to e } }.toMap()
+        val byId = walked.associateBy { it.id }
         for ((id, rec) in aside.toMap()) {
-            val e = byId[id] ?: continue
+            val w = byId[id] ?: continue
             if (id in next) continue
-            if (Elements.typeOf(e, featureLevel) != dev.nasawa.configlauncher.config.Card) continue
+            if (!w.shown || Elements.typeOf(w.element, featureLevel) != dev.nasawa.configlauncher.config.Card) continue
             val was = asideIdent[id] ?: continue
-            if (ident(e) != was) continue
+            if (ident(w.element) != was) continue
             next[id] = rec; aside.remove(id); asideIdent.remove(id); held -= id; holdGen.remove(id)
         }
         cards.forEach { (_, e) ->

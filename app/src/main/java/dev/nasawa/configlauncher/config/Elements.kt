@@ -1,6 +1,7 @@
 package dev.nasawa.configlauncher.config
 
 import dev.nasawa.configlauncher.model.LauncherConfig
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -108,6 +109,52 @@ object Elements {
     /** Elements this launcher shows, in file order. */
     fun shown(c: LauncherConfig, featureLevel: Int = FEATURE_LEVEL): List<JsonObject> =
         c.elements.orEmpty().filter { skip(it, featureLevel) == null }
+
+    /**
+     * #474 S2 (docs/design/widget-stacks.md §3): one entry from [walk], representing either a top-level element
+     * ([stackId] == null) or a member inside a `widgetStack` ([stackId] == the stack's id, [placement] == the stack's placement).
+     * [shown] is true iff neither the enclosing stack nor this entry is skipped at the requested feature level.
+     */
+    data class Entry(
+        val id: String,
+        val element: JsonObject,
+        val path: String,
+        val placement: Placement?,
+        val stackId: String?,
+        val shown: Boolean,
+        val index: Int,
+        val stack: JsonObject? = null,
+    )
+
+    /**
+     * #474 S2 shared element + member walk (docs/design/widget-stacks.md §3).
+     * Yields every top-level element with an id, and every member inside a `widgetStack` (shown or skipped)
+     * with the stack's placement and container id, so device-local bindings, approvals, status.json and ID checks
+     * never orphan stack members.
+     */
+    fun walk(c: LauncherConfig, featureLevel: Int = FEATURE_LEVEL): List<Entry> {
+        val out = ArrayList<Entry>()
+        c.elements.orEmpty().forEachIndexed { i, e ->
+            val id = e.str("id")
+            val p = placement(e)
+            val containerShown = skip(e, featureLevel) == null
+            if (id != null) {
+                out += Entry(id, e, "elements[$i]", p, stackId = null, shown = containerShown, index = i)
+            }
+            if (e.str("type") == WidgetStack.name) {
+                (e["members"] as? JsonArray).orEmpty().forEachIndexed { j, m ->
+                    val mo = m as? JsonObject ?: return@forEachIndexed
+                    val mid = mo.str("id") ?: return@forEachIndexed
+                    val memberShown = containerShown && skip(mo, featureLevel) == null
+                    out += Entry(mid, mo, "elements[$i].members[$j]", p, stackId = id, shown = memberShown, index = i, stack = e)
+                }
+            }
+        }
+        return out
+    }
+
+    /** Every element and stack-member id in [c], shown or skipped. */
+    fun allIds(c: LauncherConfig): Set<String> = walk(c).mapTo(LinkedHashSet()) { it.id }
 
     fun canonical(o: JsonObject, featureLevel: Int = FEATURE_LEVEL): JsonObject =
         typeOf(o, featureLevel)?.canonical(o, featureLevel) ?: o

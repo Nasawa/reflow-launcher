@@ -35,6 +35,7 @@ object StatusJson {
         warnings: List<String> = emptyList(),
         consent: Map<String, Pair<String, String?>>? = null,
         appWidgets: Map<String, String>? = null,
+        widgetStacks: Map<String, StackStatus>? = null,
     ): ByteArray = buildJsonObject {
         put("result", result)
         put("errors", JsonArray(errors.map { JsonPrimitive(it) }))
@@ -56,5 +57,17 @@ object StatusJson {
         })
         // #300: per appWidget element id, its resolved state on this phone (native-widgets.md §2.4). Never the appWidgetId.
         if (appWidgets != null) put("appWidgets", buildJsonObject { appWidgets.toSortedMap().forEach { (id, s) -> put(id, s) } })
+        // #474 S2: per widgetStack id, its member ids in order and active member id (widget-stacks.md §3).
+        if (widgetStacks != null) put("widgetStacks", buildJsonObject {
+            widgetStacks.toSortedMap().forEach { (id, st) ->
+                put(id, buildJsonObject {
+                    put("members", JsonArray(st.members.map { JsonPrimitive(it) }))
+                    st.active?.let { put("active", it) }
+                })
+            }
+        })
     }.toString().plus("\n").toByteArray(Charsets.UTF_8)
+
+    /** #474 S2: one stack's status.json entry (widget-stacks.md §3). */
+    data class StackStatus(val members: List<String>, val active: String?)
 }

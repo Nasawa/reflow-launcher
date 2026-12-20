@@ -63,7 +63,7 @@ object TitleBarEdits {
         else Edit.SetElement(id, listOf("content", "slots", slot.key), choice.template?.let(::JsonPrimitive))
 
     private fun freeId(c: LauncherConfig): String {
-        val taken = c.elements.orEmpty().mapNotNull { it.str("id") }.toSet() + c.allItems().map { it.id } + c.pages.map { it.id } +
+        val taken = Elements.allIds(c) + c.allItems().map { it.id } + c.pages.map { it.id } +
             c.drawer?.rules.orEmpty().mapNotNull { (it as? JsonObject)?.str("id") }
         return generateSequence(1) { it + 1 }.map { if (it == 1) "t-main" else "t-main-$it" }.first { it !in taken }
     }

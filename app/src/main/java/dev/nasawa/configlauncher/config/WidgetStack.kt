@@ -91,6 +91,29 @@ object WidgetStack : Elements.ElementType {
     fun memberIds(o: JsonObject): List<String> =
         (o["members"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.str("id") }
 
+    /**
+     * #474 S2 (widget-stacks.md §3): per shown widgetStack id, its member ids in file order and its active member id.
+     * [activeFor] returns the device-local selected member id (S3 plugs in the selection store; defaults to first shown member).
+     */
+    fun status(
+        c: dev.nasawa.configlauncher.model.LauncherConfig,
+        activeFor: (stackId: String, members: List<String>) -> String? = { _, m -> m.firstOrNull() },
+        featureLevel: Int = Elements.FEATURE_LEVEL,
+    ): Map<String, Pair<List<String>, String?>> {
+        val out = LinkedHashMap<String, Pair<List<String>, String?>>()
+        val walkedByStack = Elements.walk(c, featureLevel).filter { it.stackId != null && it.shown }.groupBy { it.stackId!! }
+        for (e in Elements.shown(c, featureLevel)) {
+            if (Elements.typeOf(e, featureLevel) != WidgetStack) continue
+            val id = e.str("id") ?: continue
+            val members = memberIds(e)
+            val shownMembers = walkedByStack[id].orEmpty().map { it.id }
+            val candidates = shownMembers.ifEmpty { members }
+            val active = activeFor(id, candidates)?.takeIf { it in members } ?: candidates.firstOrNull()
+            out[id] = members to active
+        }
+        return out
+    }
+
     // ---- canonical order: id, type, requires, enabled, page, x, y, w, h, members, then x- keys
 
     override fun canonical(o: JsonObject): JsonObject = canonical(o, Elements.FEATURE_LEVEL)
