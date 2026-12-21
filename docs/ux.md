@@ -2482,7 +2482,7 @@ field and the bare `ui.openUrl` are confirmed by Archimedes in [#146](https://gi
 | `import_delete_unreadable` | `Delete file` | — | R · M2 | Destructive button on the unreadable sheet; `Not now` is the other button and the initial keyboard or D-pad focus |
 | `import_failed_toast` | `Couldn't store the secrets on this phone. Nothing was imported, and the file was kept.` | — | R · M2 | Toast after the sheet closes on a store failure (id proposed here; Pragma to confirm) |
 
-**Self-signed HTTPS certificate trust (#371, RW-11): target, not built.** Design: [design/tofu-https.md](design/tofu-https.md). Pragma's UX calls, recorded here for the build. Existing `pin_*`, `tofu_changed_*` and `cert_paused_*` copy above stays as written.
+**Self-signed HTTPS certificate trust (#371, RW-11): M1–M4 built and merged on `main` `72d3c4f` (#541–#544); M5 device pass pending.** Design: [design/tofu-https.md](design/tofu-https.md). Pragma's UX calls, recorded here for the build and followed by it. The manual and device checks (test-plan §24) are still pending. Existing `pin_*`, `tofu_changed_*` and `cert_paused_*` copy above stays as written.
 
 - **When the first-trust sheet opens:** two ways, both started by the person. (1) A follow-on sheet right after `Allow` on the approval sheet, when the fetch after `Allow` finds a certificate Android doesn't trust, never from a background refresh. (2) The `Trust certificate…` button on that origin's row in widget detail whenever first trust is waiting.
 - **Several origins waiting:** one sheet at a time, in a first-in first-out queue, as the `http_secret_*` sheets do.
@@ -2533,9 +2533,9 @@ New strings (R = `strings.xml`, A = TalkBack only; Pragma #377):
 TalkBack keeps the title and the summary as separate nodes, inside one traversal group per card: the card stop is `card_a11y` (`%1$s, widget`; index 0), then the content region (index 1: a **merged** stop that speaks the `summary` when it is set, otherwise its nodes in order), then the card's actions (index 1.5: `Reload data`, tappable icons), then `stale, as of 08:38` (or `stale`) on the header row or the corner marker (index 2). They are not joined into one string, and none of them is read at the top of the page or after the dock (#419, #420, #435).
 
 
-## 18. Widget stacks (#474) — target design, not built
+## 18. Widget stacks (#474) — shipped (S1–S5, #536–#540)
 
-**Target for #474, not yet built.** Nothing in this section describes v1.2.0 behaviour. Design and schema:
+**Shipped: S1–S5 are built and merged on `main` `72d3c4f` (#536–#540), after v1.2.0.** The hardware and device QA pass (TalkBack, keyboard focus and edit mode on a phone) is still pending. Design and schema:
 [design/widget-stacks.md](design/widget-stacks.md). A stack is one home-grid slot holding 1–8 `appWidget` and `card`
 members, created and edited in `launcher.json`. No swipe inside a stack and no auto-rotation in v1.
 
