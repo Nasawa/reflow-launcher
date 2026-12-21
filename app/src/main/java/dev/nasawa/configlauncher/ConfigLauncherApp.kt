@@ -13,10 +13,13 @@ class ConfigLauncherApp : Application() {
     val apps by lazy { InstalledApps(this) }
     /** #299: app-scoped, so a rotate or resize rebuilds widget views, not bindings. */
     val widgetHost by lazy { dev.nasawa.configlauncher.hosted.WidgetHost(this) }
+    /** #474 S3: device-local active member per widgetStack, under filesDir/widgets/ (excluded from backup/transfer). */
+    val stackSelection by lazy { dev.nasawa.configlauncher.store.StackSelectionStore(java.io.File(filesDir, "widgets/stack-selection.json")) }
     val store: ConfigStore by lazy {
         ConfigStore(this, scope, widgetHost).also { s ->
             // #367: the import prompt's warnings ride the engine's Warnings list and status.json; its checks run after each forced load.
             s.engine.extraWarnings = { secretImport.warnings() }
+            s.engine.activeStackMember = { stackId, members -> stackSelection.active(stackId, members) }
             s.afterForcedLoad = { secretImport.check() }
         }
     }

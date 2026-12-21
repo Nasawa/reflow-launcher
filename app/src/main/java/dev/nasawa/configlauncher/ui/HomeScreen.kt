@@ -132,7 +132,8 @@ fun HomeScreen(vm: HomeViewModel) {
     val widgetsVersion by widgets.version.collectAsStateWithLifecycle()
     val bindingsVersion by (widgets.bindings?.version ?: kotlinx.coroutines.flow.MutableStateFlow(0)).collectAsStateWithLifecycle()
     val flowVersion by widgets.flow.version.collectAsStateWithLifecycle()
-    val hostedAll = remember(ui.load.config, widgetsVersion, bindingsVersion, flowVersion) { widgets.tiles(ui.load.config).filter { it.stackId == null } }
+    val hostedAll = remember(ui.load.config, widgetsVersion, bindingsVersion, flowVersion) { widgets.tiles(ui.load.config) }
+    val stackSelVersion by vm.stackSelection.version.collectAsStateWithLifecycle()
     if (BuildConfig.DEBUG) LaunchedEffect(hostedAll) {
         hostedAll.forEach { t -> dev.nasawa.configlauncher.hosted.WidgetRuntime.debug { "${t.id} ${t.state.key} ${t.pkg}/${t.cls} ${t.placement.w}x${t.placement.h}${t.range?.let { r -> " range(below=${r.below} ${r.limitW}x${r.limitH})" } ?: ""}" } }
     }
@@ -999,7 +1000,10 @@ fun HomeScreen(vm: HomeViewModel) {
                         cards = cards,
                         onWidgetLong = { s -> sheetAssisted = assistedOpen(); focusReturn = homeTab.focusReturnFor(s.stopKey()); widgetSheet = s },
                         onPermissions = { id -> focusReturn = homeTab.focusReturnFor("l:$id"); detailFor = id }, windowWidthClass = widthClass, tab = homeTab,
-                        hosted = hostedAll.filter { t -> t.placement.page == it.id }, runtime = widgets,
+                        hosted = hostedAll.filter { t -> t.stackId == null && t.placement.page == it.id },
+                        stacks = remember(ui.load.config, consentReport, hostedAll, it.id, stackSelVersion) {
+                            WidgetStackUi.stacks(ui.load.config, consentReport, hostedAll, it.id, activeFor = vm.stackSelection::active)
+                        }, runtime = widgets,
                         onHostedLong = { t -> sheetAssisted = assistedOpen(); if (homeTab.has("h:" + t.id)) focusReturn = homeTab.focusReturnFor("h:" + t.id); hostedSheet = t }, onHostedTap = ::hostedTap,
                         onCell = { w, h -> if (widgets.setCell(w, h)) hostedScope.launch(kotlinx.coroutines.Dispatchers.IO) { vm.store.engine.appWidgetsChanged() } },
                         elementActions = elementActions, selected = selectedElement,
@@ -1571,7 +1575,9 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                      cards: CardHost? = null,
                      onWidgetLong: (WidgetSheetFor) -> Unit = {}, onPermissions: (String) -> Unit = {},
                      windowWidthClass: HomeGeometry.WidthClass? = null,
-                     hosted: List<dev.nasawa.configlauncher.hosted.HostedWidgets.Tile> = emptyList(), runtime: dev.nasawa.configlauncher.hosted.WidgetRuntime? = null,
+                     hosted: List<dev.nasawa.configlauncher.hosted.HostedWidgets.Tile> = emptyList(),
+                     stacks: List<WidgetStackUi.StackTile> = emptyList(),
+                     runtime: dev.nasawa.configlauncher.hosted.WidgetRuntime? = null,
                      onHostedLong: (dev.nasawa.configlauncher.hosted.HostedWidgets.Tile) -> Unit = {}, onHostedTap: (dev.nasawa.configlauncher.hosted.HostedWidgets.Tile) -> (() -> Unit)? = { null },
                      onCell: (Float, Float) -> Unit = { _, _ -> },
                      elementActions: (String, ElementKind) -> List<CustomAccessibilityAction> = { _, _ -> emptyList() },
@@ -1584,12 +1590,20 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
     val byCell = page.items.associateBy { (it.item.x ?: 0) to (it.item.y ?: 0) }
     // #440: the Tab stops of this page in TalkBack's order (row-major by grid index); bound hosted widgets are Android views
     // and keep the view system's own focus handling, so they are not part of the chain.
-    val stopKeys = remember(page.items, tiles, live, hosted, grid.columns) {
+    val stopKeys = remember(page.items, tiles, live, hosted, stacks, grid.columns) {
         buildList {
             page.items.forEach { add(gridTraversalIndex(it.item.x ?: 0, it.item.y ?: 0, grid.columns) to "i:" + it.item.id) }
             tiles.forEach { add(gridTraversalIndex(it.placement.x, it.placement.y, grid.columns) to "t:" + (it.id ?: "${it.placement.x},${it.placement.y}")) }
             live.forEach { add(gridTraversalIndex(it.placement.x, it.placement.y, grid.columns) to "l:" + it.id) }
             hosted.forEach { add(gridTraversalIndex(it.placement.x, it.placement.y, grid.columns) to "h:" + it.id) }
+            stacks.forEach { s ->
+                val key = when (val a = s.active) {
+                    is WidgetStackUi.ActiveMember.Hosted -> "h:" + a.tile.id
+                    is WidgetStackUi.ActiveMember.LiveCard -> "l:" + a.live.id
+                    is WidgetStackUi.ActiveMember.ConsentPlaceholder -> "t:" + (a.tile.id ?: "${s.placement.x},${s.placement.y}")
+                }
+                add(gridTraversalIndex(s.placement.x, s.placement.y, grid.columns) to key)
+            }
         }.sortedBy { it.first }.map { it.second }
     }
     val chain = remember(stopKeys) { TabChain(stopKeys) }
@@ -1701,8 +1715,9 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
             val baseYDp = (originY + padDp).dp
             // #362 RW-2: a card picture's `overflow` ink, under the app grid and every card: decorative (no pointer input, no
             // semantics), inside this page so it moves with it, and clipped to the pager's slot (the page's bounds).
-            if (cards != null && live.isNotEmpty()) Box(Modifier.fillMaxSize().clipToBounds()) {
-                live.forEach { l ->
+            val stackLive = stacks.mapNotNull { (it.active as? WidgetStackUi.ActiveMember.LiveCard)?.live }
+            if (cards != null && (live.isNotEmpty() || stackLive.isNotEmpty())) Box(Modifier.fillMaxSize().clipToBounds()) {
+                (live + stackLive).forEach { l ->
                     val p = l.placement
                     val (hostW, hostH) = HomeGeometry.widgetHostSizeDp(p.w, p.h, cellWDp.value, cellHDp.value)
                     val (offX, offY) = HomeGeometry.widgetHostOffsetDp(p.w, p.h, cellWDp.value, cellHDp.value)
@@ -1860,6 +1875,69 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                     after = Modifier.hostedEdge(stops, hostKey, forward = true),
                     onTabFocusable = { stops?.setCanFocus(hostKey, it) }, onPage = onPage,
                     onHostView = { v -> tab?.setHostView(hostKey, v) })
+            } }
+            // #474 S3: widget stacks render ONLY their active member at the stack's shared size (hidden members are never composed).
+            stacks.forEach { s -> key("stack-" + s.id) {
+                val p = s.placement
+                when (val active = s.active) {
+                    is WidgetStackUi.ActiveMember.Hosted -> {
+                        val t = active.tile
+                        key(t.id) {
+                            val bound = t.state == dev.nasawa.configlauncher.hosted.HostedWidgets.State.BOUND && t.appWidgetId != null && runtime != null
+                            val hostKey = "h:" + t.id
+                            if (!bound) stops?.setCanFocus(hostKey, true)
+                            val (provMinW, provMinH) = runtime?.providerMinDp(t.pkg, t.cls) ?: (0f to 0f)
+                            val (hostW, hostH) = HomeGeometry.widgetHostSizeDp(p.w, p.h, cellWDp.value, cellHDp.value, provMinW, provMinH)
+                            val (offX, offY) = HomeGeometry.widgetHostOffsetDp(p.w, p.h, cellWDp.value, cellHDp.value, provMinW, provMinH)
+                            HostedWidgetCell(t, runtime, hostW, hostH, onLong = { onHostedLong(t) }, onTap = onHostedTap(t),
+                                modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp)
+                                    .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) }
+                                    .then(if (bound) Modifier else Modifier.tabStop(stops, hostKey)).stopId(tab, hostKey),
+                                actions = elementActions(s.id, ElementKind.APP_WIDGET),
+                                entry = Modifier.hostedEntry(stops, hostKey), before = Modifier.hostedEdge(stops, hostKey, forward = false),
+                                after = Modifier.hostedEdge(stops, hostKey, forward = true),
+                                onTabFocusable = { stops?.setCanFocus(hostKey, it) }, onPage = onPage,
+                                onHostView = { v -> tab?.setHostView(hostKey, v) })
+                        }
+                    }
+                    is WidgetStackUi.ActiveMember.ConsentPlaceholder -> {
+                        val t = active.tile
+                        val (hostW, hostH) = HomeGeometry.consentTileSizeDp(p.w, p.h, cellWDp.value, cellHDp.value)
+                        ConsentTile(
+                            t, onReview = { onTile(t) },
+                            modifier = Modifier.offset(baseXDp + cellWDp * p.x, baseYDp + cellHDp * p.y).size(hostW.dp, hostH.dp)
+                                .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) }
+                                .tabStop(stops, "t:" + (t.id ?: "${p.x},${p.y}")).stopId(tab, "t:" + (t.id ?: "${p.x},${p.y}")),
+                            onLongPress = { onWidgetLong(WidgetSheetFor(t, null)) },
+                            actions = elementActions(s.id, ElementKind.CONSENT_TILE),
+                        )
+                    }
+                    is WidgetStackUi.ActiveMember.LiveCard -> {
+                        val l = active.live
+                        val (hostW, hostH) = HomeGeometry.widgetHostSizeDp(p.w, p.h, cellWDp.value, cellHDp.value)
+                        val (offX, offY) = HomeGeometry.widgetHostOffsetDp(p.w, p.h, cellWDp.value, cellHDp.value)
+                        val view = cards?.view(l.id)
+                        if (cards != null && view != null) {
+                            CardTile(
+                                view, minOf(cellWDp.value, cellHDp.value),
+                                focusTrack = tab?.let { it to ("l:" + l.id) },
+                                modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp)
+                                    .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) },
+                                tabStop = Modifier.tabStop(stops, "l:" + l.id, card = true).stopId(tab, "l:" + l.id), tabTail = Modifier.tabTail(stops, "l:" + l.id), tabRev = Modifier.tabRev(stops, "l:" + l.id),
+                                pictures = cards.pictures,
+                                onLongPress = { onWidgetLong(WidgetSheetFor(null, l)) }, onPermissions = { onPermissions(l.id) },
+                                onReload = { cards.reload(l.id) }, onTap = { t, path -> cards.tap(l.id, t, path) }, appIcon = cards::appIcon,
+                                actions = elementActions(s.id, ElementKind.LIVE_CARD),
+                            )
+                        } else LiveCardTarget(
+                            l, onLongPress = { onWidgetLong(WidgetSheetFor(null, l)) }, onPermissions = { onPermissions(l.id) },
+                            modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp)
+                                .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) }
+                                .tabStop(stops, "l:" + l.id).stopId(tab, "l:" + l.id),
+                            actions = elementActions(s.id, ElementKind.LIVE_CARD),
+                        )
+                    }
+                }
             } }
             // #303 §16.7.2: in edit mode a widget or card is dragged by its whole span (on top, so the widget's own
             // touches pause while editing); it lands only on a fully free rectangle, in one write.

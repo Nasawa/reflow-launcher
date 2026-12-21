@@ -94,7 +94,7 @@ class CardHost internal constructor(
     private var reloading by mutableStateOf(emptySet<String>())
     private var announced by mutableStateOf<Pair<String, String>?>(null)
 
-    private fun element(id: String) = config.elements.orEmpty().firstOrNull { (it["id"] as? JsonPrimitive)?.content == id }
+    private fun element(id: String) = Elements.walk(config, featureLevel).firstOrNull { it.id == id }?.element
 
     fun spec(id: String): CardSpec.Spec? = element(id)?.let(CardSpec::parse)
 
@@ -157,8 +157,8 @@ class CardHost internal constructor(
     }
 
     private fun link(id: String, spec: CardSpec.Spec, template: String, nodePath: String) {
-        val index = config.elements.orEmpty().indexOfFirst { (it["id"] as? JsonPrimitive)?.content == id }
-        val path = "elements[$index].$nodePath.tap"
+        val entry = Elements.walk(config, featureLevel).firstOrNull { it.id == id }
+        val path = "${entry?.path ?: "elements[-1]"}.$nodePath.tap"
         val key = "$id|$nodePath"
         when (val d = CardLinks.decide(template, env(id), path, spec.source) { origin -> consent?.isAlwaysAllowed(id, origin) == true }) {
             is CardLinks.Decision.Refused -> {
