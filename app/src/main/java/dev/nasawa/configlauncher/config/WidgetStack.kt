@@ -108,7 +108,7 @@ object WidgetStack : Elements.ElementType {
             val members = memberIds(e)
             val shownMembers = walkedByStack[id].orEmpty().map { it.id }
             val candidates = shownMembers.ifEmpty { members }
-            val active = activeFor(id, candidates)?.takeIf { it in members } ?: candidates.firstOrNull()
+            val active = activeFor(id, candidates)?.takeIf { it in candidates } ?: candidates.firstOrNull()
             out[id] = members to active
         }
         return out

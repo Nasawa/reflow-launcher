@@ -102,4 +102,44 @@ class SourcePlanTest {
         val req = SourcePlan.sources(c, 7, both, secrets = lookup).single().request
         assertEquals("SourceRequest(a[0])", req.toString())
     }
+
+    // ---- #474 S3: card members inside a widgetStack ----
+
+    private fun stackDoc(vararg elements: String, featureLevel: Int = Elements.FEATURE_LEVEL): LauncherConfig {
+        val s = """{"schemaVersion":1,"grid":{"columns":4,"rows":12},"pages":[{"id":"home","items":[]},{"id":"two","items":[]}],"elements":[${elements.joinToString(",")}]}"""
+        return (ConfigCodec.decode(s, featureLevel = featureLevel) as? ParseResult.Ok)?.config
+            ?: error("invalid: ${(ConfigCodec.decode(s, featureLevel = featureLevel) as ParseResult.Invalid).errors}")
+    }
+
+    private fun stackCardMember(id: String, sources: String, requires: Int = 7, title: String? = null) =
+        """{"id":"$id","type":"card","requires":$requires,${title?.let { """"title":"$it",""" } ?: ""}"capabilities":[{"kind":"data.file"},{"kind":"net.fetch","origins":["https://ha.example.com"],"secrets":["ha"]}],"data":{"sources":$sources},"layouts":{"4x2":[{"type":"text","text":"hi"}]}}"""
+
+    @Test fun stackCardMembersUseStackPageAndMemberSourcePath() {
+        val aw = """{"id":"m-aw","type":"appWidget","content":{"provider":{"package":"com.example.w","class":".W"}}}"""
+        val cm = stackCardMember("m-card", """[{"name":"one","url":"https://ha.example.com/x","every":"PT2M"}]""", title = "Stack Card")
+        val stack = """{"id":"st","type":"widgetStack","requires":8,"page":"two","x":0,"y":0,"w":4,"h":2,"members":[$aw,$cm]}"""
+        val c = stackDoc(stack)
+        val s = SourcePlan.sources(c, Elements.FEATURE_LEVEL, approved = { id -> if (id == "m-card") setOf(o("https://ha.example.com")) else emptySet() }, allowed = { it == "m-card" })
+        assertEquals(1, s.size)
+        assertEquals("one", s[0].name)
+        assertEquals("two", s[0].page)
+        assertEquals(2 * 60_000L, s[0].everyMs)
+        assertEquals("elements[0].members[1].data.sources[0]", s[0].sourcePath)
+        assertEquals("m-card", s[0].request.elementId)
+        assertEquals("Stack Card", s[0].request.widget)
+        assertEquals(setOf(o("https://ha.example.com")), s[0].request.approvedOrigins)
+    }
+
+    @Test fun skippedOrDisabledStackAndSkippedMemberAreExcludedFromSourcePlan() {
+        val cm = stackCardMember("m-card", """[{"name":"one","url":"https://ha.example.com/x"}]""")
+        val futureCm = stackCardMember("m-future", """[{"name":"two","url":"https://ha.example.com/y"}]""", requires = 9)
+        val stack = """{"id":"st","type":"widgetStack","requires":8,"page":"home","x":0,"y":0,"w":4,"h":2,"members":[$cm,$futureCm]}"""
+        // At FL_FETCH (7), the whole stack is skipped -> no sources.
+        assertTrue(SourcePlan.sources(stackDoc(stack, featureLevel = 7), 7, both).isEmpty())
+        // At FL_WIDGET_STACK (8), m-card is scheduled and m-future (requires: 9) is skipped.
+        assertEquals(listOf("m-card"), SourcePlan.sources(stackDoc(stack), Elements.FEATURE_LEVEL, both).map { it.request.elementId })
+        // Disabled stack (enabled: false) -> no sources.
+        val disabledStack = """{"id":"st","type":"widgetStack","requires":8,"enabled":false,"page":"home","x":0,"y":0,"w":4,"h":2,"members":[$cm]}"""
+        assertTrue(SourcePlan.sources(stackDoc(disabledStack), Elements.FEATURE_LEVEL, both).isEmpty())
+    }
 }

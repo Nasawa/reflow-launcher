@@ -2,6 +2,7 @@
 <!-- #158 review: widget approvals are per phone (ux.md §17, Q-D6). allowBackup=false covers Android 11 and older;
      on Android 12+ these rules keep consent/ out of cloud backup and device-to-device transfer.
      #299: widgets/bindings.json too: an appWidgetId means nothing on another device (D2, no restore).
+     #474: widgets/stack-selection.json too: per-stack shown member ids stay device-local.
      #363: cards/ is each card's last good data file (reflow-widgets.md §4.6): a private cache, not backed up.
      #366: secrets/ holds sealed secret values (reflow-widgets.md §6.1). The Keystore key never leaves the device, so a
      restored copy could not be opened anyway; it is kept out of backup and transfer so the ciphertext doesn't travel. -->

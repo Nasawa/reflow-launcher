@@ -327,4 +327,69 @@ class WidgetStackWalkTest {
         assertTrue(generated !in Elements.allIds(c))
     }
 
+
+    // ---- Grace's S2 test-gap nits (N08, N11, N13, N14, N15) ----
+
+    @Test fun n08AddStackWhoseMemberIdCollidesIsRejected() {
+        val topAw = """{"id":"top-w","type":"appWidget","requires":5,"page":"home","x":0,"y":0,"w":2,"h":1,"content":{"provider":{"package":"com.example.w","class":".W"}}}"""
+        val c = ok(doc("$topAw,${stack(awMember)}"))
+
+        // Stack whose member ID collides with a top-level element ID is rejected.
+        val collideTop = Json.parseToJsonElement(
+            stack("""{"id":"top-w","type":"appWidget","content":{"provider":{"package":"com.example.w","class":".W"}}}""", id = "stack-new-1", y = 4, h = 1)
+        ).jsonObject
+        assertFalse("member ID colliding with top-level element must be rejected", Edits.apply(c, Edit.AddElement(collideTop)).applied)
+
+        // Stack whose member ID collides with an existing stack's member ID is rejected.
+        val collideMember = Json.parseToJsonElement(stack(awMember, id = "stack-new-2", y = 4, h = 1)).jsonObject
+        assertFalse("member ID colliding with existing stack member must be rejected", Edits.apply(c, Edit.AddElement(collideMember)).applied)
+    }
+
+    @Test fun n11SkippedStackWhoseMemberProviderChangedKeepsBindingUntouched() {
+        val host = FakeHost(setOf(501))
+        val wb = WidgetBindings(tmp.newFolder("b_n11"), host)
+        val b = WidgetBindings.Binding(501, WidgetBindings.Provider("com.example.weather", ".WeatherWidget"), "personal", WidgetBindings.State.BOUND)
+        wb.put("m-weather", b)
+
+        // Stack is skipped (requires: 9) AND member's provider changed to .OtherWidget: binding must stay untouched.
+        val changedMember = """{"id":"m-weather","type":"appWidget","content":{"provider":{"package":"com.example.other","class":".OtherWidget"}}}"""
+        val skippedStack = ok(doc(stack(changedMember, requires = 9)))
+        wb.settle(skippedStack)
+        assertEquals("skipped stack keeps binding even when provider changed", b, wb.binding("m-weather"))
+        assertTrue("appWidgetId not deleted", host.deleted.isEmpty())
+    }
+
+    @Test fun n13DisabledStackOmitsHostedTilesButKeepsBindings() {
+        val host = FakeHost(setOf(502))
+        val wb = WidgetBindings(tmp.newFolder("b_n13"), host)
+        val b = WidgetBindings.Binding(502, WidgetBindings.Provider("com.example.weather", ".WeatherWidget"), "personal", WidgetBindings.State.BOUND)
+        wb.put("m-weather", b)
+        val providers = HostedWidgets.Providers { _, _, _ -> HostedWidgets.Facts("Weather") }
+
+        val disabled = ok(doc(stack("$awMember,$cardMember", extra = ""","enabled":false""")))
+        wb.settle(disabled)
+        assertEquals("disabled stack keeps binding", b, wb.binding("m-weather"))
+        assertTrue("disabled stack emits no hosted tiles", HostedWidgets.tiles(disabled, wb.all(), providers).isEmpty())
+    }
+
+    @Test fun n14WidgetStacksStatusWithSkippedFirstMemberListsAllAndActivatesFirstShown() {
+        val skippedFirst = """{"id":"m-future","type":"card","requires":9,"title":"Future","layouts":{"4x2":[{"type":"text","text":"hi"}]}}"""
+        val c = ok(doc(stack("$skippedFirst,$cardMember")))
+        val st = WidgetStack.status(c)["stack-glance"]!!
+        assertEquals(listOf("m-future", "m-status"), st.first)
+        assertEquals("m-status", st.second)
+    }
+
+    @Test fun n15DefaultActiveInConfigEngineIsFirstShownMemberWithoutOverride() = runBlocking {
+        val dir = tmp.newFolder("src_n15")
+        val src = LocalFileSource(dir)
+        src.file.writeText(doc(stack("$awMember,$cardMember")))
+        val engine = ConfigEngine(src, LastGoodStore(tmp.newFolder("lg_n15")), stabilityMs = 0, clock = { 5000L })
+        // Do NOT override engine.activeStackMember: verify default is first shown member.
+        engine.poll()
+        val status = Json.parseToJsonElement(String(src.readSidecar("", StatusJson.FILE, 65536)!!, Charsets.UTF_8)).jsonObject
+        val ws = status["widgetStacks"]!!.jsonObject["stack-glance"]!!.jsonObject
+        assertEquals(listOf("m-weather", "m-status"), ws["members"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertEquals("m-weather", ws["active"]!!.jsonPrimitive.content)
+    }
 }

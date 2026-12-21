@@ -26,11 +26,14 @@ object SourcePlan {
                 allowed: (elementId: String) -> Boolean = { true }): List<RefreshScheduler.Source> {
         if (featureLevel < Elements.FL_FETCH) return emptyList()
         val out = ArrayList<RefreshScheduler.Source>()
-        config.elements.orEmpty().forEachIndexed { n, e ->
-            if (Elements.typeOf(e, featureLevel) != Card) return@forEachIndexed
-            val id = e.str("id") ?: return@forEachIndexed
-            val page = e.str("page") ?: return@forEachIndexed
-            if (!allowed(id)) return@forEachIndexed
+        Elements.walk(config, featureLevel).forEach { entry ->
+            if (!entry.shown) return@forEach
+            if ((entry.stack?.get("enabled") as? JsonPrimitive)?.content == "false") return@forEach
+            val e = entry.element
+            if (Elements.typeOf(e, featureLevel) != Card) return@forEach
+            val id = entry.id
+            val page = entry.placement?.page ?: return@forEach
+            if (!allowed(id)) return@forEach
             val origins = approved(id)
             val all = ((e["data"] as? JsonObject)?.get("sources") as? JsonArray).orEmpty()
             val usable = Card.usableSources(e)
@@ -44,9 +47,9 @@ object SourcePlan {
                 val auth = (so["auth"] as? JsonArray).orEmpty().mapNotNull { a ->
                     (a as? JsonObject)?.let { AuthPlacement.Auth(it.str("secret") ?: return@mapNotNull null, it.str("as") ?: return@mapNotNull null, it.str("name")) }
                 }
-                val req = SourceFetcher.SourceRequest(n, id, e.str("title")?.takeIf { it.isNotBlank() } ?: id, i, url, headers, auth, origins,
+                val req = SourceFetcher.SourceRequest(entry.index, id, e.str("title")?.takeIf { it.isNotBlank() } ?: id, i, url, headers, auth, origins,
                     SecretFingerprint.of(auth, url, secrets))
-                out += RefreshScheduler.Source(name, page, every, "elements[$n].data.sources[$i]", req)
+                out += RefreshScheduler.Source(name, page, every, "${entry.path}.data.sources[$i]", req)
             }
         }
         return out

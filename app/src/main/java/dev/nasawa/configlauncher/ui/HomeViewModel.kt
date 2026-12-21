@@ -28,6 +28,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     val secretActions = graph.secretActions
     /** #300: hosted widgets (providers, tiles, status). */
     val widgets = graph.widgets
+    /** #474 S3: device-local active member per widgetStack. */
+    val stackSelection = graph.stackSelection
     /** #369 RW-9: the refresh scheduler and the gates home feeds it. Both are inert below FL_FETCH (7). */
     val refresh = graph.refresh
     val refreshGates = dev.nasawa.configlauncher.fetch.RefreshGates(AndroidRefreshPlatform(app), refresh::setGates)
@@ -88,6 +90,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         // and home start), never on a timer.
         // Any provider, binding or cell-size change refreshes status.json `appWidgets` (deduplicated by the engine).
         viewModelScope.launch(Dispatchers.IO) { widgets.refresh() }
+        viewModelScope.launch(Dispatchers.IO) { stackSelection.version.drop(1).collect { store.engine.refreshStatus() } }
         viewModelScope.launch(Dispatchers.IO) {
             combine(widgets.version, widgets.bindings?.version ?: flowOf(0)) { a, b -> a to b }.collect {
                 store.engine.appWidgetsChanged()
