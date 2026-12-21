@@ -32,6 +32,8 @@ class SourceFetcher(
     private val secrets: SecretStore,
     private val acks: HttpSecretAcks,
     private val featureLevel: Int = Elements.FEATURE_LEVEL,
+    /** #371 M3 (§5): where the fingerprint a waiting source saw is kept in memory, keyed by canonical origin. */
+    private val certWaits: CertWaits = CertWaits(),
 ) {
     /**
      * What to fetch. [elementIndex] is N in `elements[N]`; [widget] is the card's title, else its id. [url], [headers] and [auth]
@@ -68,7 +70,7 @@ class SourceFetcher(
         }
     }
 
-    enum class Waiting { SecretMissing, SecretRejected, NeedsOk }
+    enum class Waiting { SecretMissing, SecretRejected, NeedsOk, NeedsPin, CertChanged }
     enum class Failure { Refused, Unreachable, Tls, TimedOut, BadAnswer, BadRequest, Unapproved }
 
     sealed interface Outcome {
@@ -142,9 +144,15 @@ class SourceFetcher(
             is Reply.Refused -> Outcome.Failed(Failure.Refused, refused(path, reply))
             is Reply.Unreachable -> Outcome.Failed(Failure.Unreachable, FetchWarnings.unreachable(path, reply.origin.ifEmpty { origin }))
             is Reply.TlsFailed -> Outcome.Failed(Failure.Tls, FetchWarnings.tlsFailed(path, reply.origin))
-            // #371 M2: until M3 maps these to Outcome.Wait, they fail exactly as an ordinary TLS failure does today.
-            is Reply.NeedsPin -> Outcome.Failed(Failure.Tls, FetchWarnings.tlsFailed(path, reply.origin))
-            is Reply.CertChanged -> Outcome.Failed(Failure.Tls, FetchWarnings.tlsFailed(path, reply.origin))
+            // #371 M3 (§5): a self-signed certificate waiting for the person to trust it pauses the source without backoff.
+            is Reply.NeedsPin -> {
+                certWaits.record(reply.origin, reply.fingerprint, CertWaits.Why.NeedsPin)
+                Outcome.Wait(Waiting.NeedsPin, FetchWarnings.certNeedsPin(path, reply.origin))
+            }
+            is Reply.CertChanged -> {
+                certWaits.record(reply.origin, reply.newFingerprint, CertWaits.Why.CertChanged)
+                Outcome.Wait(Waiting.CertChanged, FetchWarnings.certChanged(path, reply.origin))
+            }
             is Reply.TooLarge -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, reply.origin, FetchWarnings.Why.TooLarge))
             is Reply.Encoded -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, reply.origin, FetchWarnings.Why.Encoded))
             is Reply.Malformed -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, reply.origin, FetchWarnings.Why.Broken))

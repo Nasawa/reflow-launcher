@@ -71,6 +71,14 @@ object FetchWarnings {
         hasLastGood,
     )
 
+    /** `warn_cert_needs_pin` (#371 §8.2): a self-signed certificate with no pin; fetching from [origin] is paused until it is trusted on this phone. */
+    fun certNeedsPin(sourcePath: String, origin: String) =
+        """$sourcePath: "${shown(origin)}" uses a certificate Android doesn't trust, so fetching from it is paused until you trust the certificate on this phone. Open the widget's permissions to check its fingerprint."""
+
+    /** `warn_cert_changed` (ux.md §17.13): the pinned certificate changed; fetching from [origin] is paused until the new one is approved. */
+    fun certChanged(sourcePath: String, origin: String) =
+        """$sourcePath: the certificate for ${shown(origin)} changed. Fetching from it is paused until someone approves the new certificate on this phone; the last good data is shown as stale."""
+
     /** A redirect with no usable address. */
     fun badRedirect(sourcePath: String) =
         "$sourcePath: the server sent a redirect without a usable address, so it wasn't followed. Check the source address."

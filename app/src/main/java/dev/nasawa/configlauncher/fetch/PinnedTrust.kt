@@ -53,6 +53,9 @@ class PinnedTrust(
             if (!unknownIssuerWithKnownIssuerCheck(e, chain, system)) throw e
         }
         try { leaf.checkValidity(now()) } catch (e: CertificateException) { throw e }
+        // Grace's M2 should-fix: an unknown-issuer failure does not prove the signatures are good. Each certificate must be signed
+        // by the next one in the chain, and the last one by its own key when it is self-signed; otherwise an ordinary TLS failure.
+        if (!signaturesVerify(chain)) throw CertificateException("certificate signature does not verify")
         val fp = CertFingerprint.of(leaf)
         val pinned = pins.pin(origin)
         when (pinned) {
@@ -67,6 +70,20 @@ class PinnedTrust(
     override fun getAcceptedIssuers(): Array<X509Certificate> = system.acceptedIssuers
 
     companion object {
+        /**
+         * True when every certificate in [chain] verifies: `chain[i]` against `chain[i+1]`'s key, and the last one against its own
+         * key when it is self-signed (issuer == subject). A last certificate issued by a CA that isn't in the chain can't be checked
+         * here; it is accepted for the pin decision only if the rest of the chain verifies.
+         */
+        fun signaturesVerify(chain: Array<out X509Certificate>): Boolean {
+            if (chain.isEmpty()) return false
+            for (i in chain.indices) {
+                val signer = if (i + 1 < chain.size) chain[i + 1] else chain[i].takeIf { it.issuerX500Principal == it.subjectX500Principal } ?: continue
+                try { chain[i].verify(signer.publicKey) } catch (_: Exception) { return false }
+            }
+            return true
+        }
+
         /** The platform's default trust manager: system anchors only (res/xml/network_security_config.xml adds none). */
         fun systemTrust(): X509TrustManager {
             val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())

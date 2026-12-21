@@ -43,7 +43,9 @@ class ConfigLauncherApp : Application() {
     /** #371 M1/M2: the certificate pins for self-signed https origins (device-local, in consent/, excluded from backup). */
     val certPins by lazy { dev.nasawa.configlauncher.fetch.CertPins(java.io.File(filesDir, "consent")) }
     val fetchClients by lazy { dev.nasawa.configlauncher.fetch.FetchClients { dev.nasawa.configlauncher.fetch.FetchClient(pins = certPins) } }
-    val fetcher by lazy { dev.nasawa.configlauncher.fetch.SourceFetcher(fetchClients, secrets, httpSecretAcks) }
+    /** #371 M3: fingerprints of certificates sources are waiting on, in memory only. */
+    val certWaits by lazy { dev.nasawa.configlauncher.fetch.CertWaits() }
+    val fetcher by lazy { dev.nasawa.configlauncher.fetch.SourceFetcher(fetchClients, secrets, httpSecretAcks, certWaits = certWaits) }
     /**
      * #369 RW-9: when each source fetches (foreground only, no alarm, job, worker or service). A fetch runs on a pool thread, the one wake-up
      * is a coroutine delay in this process, and the clock is `elapsedRealtime`. Inert below FL_FETCH, so at level 6 or lower it sets
