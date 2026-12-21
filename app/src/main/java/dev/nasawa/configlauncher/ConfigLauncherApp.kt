@@ -40,7 +40,9 @@ class ConfigLauncherApp : Application() {
      * #368 RW-8: the fetch runtime, for the scheduler (RW-9). Built at the default feature level (7, `FL_FETCH`). It stays inert (nothing is
      * resolved, connected, prompted for or sent) for a client built at a lower level. No runtime flag.
      */
-    val fetchClients by lazy { dev.nasawa.configlauncher.fetch.FetchClients { dev.nasawa.configlauncher.fetch.FetchClient() } }
+    /** #371 M1/M2: the certificate pins for self-signed https origins (device-local, in consent/, excluded from backup). */
+    val certPins by lazy { dev.nasawa.configlauncher.fetch.CertPins(java.io.File(filesDir, "consent")) }
+    val fetchClients by lazy { dev.nasawa.configlauncher.fetch.FetchClients { dev.nasawa.configlauncher.fetch.FetchClient(pins = certPins) } }
     val fetcher by lazy { dev.nasawa.configlauncher.fetch.SourceFetcher(fetchClients, secrets, httpSecretAcks) }
     /**
      * #369 RW-9: when each source fetches (foreground only, no alarm, job, worker or service). A fetch runs on a pool thread, the one wake-up
