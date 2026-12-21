@@ -1,7 +1,8 @@
 # Widget stacks: several widgets in one home-grid slot (#474)
 
-**Status:** design for #474, **not built**. Author: Archimedes. **Docs only.** It doesn't create issues or change code.
-**Baseline:** main `5db9598`.
+**Status:** **shipped.** S1–S5 are built and merged on `main` `72d3c4f` (S1 #536, S2 #537, S3 #538, S4 #539, S5 #540).
+The hardware and device QA pass (the S3–S5 phone-check rows) is still pending. Author: Archimedes.
+**Baseline:** design written on main `5db9598`; shipped state checked on main `72d3c4f`.
 **Decisions:** Christopher approved the product defaults (2026-12-19): mixed Android widgets and Reflow cards, a
 `widgetStack` element with `members[]` and one shared size, tap on the dots plus TalkBack and keyboard (no swipe in
 v1), no auto-rotation, create and edit in `launcher.json` with whole-stack move, resize and remove plus remove member
@@ -17,7 +18,7 @@ Related docs:
 
 | # | Ruling |
 |---|---|
-| S-1 | New `elements[]` type `widgetStack`. It takes the **next free feature level when its schema PR merges** (8 if nothing else lands first; `windowOverrides` has no reserved number). `schemaVersion` stays 1. |
+| S-1 | New `elements[]` type `widgetStack`. It takes the **next free feature level when its schema PR merges** (8 if nothing else lands first; `windowOverrides` has no reserved number). `schemaVersion` stays 1. **Shipped:** `widgetStack` took level 8 (`Elements.FL_WIDGET_STACK = 8`, and `Elements.FEATURE_LEVEL = 8`). |
 | S-2 | The stack owns `page, x, y, w, h`. `members[]` holds **1–8** `appWidget` and `card` objects (mixed), each with a file-wide unique `id` and **no placement keys**. Two or more is the normal case; one is allowed after a removal (§5). |
 | S-3 | Older launchers skip the stack as an unknown type (or as too new when `requires` is set) and keep the stack and its cells reserved, through the existing skip path. |
 | S-4 | One **shared element + member walk** feeds `WidgetBindings.settle`, `WidgetRuntime.silentBind`, `HostedWidgets.tiles`, consent cleanup, ID uniqueness, `status.json` and element edits, so member bindings and approvals are never orphaned. |
@@ -26,7 +27,7 @@ Related docs:
 | S-7 | Only the **active member is composed**, so hidden members never enter Tab or TalkBack order. A member switch reuses the #511 focus-parking discipline, so focus never jumps to a neighbouring widget. |
 | S-8 | Not in v1: swipe inside a stack, auto-rotation, drag-to-create on the phone, nested stacks, app or folder members. |
 | S-9 | A stack with 1 member stays a stack (matches folders). An empty stack is rejected on load and deleted by an edit. |
-| S-10 | The stack **and** each member count toward the 32-element cap (`Limits.MAX_ELEMENTS`). At most 8 members per stack. |
+| S-10 | The stack **and** each member count toward the 32-element cap (`Limits.MAX_ELEMENTS`). At most 8 members per stack. A stack that is itself skipped counts only as 1 (§2.4). |
 
 ## 1. Research: how others do stacks
 
@@ -89,6 +90,12 @@ explicit tap target (the dots) plus TalkBack and keyboard, and leaves swipe for 
 The schema adds `$defs/widgetStack` and a `members` item that is `oneOf` the card and appWidget definitions with the
 placement keys forbidden. The element base block's description lists `widgetStack` and its level.
 
+**Forward compatibility (S1 review note):** the nested-stack check applies only to a member this launcher can show.
+A member whose own `requires` is above the launcher's level is skipped with the usual warning before its type is
+checked, so a nested `widgetStack` member with, for example, `requires: 9` is **skipped with a warning, not rejected**
+as nested. This matches the forward-compatibility rule: an element that needs a newer level is kept verbatim and
+never validated further. Both the phone and `scripts/validate.py` do this.
+
 ### 2.3 Older launchers and forward compatibility
 
 - A launcher below the stack's level skips the whole `widgetStack` through the existing path: unknown `type`, or
@@ -103,12 +110,18 @@ placement keys forbidden. The element base block's description lists `widgetStac
 ### 2.4 Limits
 
 - `Limits.MAX_ELEMENTS = 32` counts top-level elements **plus** every stack member, shown or skipped.
+- **Skipped stacks (S1 review note):** "every stack member" means every member of a stack this launcher **shows**.
+  Every member of a shown stack counts, whether that member is shown or skipped. A stack that is **itself skipped**
+  (for example `requires: 9` at level 8, or a launcher below level 8) counts only as 1 skipped element: its members
+  are neither inspected nor counted. So 30 top-level elements plus such a stack with 3 members is accepted. This
+  matches §2.3 ("Members are not looked at"), and both the phone (`Validator`) and `scripts/validate.py` behave
+  this way, because a skipped element's type validation, which adds its members, never runs.
 - `Limits.MAX_STACK_MEMBERS = 8` per stack.
 - Agents are told both limits in AGENTS.md / the schema README when S1 lands.
 
 ## 3. The shared element + member walk
 
-Today several places read `c.elements` directly and filter on `type == "appWidget"` or look cards up by element
+Before S2, several places read `c.elements` directly and filtered on `type == "appWidget"` or looked cards up by element
 id: `WidgetBindings.settle` (lines ~94–128), `ConsentStore.settle` (the id set and `byId` map), `HostedWidgets.tiles`,
 `WidgetRuntime.silentBind`, the status writer, and the element edits and undo merge. A member is invisible to all of
 them unless they look inside stacks, and a member whose binding or approval is treated as "gone" would be deleted.
@@ -131,6 +144,9 @@ Everything that keys device-local state by element id uses the walk:
 | Consent cleanup (`ConsentStore.settle`, `Consent.cards`) | Member cards keep their approvals; a member card is a card for consent. |
 | ID uniqueness | Members join the file-wide id set. |
 | `status.json` | Member ids appear in `appWidgets` and `consent` like top-level ones. New, optional: `widgetStacks`: stack id → `{ "members": [...ids in order...], "active": "<member id>" }`. |
+| Refresh schedule (`fetch/SourcePlan.kt`, S3) | A card member's `net.fetch` sources are scheduled from the walk, with the stack's page; a member is left out when the member or its stack is skipped, or when the stack is `enabled: false`. |
+| Card lookup and tap links (`ui/CardHost.kt`, S3) | `element(id)` finds a card member through the walk. `link(...)` reports a refused or confirmed tap link at the walk's path, so a member's warning path is `elements[i].members[j]…`. |
+| Element names (`ui/ElementActions.kt`, S5) | `ElementInfo.name` finds a member through the walk, so sheets and menus name a member by its own `title` or label. |
 | Element edits, undo merge, reserved cells | Move, resize and remove act on the stack as a whole; removing a stack removes its members' bindings and approvals through the same held/Undo path as a removed widget. Reserved cells are the stack's cells. |
 
 Hidden members keep their bindings, approvals, fetched data and refresh schedule. Hiding is only about drawing and
@@ -161,6 +177,9 @@ input, never about state.
 - **Device-local selection:** a small store keyed by **stack id → shown member id**, device-local like the binding
   and consent stores (excluded from backup and transfer), and kept across activity recreation like `PageById`
   keeps the page by id. Never written to `launcher.json`.
+- **Shipped store:** `store/StackSelectionStore.kt` keeps it in `filesDir/widgets/stack-selection.json`, under
+  `widgets/`, which `res/xml/data_extraction_rules.xml` excludes from cloud backup and device transfer. If the
+  saved member is absent, removed or skipped, it falls back to the first shown member without changing the file.
 - If the stored member id is no longer in the stack, show the **first** member. If nothing is stored, show the first.
 - If an agent reorder moves members, the shown member follows its id.
 - **Only the active member is composed.** Hidden members have no views, so they can't take Tab focus, TalkBack
@@ -247,7 +266,8 @@ Each step is its own PR where practical. S2 can land before S3 with no visible c
 
 ## 10. QA matrix (Sprite and Grace)
 
-Target behaviour for #474, not built. Debug and minified (r8) builds must agree.
+Target behaviour for #474. S1–S5 are built and merged on `main` `72d3c4f` (#536–#540); the hardware and device QA
+rows are still pending. Debug and minified (r8) builds must agree.
 
 | ID | Step | Check | Expected |
 |---|---|---|---|

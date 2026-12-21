@@ -572,9 +572,9 @@ Grace's emulator QA pass on main `5db9598` (debug builds), against the RW-12 mat
 
 **Known gaps from this pass** (listed in `docs/release-notes/v1.2.0.md`): the signed release APK, real-device TalkBack, fold and tablet, API 36 on the box, a real reboot, and on-screen readout rendering, skip tile, offline fallback and rotation on the box emulators.
 
-## 24. Self-signed HTTPS certificate trust (#371, RW-11): target, not built
+## 24. Self-signed HTTPS certificate trust (#371, RW-11): M1–M4 built, M5 device pass pending
 
-Design: [design/tofu-https.md](design/tofu-https.md) §9; UX: [ux.md](ux.md) §17.13 (#371 target subsection). These checks apply once #371 lands.
+Design: [design/tofu-https.md](design/tofu-https.md) §9; UX: [ux.md](ux.md) §17.13 (#371 subsection). M1–M4 are built and merged on `main` `72d3c4f` (#541–#544). The automated checks below are covered by JVM and Compose tests in those PRs. The manual rows (M5: emulator and a phone against a self-signed LAN server) are still pending the device pass.
 
 Automated (JVM, `TestNet.kt` / `TestTls`, not MockWebServer):
 - A certificate the system trusts is accepted, with or without a pin for that origin, and the hostname is still checked.
@@ -591,9 +591,9 @@ Manual (emulator and a phone against a self-signed LAN server, for example `http
 - `Forget certificate` asks first, then fetching pauses until the certificate is trusted again. `Forget approval` keeps the pin.
 - After a backup or device transfer, pins are not carried over.
 
-## 25. Widget stacks (#474) — target design, not built
+## 25. Widget stacks (#474) — shipped (S1–S5, #536–#540); device QA pending
 
-**Target for #474, not yet built.** These checks apply only once the #474 milestones land; none describes v1.2.0.
+**Shipped: S1–S5 are built and merged on `main` `72d3c4f` (#536–#540).** The JVM, Robolectric and Compose checks landed with those PRs. The hardware and device QA rows (phone, TalkBack, keyboard focus, RTL, edit mode) are still pending device verification.
 Design: [design/widget-stacks.md](design/widget-stacks.md) §9–§10. UX: [ux.md](ux.md) §18. Debug and minified (r8) builds must agree.
 
 | ID | Step | Check | Expected |
