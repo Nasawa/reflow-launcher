@@ -594,7 +594,7 @@ fun HomeScreen(vm: HomeViewModel) {
                     ElementUndo.Undone.Same -> {
                         // #469 nit 1: the card is back on this page: TalkBack (or the keyboard) goes to it, not to the top bar.
                         val id = snack.removed.id
-                        scope.launch { restoreFocusTo(FocusReturn("l:$id", listOf("t:$id", "h:$id"), arriving = true)) }
+                        scope.launch { restoreFocusTo(FocusReturn("l:$id", listOf("s:$id", "t:$id", "h:$id"), arriving = true)) }
                     }
                     is ElementUndo.Undone.Moved -> { note(bidi(R.string.undo_element_moved, snack.name, pageName(out.pageId))) }
                     ElementUndo.Undone.Back -> note(bidi(R.string.undo_element_back, snack.name))
@@ -841,15 +841,14 @@ fun HomeScreen(vm: HomeViewModel) {
                             onDismiss = { if (elementSnack == u) { elementSnack = null; endUndoWindow(u) } })
                     }
                     memberSnack?.let { ms ->
-                        LaunchedEffect(ms) {
-                            kotlinx.coroutines.delay(undoWindowMs)
-                            if (memberSnack == ms) { memberSnack = null; endMemberUndoWindow(ms) }
-                        }
-                        Snackbar(
-                            modifier = Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                            action = { TextButton(onClick = { undoStackMember(ms) }) { Text(stringResource(R.string.merge_undo)) } },
-                            dismissAction = { TextButton(onClick = { if (memberSnack == ms) { memberSnack = null; endMemberUndoWindow(ms) } }) { Text("✕") } },
-                        ) { Text(bidi(R.string.removed_stack_member, ms.second)) }
+                        MemberUndoSnackbar(
+                            key = ms,
+                            text = bidi(R.string.removed_stack_member, ms.second),
+                            windowMs = undoWindowMs,
+                            tab = homeTab,
+                            onUndo = { homeTab.snackUndone = true; undoStackMember(ms) },
+                            onDismiss = { if (memberSnack == ms) { memberSnack = null; endMemberUndoWindow(ms) } },
+                        )
                     }
                     undoSnack?.let { u ->
                         UndoSnackbar(u, tab = homeTab, onUndo = {
@@ -1995,12 +1994,14 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                 hosted.forEach { t -> key("drag-" + t.id) { target(t.id, t.placement) { onHostedLong(t) } } }
                 live.forEach { l -> key("drag-" + l.id) { target(l.id, l.placement) { onWidgetLong(WidgetSheetFor(null, l)) } } }
                 tiles.forEach { t -> t.id?.let { id -> key("drag-$id") { target(id, t.placement) { onWidgetLong(WidgetSheetFor(t, null)) } } } }
+                // #474 S5 (§7.8): edit mode wraps the whole stack (dot pill stays visible underneath; no inline ×; members never dragged independently).
+                stacks.forEach { s -> key("drag-" + s.id) { target(s.id, s.placement) { onStackLong(s) } } }
                 // #344: an element brought here from another page by an edge hold: its outline on this page.
-                ElementDropPreview(drag, page.id, (hosted.map { it.id } + live.map { it.id } + tiles.mapNotNull { it.id }).toSet(),
+                ElementDropPreview(drag, page.id, (hosted.map { it.id } + live.map { it.id } + tiles.mapNotNull { it.id } + stacks.map { it.id }).toSet(),
                     cellWDp, cellHDp, baseXDp, baseYDp)
-                // #304: the selected one gets its frame and drag-resize handles, on top of everything else.
+                // #304 / #474 S5: the selected element or stack gets its frame and drag-resize handles, on top of everything else.
                 val sel = selected?.let { id -> (hosted.firstOrNull { it.id == id }?.placement ?: live.firstOrNull { it.id == id }?.placement
-                    ?: tiles.firstOrNull { it.id == id }?.placement)?.let { id to it } }
+                    ?: tiles.firstOrNull { it.id == id }?.placement ?: stacks.firstOrNull { it.id == id }?.placement)?.let { id to it } }
                 sel?.let { (id, p) ->
                     val b = resizeBounds(id) ?: ElementInfo.Limits(p.w, p.w, p.h, p.h)
                     key("resize-$id") {

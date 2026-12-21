@@ -1,6 +1,10 @@
 package dev.nasawa.configlauncher.ui
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -138,5 +142,121 @@ class WidgetStackTileTest {
         rule.waitForIdle()
         assertEquals("m2", active)
         rule.onNodeWithContentDescription("Calendar, widget stack, 2 of 2").assertIsFocused()
+    }
+
+    private fun placeholderStackFor(activeId: String, ids: List<String> = listOf("m1", "m2")): WidgetStackUi.StackTile {
+        val idx = ids.indexOf(activeId).coerceAtLeast(0)
+        val title = if (activeId == "m1") "Weather" else "Calendar"
+        return WidgetStackUi.StackTile(
+            id = "stack-1",
+            placement = p,
+            memberIds = ids,
+            activeIndex = idx,
+            active = WidgetStackUi.ActiveMember.ConsentPlaceholder(ConsentUi.Tile(activeId, p, title, ConsentUi.Reason.NeedsOk, null)),
+            shownMemberIds = ids,
+            shownIndex = idx,
+        )
+    }
+
+    @Test fun r08SwitchWhileFocusInsideActiveMemberParksFocusOnStackContainer() {
+        var active by mutableStateOf("m1")
+        rule.setContent {
+            androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+                Box(Modifier.size(40.dp).focusable().semantics { contentDescription = "Neighbour" })
+                Box(Modifier.fillMaxSize()) {
+                WidgetStackCell(
+                    stack = placeholderStackFor(active),
+                    cellWDp = 80.dp, cellHDp = 80.dp, baseXDp = 0.dp, baseYDp = 0.dp, columns = 4,
+                    reducedMotion = true, runtime = null, cards = null, stops = null, tab = null, onPage = true,
+                    onSelect = { _, mid -> active = mid }, onStackLong = {}, onTileTap = {}, onHostedTap = { null },
+                    onPermissions = {}, elementActions = { _, _ -> emptyList() },
+                    memberLabel = { if (it == "m1") "Weather" else "Calendar" },
+                )
+                }
+            }
+        }
+        // Focus the inner ConsentTile (inside the stack container, NOT the container itself).
+        val inner = rule.onNode(hasContentDescription("Weather", substring = true) and !hasContentDescription("widget stack", substring = true))
+        inner.requestFocus()
+        inner.assertIsFocused()
+
+        // Tap the pill to switch member while focus is inside the active member -> focus parks on stack container!
+        rule.onNodeWithContentDescription("Next widget, 1 of 2").performClick()
+        rule.waitForIdle()
+        assertEquals("m2", active)
+        rule.onNodeWithContentDescription("Calendar, widget stack, 2 of 2").assertIsFocused()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun r09LeftRightWhileFocusInsideMemberControlsDoesNotSwitchStack() {
+        var active by mutableStateOf("m1")
+        rule.setContent {
+            Box(Modifier.fillMaxSize()) {
+                WidgetStackCell(
+                    stack = placeholderStackFor(active),
+                    cellWDp = 80.dp, cellHDp = 80.dp, baseXDp = 0.dp, baseYDp = 0.dp, columns = 4,
+                    reducedMotion = true, runtime = null, cards = null, stops = null, tab = null, onPage = true,
+                    onSelect = { _, mid -> active = mid }, onStackLong = {}, onTileTap = {}, onHostedTap = { null },
+                    onPermissions = {}, elementActions = { _, _ -> emptyList() },
+                    memberLabel = { if (it == "m1") "Weather" else "Calendar" },
+                )
+            }
+        }
+        // Focus inner member control (containerFocused == false, hasFocus == true).
+        val inner = rule.onNode(hasContentDescription("Weather", substring = true) and !hasContentDescription("widget stack", substring = true))
+        inner.requestFocus()
+        inner.assertIsFocused()
+
+        // Left/Right on inner control must NOT switch the stack (§7.4 / WS-21).
+        inner.performKeyInput { pressKey(Key.DirectionRight) }
+        rule.waitForIdle()
+        assertEquals("m1", active)
+    }
+
+    @Test fun r11OutgoingCrossfadeFrameIsNonFocusableAndHiddenFromAccessibility() {
+        var active by mutableStateOf("m1")
+        rule.setContent {
+            Box(Modifier.fillMaxSize()) {
+                WidgetStackCell(
+                    stack = placeholderStackFor(active),
+                    cellWDp = 80.dp, cellHDp = 80.dp, baseXDp = 0.dp, baseYDp = 0.dp, columns = 4,
+                    reducedMotion = false, runtime = null, cards = null, stops = null, tab = null, onPage = true,
+                    onSelect = { _, mid -> active = mid }, onStackLong = {}, onTileTap = {}, onHostedTap = { null },
+                    onPermissions = {}, elementActions = { _, _ -> emptyList() },
+                    memberLabel = { if (it == "m1") "Weather" else "Calendar" },
+                )
+            }
+        }
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithContentDescription("Next widget, 1 of 2").performSemanticsAction(SemanticsActions.OnClick)
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeBy(50L)
+
+        // Mid-crossfade: the outgoing frame must carry HideFromAccessibility.
+        val hiddenNodes = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility), useUnmergedTree = true)
+            .fetchSemanticsNodes()
+        assertTrue("outgoing crossfade frame must be hidden from accessibility", hiddenNodes.isNotEmpty())
+        rule.mainClock.autoAdvance = true
+    }
+
+    @Test fun memberUndoSnackbarUsesConsistentDismissAndUndoLabels() {
+        var undone = false
+        var dismissed = false
+        rule.setContent {
+            MemberUndoSnackbar(
+                key = "k1",
+                text = "Removed \"Status\" from stack.",
+                windowMs = 10_000L,
+                onUndo = { undone = true },
+                onDismiss = { dismissed = true },
+            )
+        }
+        rule.onNodeWithText("Removed \"Status\" from stack.").assertExists()
+        rule.onNodeWithText("Undo").performClick()
+        assertTrue(undone)
+        rule.onNodeWithText("✕").performClick()
+        assertTrue(dismissed)
     }
 }

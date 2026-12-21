@@ -224,14 +224,16 @@ internal fun WidgetStackCell(
             )
         }
 
-        // §7.7: 150 ms crossfade (0 ms when reduced motion is on). Only the current targetState can take focus/a11y.
+        // §7.7: 150 ms crossfade (0 ms when reduced motion is on). Read currentActiveId via State so Crossfade's
+        // cached outgoing frame recomposes immediately with canFocus = false and hideFromAccessibility().
+        val currentActiveId = rememberUpdatedState(stack.active.id)
         Crossfade(
             targetState = stack.active,
             animationSpec = tween(WidgetStackUi.crossfadeMs(reducedMotion)),
             label = "widget-stack-${stack.id}",
             modifier = Modifier.fillMaxSize(),
         ) { target ->
-            val isCurrent = target.id == stack.active.id
+            val isCurrent = target.id == currentActiveId.value
             val frameMod = if (isCurrent) Modifier.fillMaxSize()
             else Modifier.fillMaxSize().focusProperties { canFocus = false }.semantics { hideFromAccessibility() }
             Box(frameMod, contentAlignment = Alignment.Center) {
