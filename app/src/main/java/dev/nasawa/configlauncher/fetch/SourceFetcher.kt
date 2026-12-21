@@ -127,7 +127,9 @@ class SourceFetcher(
             else Prepared(url, r.headers, false)        // another origin: no secret, only the literal headers
         }
         return when (reply) {
-            is Reply.Ok -> when (val j = parse(reply.body)) {
+            is Reply.Ok -> {
+                certWaits.clear(origin)
+                when (val j = parse(reply.body)) {
                 is JsonObject -> Outcome.Data(j, reply.body, first.logUrl)
                 // An array (or any other root) can't be addressed by the path grammar: a failed fetch, so the last good answer and its time stay (RW-9b B2).
                 is JsonArray -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, origin, FetchWarnings.Why.NotObject))
@@ -135,6 +137,7 @@ class SourceFetcher(
                 is JsonElement -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, origin, FetchWarnings.Why.NotAnObject))
                 // Not UTF-8, not JSON, or empty.
                 null -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, origin, FetchWarnings.Why.NotJson))
+                }
             }
             is Reply.Status ->
                 (if ((reply.code == 401 || reply.code == 403) && reply.carriedSecret) names.filter { secrets.markRejected(it, origin) } else emptyList())

@@ -45,6 +45,14 @@ class ConfigLauncherApp : Application() {
     val fetchClients by lazy { dev.nasawa.configlauncher.fetch.FetchClients { dev.nasawa.configlauncher.fetch.FetchClient(pins = certPins) } }
     /** #371 M3: fingerprints of certificates sources are waiting on, in memory only. */
     val certWaits by lazy { dev.nasawa.configlauncher.fetch.CertWaits() }
+    /** #371 M4: trust/forget certificate pin actions and FIFO sheet queue. */
+    val certPinActions by lazy { dev.nasawa.configlauncher.fetch.CertPinActions(certPins, certWaits, refresh::unblock) }
+    val certPinPrompts by lazy {
+        dev.nasawa.configlauncher.fetch.CertPinPrompts(certPins, certWaits, certPinActions).also { prompts ->
+            certWaits.onRecorded = prompts::onWaitRecorded
+            certWaits.onCleared = prompts::onOriginCleared
+        }
+    }
     val fetcher by lazy { dev.nasawa.configlauncher.fetch.SourceFetcher(fetchClients, secrets, httpSecretAcks, certWaits = certWaits) }
     /**
      * #369 RW-9: when each source fetches (foreground only, no alarm, job, worker or service). A fetch runs on a pool thread, the one wake-up

@@ -183,4 +183,30 @@ class CertWaitsTest {
         assertTrue(PinnedTrust.signaturesVerify(arrayOf(TestTls.leaf())))
         assertFalse(PinnedTrust.signaturesVerify(emptyArray()))
     }
+
+    // ---- Grace's M3 follow-up #1: pruning stale captured CertWaits on config reload / source removal ----
+
+    @Test fun retainPrunesStaleOriginsAndOnlyBumpsVersionWhenRemoving() {
+        val fpA = "A".repeat(64)
+        val fpB = "B".repeat(64)
+        waits.record("https://ha.example.com:8123", fpA, CertWaits.Why.NeedsPin)
+        waits.record("https://status.example.com:443", fpB, CertWaits.Why.CertChanged)
+        val vBefore = waits.version.value
+
+        // Retaining both keeps both and does not bump version.
+        waits.retain(setOf("https://ha.example.com:8123", "https://status.example.com:443"))
+        assertEquals(vBefore, waits.version.value)
+        assertEquals(2, waits.all().size)
+
+        // Removing status.example.com from active sources prunes it and bumps version.
+        waits.retain(setOf("https://ha.example.com:8123"))
+        assertEquals(vBefore + 1, waits.version.value)
+        assertNotNull(waits.seen("https://ha.example.com:8123"))
+        assertNull(waits.seen("https://status.example.com:443"))
+
+        // Empty active set prunes the rest.
+        waits.retain(emptySet())
+        assertEquals(vBefore + 2, waits.version.value)
+        assertTrue(waits.all().isEmpty())
+    }
 }
