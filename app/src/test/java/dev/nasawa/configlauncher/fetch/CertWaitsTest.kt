@@ -213,7 +213,7 @@ class CertWaitsTest {
 
     @Test fun everyFinishedFetchReportsItsOriginWhateverTheOutcome() {
         val seen = mutableListOf<String>()
-        waits.onFetchFinished = { o -> seen += o }
+        waits.onFetchFinished = { o, _, _ -> seen += o }
         val f = fetcher()
         val s = server(TestTls.good); val u = "https://ha.example.com:${s.port}/api"
         assertEquals(Outcome.Wait(Waiting.NeedsPin, needsPinText(o(u))), f.fetch(req(u)))
@@ -229,5 +229,36 @@ class CertWaitsTest {
         val down = "https://ha.example.com:${s.port}/api"
         assertTrue("closed server is unreachable", f.fetch(req(down)) is Outcome.Failed)
         assertEquals(listOf(o(u), o(other), o(u), o(down)), seen)
+    }
+
+    // ---- Grace's #546 review: redirect hops are reported too ----
+
+    @Test fun aFinishedFetchAlsoReportsTheRedirectHopOriginItEndedOn() {
+        dns.set("ha.lan", "192.168.1.5"); dns.set("status.example.com", "192.0.2.11")
+        val seen = mutableListOf<Pair<String, Boolean>>()
+        waits.onFetchFinished = { o, _, contacted -> seen += o to contacted }
+        val target = server(TestTls.good)
+        val plain = TestServer(null) { TestServer.redirect("https://status.example.com:${target.port}/x") }.also { servers += it }
+        val u = "http://ha.lan:${plain.port}/api"
+        val hop = "https://status.example.com:${target.port}/x"
+        val f = fetcher()
+        val first = f.fetch(req(u, approved = setOf(o(u), o(hop))))
+        assertTrue("$first", first is Outcome.Wait)
+        assertEquals("the self-signed hop waits under its own origin", o(hop), waits.all().single().origin)
+        assertEquals(listOf(o(u) to true, o(hop) to true), seen)
+
+        // The hop is down: the attempt fails there for another reason, and still reports the hop origin.
+        seen.clear()
+        target.close()
+        assertTrue(f.fetch(req(u, approved = setOf(o(u), o(hop)))) is Outcome.Failed)
+        assertTrue("hop reported: ${seen}", o(hop) to true in seen)
+    }
+
+    @Test fun anEarlyReturnReportsTheOriginAsNotContacted() {
+        val seen = mutableListOf<Pair<String, Boolean>>()
+        waits.onFetchFinished = { o, _, contacted -> seen += o to contacted }
+        val other = "https://status.example.com:443/api"
+        fetcher().fetch(req(other, approved = emptySet()))
+        assertEquals(listOf(o(other) to false), seen)
     }
 }

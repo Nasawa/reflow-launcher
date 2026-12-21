@@ -31,8 +31,9 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
- * #469 nit 1: after TalkBack removes a card and then Undo puts it back, TalkBack focus goes to the restored card (not the
- * top bar). The restore waits for the card to arrive; the write runs off the main thread, so the test steps its own clock.
+ * S05 (#474 Widget Stacks): after TalkBack removes a widget stack and then Undo puts it back, TalkBack focus goes to the
+ * restored stack container (its `s:` stop is a fallback). The restore waits for the stack to arrive; the write runs off the
+ * main thread, so the test steps its own clock.
  */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)

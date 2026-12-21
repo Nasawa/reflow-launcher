@@ -63,7 +63,6 @@ import java.util.Locale
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35], qualifiers = "w360dp-h740dp-xhdpi")
 class CertDetailAndCardTest {
-    /** Set by the detail content: switches Compose to keyboard input mode so programmatic focus requests can land. */
     @get:Rule val rule = createComposeRule()
     @get:Rule val tmp = TemporaryFolder()
 

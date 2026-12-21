@@ -19,6 +19,13 @@ class CertPinPromptsTest {
     private val pins by lazy { CertPins(tmp.newFolder(), clock = { 1000L }) }
     private val waits = CertWaits()
     private val actions by lazy { CertPinActions(pins, waits) { unblocks++ } }
+    /** A contacted attempt that starts now (after any earlier `expectAfterAllow`) finishes for [origin]. */
+    private fun finishedAfterAllow(origin: String) {
+        val a = waits.beginFetchAttempt()
+        waits.endFetchAttempt(a, emptySet(), true)
+        prompts.onFetchFinished(origin, a, true)
+    }
+
     private val prompts by lazy {
         CertPinPrompts(pins, waits, actions).also { p ->
             waits.onRecorded = p::onWaitRecorded
@@ -114,7 +121,7 @@ class CertPinPromptsTest {
         assertNull(prompts.current.value)
         prompts.expectAfterAllow(listOf("net.fetch $o1"))
         // The fetch right after Allow fails for another reason (server down / timeout / ordinary TLS error): no NeedsPin recorded.
-        prompts.onFetchFinished(o1)
+        finishedAfterAllow(o1)
         // A later background refresh finds a self-signed certificate: the sheet must not open unprompted (§6).
         waits.record(o1, fp1, CertWaits.Why.NeedsPin)
         assertNull("no sheet from a background refresh after the post-Allow attempt failed", prompts.current.value)
@@ -125,7 +132,7 @@ class CertPinPromptsTest {
         prompts.expectAfterAllow(listOf("net.fetch $o1"))
         // NeedsPin is recorded during the attempt; the attempt then finishes.
         waits.record(o1, fp1, CertWaits.Why.NeedsPin)
-        prompts.onFetchFinished(o1)
+        finishedAfterAllow(o1)
         assertEquals(CertPinPrompts.Prompt(o1, fp1, CertPinPrompts.Mode.FirstPin), prompts.current.value)
         prompts.dontTrust()
         // The expectation is spent: a later background NeedsPin doesn't reopen it.
@@ -136,7 +143,7 @@ class CertPinPromptsTest {
     @Test fun aFinishedFetchForAnotherOriginKeepsThisOriginsExpectation() {
         assertNull(prompts.current.value)
         prompts.expectAfterAllow(listOf("net.fetch $o1", "net.fetch $o2"))
-        prompts.onFetchFinished(o2)
+        finishedAfterAllow(o2)
         waits.record(o1, fp1, CertWaits.Why.NeedsPin)
         assertEquals(CertPinPrompts.Prompt(o1, fp1, CertPinPrompts.Mode.FirstPin), prompts.current.value)
     }
@@ -150,5 +157,77 @@ class CertPinPromptsTest {
         assertNull("http origins are never pinned, so no sheet", prompts.current.value)
         waits.record(o1, fp1, CertWaits.Why.NeedsPin)
         assertEquals(CertPinPrompts.Prompt(o1, fp1, CertPinPrompts.Mode.FirstPin), prompts.current.value)
+    }
+
+    // ---- Grace's #546 review: onFetchFinished edge cases ----
+
+    @Test fun anAttemptThatStartedBeforeAllowDoesNotEndTheExpectation() {
+        assertNull(prompts.current.value)
+        // Another card is already fetching o1 when the person taps Allow.
+        val earlier = waits.beginFetchAttempt()
+        waits.noteFetchOrigin(earlier, o1)
+        prompts.expectAfterAllow(listOf("net.fetch $o1"))
+        // That earlier attempt finishes after Allow without a NeedsPin: the expectation stays.
+        waits.endFetchAttempt(earlier, setOf(o1), true)
+        prompts.onFetchFinished(o1, earlier, true)
+        // The fetch that follows Allow finds the self-signed certificate: the follow-on sheet still opens.
+        waits.record(o1, fp1, CertWaits.Why.NeedsPin)
+        assertEquals(CertPinPrompts.Prompt(o1, fp1, CertPinPrompts.Mode.FirstPin), prompts.current.value)
+    }
+
+    @Test fun aSiblingEarlyReturnAfterAllowDoesNotEndTheExpectationWhileTheOtherSourceIsStillConnecting() {
+        assertNull(prompts.current.value)
+        prompts.expectAfterAllow(listOf("net.fetch $o1"))
+        val connecting = waits.beginFetchAttempt()
+        waits.noteFetchOrigin(connecting, o1)
+        // A sibling source on the same origin returns early (e.g. SecretMissing) without contacting it.
+        val early = waits.beginFetchAttempt()
+        waits.noteFetchOrigin(early, o1)
+        waits.endFetchAttempt(early, setOf(o1), false)
+        prompts.onFetchFinished(o1, early, false)
+        waits.record(o1, fp1, CertWaits.Why.NeedsPin)
+        assertEquals("the follow-on sheet opens for the connecting source", CertPinPrompts.Prompt(o1, fp1, CertPinPrompts.Mode.FirstPin), prompts.current.value)
+    }
+
+    @Test fun aConcurrentPostAllowAttemptFinishingFirstLeavesTheExpectationForTheOneStillRunning() {
+        assertNull(prompts.current.value)
+        prompts.expectAfterAllow(listOf("net.fetch $o1"))
+        val first = waits.beginFetchAttempt(); waits.noteFetchOrigin(first, o1)
+        val second = waits.beginFetchAttempt(); waits.noteFetchOrigin(second, o1)
+        // The first finishes with another failure while the second is still connecting.
+        waits.endFetchAttempt(first, setOf(o1), true)
+        prompts.onFetchFinished(o1, first, true)
+        waits.record(o1, fp1, CertWaits.Why.NeedsPin)
+        assertEquals(CertPinPrompts.Prompt(o1, fp1, CertPinPrompts.Mode.FirstPin), prompts.current.value)
+        prompts.dontTrust()
+        // Once the last post-Allow attempt finishes without NeedsPin, the expectation is over.
+        waits.endFetchAttempt(second, setOf(o1), true)
+        prompts.onFetchFinished(o1, second, true)
+        waits.record(o1, fp2, CertWaits.Why.NeedsPin)
+        assertNull(prompts.current.value)
+    }
+
+    @Test fun aRedirectHopThatFailsAfterAllowEndsTheHopOriginsExpectation() {
+        waits.onFetchFinished = prompts::onFetchFinished
+        val hop = o2
+        prompts.expectAfterAllow(listOf("net.fetch $hop"))
+        // The source on o1 is redirected to the approved hop o2, which fails there for another reason (not NeedsPin).
+        val a = waits.beginFetchAttempt(); waits.noteFetchOrigin(a, o1); waits.noteFetchOrigin(a, hop)
+        waits.endFetchAttempt(a, setOf(o1, hop), true)
+        // A later background refresh finds a self-signed certificate on the hop: no unprompted sheet (§6).
+        waits.record(hop, fp2, CertWaits.Why.NeedsPin)
+        assertNull(prompts.current.value)
+    }
+
+    @Test fun aSiblingEarlyReturnAfterAllowDoesNotEndTheExpectationBeforeThePostAllowFetchStarts() {
+        assertNull(prompts.current.value)
+        prompts.expectAfterAllow(listOf("net.fetch $o1"))
+        // A sibling source on the same origin returns early (e.g. SecretMissing) before the fetch that follows Allow starts.
+        val early = waits.beginFetchAttempt()
+        waits.noteFetchOrigin(early, o1)
+        waits.endFetchAttempt(early, setOf(o1), false)
+        prompts.onFetchFinished(o1, early, false)
+        waits.record(o1, fp1, CertWaits.Why.NeedsPin)
+        assertEquals("the follow-on sheet still opens", CertPinPrompts.Prompt(o1, fp1, CertPinPrompts.Mode.FirstPin), prompts.current.value)
     }
 }

@@ -27,8 +27,43 @@ class CertWaits {
     /** Optional hook invoked when an origin succeeds or clears (used by [CertPinPrompts] to drop stale post-Allow expectations). */
     @Volatile var onCleared: ((String) -> Unit)? = null
 
-    /** #371 M4 follow-up: called with a source's canonical origin when a fetch attempt for it finished, whatever the outcome. */
-    @Volatile var onFetchFinished: ((String) -> Unit)? = null
+    /**
+     * #371 M4 follow-up: called for each canonical origin a finished fetch attempt touched (the source's own and any redirect
+     * hop), whatever the outcome, with the attempt's number ([beginFetchAttempt]) and whether the attempt reached the client.
+     */
+    @Volatile var onFetchFinished: ((origin: String, attempt: Long, contacted: Boolean) -> Unit)? = null
+
+    private val attemptLock = Any()
+    private var attempts = 0L
+    /** Attempts still running: number → origins touched so far. */
+    private val running = HashMap<Long, MutableSet<String>>()
+
+    /** Numbers a fetch attempt as it starts and marks it running. Numbers only increase. */
+    fun beginFetchAttempt(): Long = synchronized(attemptLock) {
+        val id = ++attempts
+        running[id] = HashSet()
+        id
+    }
+
+    /** The newest attempt number issued so far: every attempt that starts later gets a larger one. */
+    fun lastFetchAttempt(): Long = synchronized(attemptLock) { attempts }
+
+    /** Records that running attempt [attempt] touched [origin] (a redirect hop). */
+    fun noteFetchOrigin(attempt: Long, origin: String) {
+        synchronized(attemptLock) { running[attempt]?.add(origin) }
+    }
+
+    /** Ends attempt [attempt] and reports each of [origins] it touched. */
+    fun endFetchAttempt(attempt: Long, origins: Set<String>, contacted: Boolean) {
+        synchronized(attemptLock) { running.remove(attempt) }
+        val hook = onFetchFinished ?: return
+        for (o in origins) hook(o, attempt, contacted)
+    }
+
+    /** True when another running attempt numbered above [after] has touched [origin]. */
+    fun laterAttemptRunning(origin: String, after: Long, except: Long): Boolean = synchronized(attemptLock) {
+        running.any { (id, touched) -> id != except && id > after && origin in touched }
+    }
 
     fun record(origin: String, fingerprint: String, why: Why) {
         val entry = Seen(origin, fingerprint, why)
