@@ -212,7 +212,7 @@ object ElementInfo {
 
     /** §17.2 name: the card's `title` or [fallback] (an appWidget's provider label), else the element id. */
     fun name(c: LauncherConfig, id: String, fallback: String? = null): String {
-        val e = ElementEdits.element(c, id) ?: return fallback ?: id
+        val e = Elements.walk(c).firstOrNull { it.id == id }?.element ?: return fallback ?: id
         return e.str("title")?.takeIf { it.isNotBlank() }?.let(Labels::clean)
             ?: fallback?.takeIf { it.isNotBlank() }
             ?: (e["content"] as? JsonObject)?.str("label")?.takeIf { it.isNotBlank() }?.let(Labels::clean)
@@ -510,6 +510,22 @@ class ElementSnack(val removed: ElementUndo.Removed, val name: String, val text:
 
 /** A 4 s note with no action (`undo_element_moved`, `move_element_taken`, …); a new instance each time, so it restarts. */
 class ElementNote(val text: String)
+
+@Composable
+internal fun MemberUndoSnackbar(key: Any, text: String, windowMs: Long, onUndo: () -> Unit, onDismiss: () -> Unit, tab: HomeTab? = null) {
+    val focus = UndoSnackTimeout(tab, key, windowMs, onDismiss)
+    val undo = stringResource(R.string.merge_undo)
+    androidx.compose.material3.Snackbar(
+        Modifier.padding(8.dp).undoSnackContainer(),
+        action = { TextButton(onUndo, focus.button(tab, undo = true), colors = snackbarActionColors()) { Text(undo) } },
+        dismissAction = { TextButton(onDismiss, focus.button(tab, undo = false), colors = snackbarActionColors()) { Text("✕") } },
+    ) {
+        Text(text, Modifier.testTag(UNDO_SNACK_TAG).semantics {
+            liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite
+            customActions = listOf(androidx.compose.ui.semantics.CustomAccessibilityAction(undo) { onUndo(); true })
+        })
+    }
+}
 
 @Composable
 internal fun ElementUndoSnackbar(u: ElementSnack, windowMs: Long, onUndo: () -> Unit, onDismiss: () -> Unit, tab: HomeTab? = null) {

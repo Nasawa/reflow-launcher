@@ -392,4 +392,54 @@ class WidgetStackWalkTest {
         assertEquals(listOf("m-weather", "m-status"), ws["members"]!!.jsonArray.map { it.jsonPrimitive.content })
         assertEquals("m-weather", ws["active"]!!.jsonPrimitive.content)
     }
+
+    // ---- #474 S5 (WS-24, WS-25) & Grace S4 follow-up 1 (ElementInfo.name) ----
+
+    @Test fun ws24WholeStackMoveAndResizeKeepMembersAndRecomputeMemberSizeCue() {
+        val c = ok(doc(stack("$awMember,$cardMember", w = 4, h = 2), extraPages = """,{"id":"two","items":[]}"""))
+        val host = FakeHost(setOf(601))
+        val wb = WidgetBindings(tmp.newFolder("b_ws24"), host)
+        val b = WidgetBindings.Binding(601, WidgetBindings.Provider("com.example.weather", ".WeatherWidget"), "personal", WidgetBindings.State.BOUND)
+        wb.put("m-weather", b)
+        val cs = ConsentStore(tmp.newFolder("c_ws24"), clock = { 6000L })
+        cs.allow("m-status", Consent.lines(Elements.walk(c).first { it.id == "m-status" }.element), c)
+
+        // Members are NOT top-level elements: ElementEdits.element returns null so members can never be moved/resized independently.
+        assertNull(ElementEdits.element(c, "m-weather"))
+        assertNull(ElementEdits.element(c, "m-status"))
+
+        // Whole-stack ElementInfo bounds & pagesWithRoom work.
+        val bounds = dev.nasawa.configlauncher.ui.ElementInfo.sizeBounds(c, "stack-glance")!!
+        assertEquals(dev.nasawa.configlauncher.ui.ElementInfo.Limits(1, 4, 1, 5), bounds)
+        assertEquals(setOf("home", "two"), dev.nasawa.configlauncher.ui.ElementInfo.pagesWithRoom(c, "stack-glance"))
+
+        // Move whole stack to page "two": members, bindings, and consent survive intact.
+        val moved = Edits.apply(c, Edit.MoveElement("stack-glance", "two", 0, 1))
+        assertTrue(moved.applied)
+        assertEquals(Elements.Placement("two", 0, 1, 4, 2), Elements.placement(moved.config.elements!![0]))
+        assertEquals(listOf("m-weather", "m-status"), WidgetStack.memberIds(moved.config.elements!![0]))
+        wb.settle(moved.config)
+        cs.settle(moved.config)
+        assertEquals(b, wb.binding("m-weather"))
+        assertEquals(Consent.State.Allowed, cs.report(moved.config).single().state)
+
+        // Resize whole stack to 2x1: provider min 4x2 now triggers §16.5 cue & elements[0].members[0] warning!
+        val resized = Edits.apply(moved.config, Edit.ResizeElement("stack-glance", 2, 1, 0, 1))
+        assertTrue(resized.applied)
+        assertEquals(Elements.Placement("two", 0, 1, 2, 1), Elements.placement(resized.config.elements!![0]))
+        val providers = HostedWidgets.Providers { _, _, _ -> HostedWidgets.Facts("Weather", minW = 4, minH = 2) }
+        val tiles = HostedWidgets.tiles(resized.config, wb.all(), providers)
+        assertEquals(1, tiles.size)
+        assertNotNull("resized stack triggers §16.5 cue on member", tiles[0].range)
+        val warns = HostedWidgets.warnings(tiles)
+        assertEquals(1, warns.size)
+        assertTrue(warns[0].startsWith("elements[0].members[0]"))
+    }
+
+    @Test fun elementInfoNameResolvesStackMemberTitleAndFallbackLabel() {
+        val c = ok(doc(stack("$awMember,$cardMember")))
+        assertEquals("Status", dev.nasawa.configlauncher.ui.ElementInfo.name(c, "m-status"))
+        assertEquals("Weather", dev.nasawa.configlauncher.ui.ElementInfo.name(c, "m-weather", "Weather"))
+        assertEquals("m-weather", dev.nasawa.configlauncher.ui.ElementInfo.name(c, "m-weather"))
+    }
 }
