@@ -1,8 +1,10 @@
 # TOFU pin for self-signed HTTPS (#371, RW-11)
 
-**Status:** design, target only. **Nothing here is built yet.** Docs only: this PR changes no code and files no issues.
+**Status:** **built and merged on `main` `72d3c4f` for M1–M4** (M1 #541, M2 #542, M3 #543, M4 #544). **M5**, the
+emulator and phone device pass (§7, test-plan §24 manual rows), is **pending**. #371 adds no feature level and changes
+no `requires`: it adds no schema key, and `Elements.FEATURE_LEVEL` stays 8 (`FL_WIDGET_STACK`, #474).
 Author: Archimedes. Christopher approved the product defaults below; Pragma's UX calls are in §8.
-**Baseline:** main \`5db9598\`.
+**Baseline:** design written on main `5db9598`; shipped state checked on main `72d3c4f`.
 **Related:** [reflow-widgets.md](reflow-widgets.md) §6.5(c) and §12 RW-11 (the existing plan, which this doc makes concrete),
 [ux.md](../ux.md) §17.13 (\`pin_*\`, \`tofu_changed_*\`, \`cert_paused_*\`, \`warn_cert_changed\`) and its new #371 target
 subsection, [test-plan.md](../test-plan.md) §24 (target checks). Placeholders only:
@@ -12,7 +14,7 @@ subsection, [test-plan.md](../test-plan.md) §24 (target checks). Placeholders o
 \`https://ha.example.com:8123\` with its own certificate, trust that server explicitly by fingerprint, without a
 certificate ever being accepted silently, and without weakening https to servers Android already trusts.
 
-RW-11 is optional and does not block M2. Until it lands, a self-signed origin is an ordinary TLS failure
+RW-11 is optional and does not block M2. Before it landed, a self-signed origin was an ordinary TLS failure
 (\`Reply.TlsFailed\`, \`FetchWarnings.tlsFailed\`).
 
 ## 1. Approved product defaults
@@ -30,7 +32,7 @@ RW-11 is optional and does not block M2. Until it lands, a self-signed origin is
 | D9 | Pins are **device-local**: in \`filesDir/consent/\`, excluded from backup and device transfer, never in \`launcher.json\`, \`status.json\`, logs or any file an agent can write. |
 | D10 | **Never trust-all.** Request bytes are written only after the handshake has succeeded. The check applies to every redirect hop. |
 
-## 2. What main \`5db9598\` already has
+## 2. What main `5db9598` already had (before #371)
 
 - \`fetch/FetchClient.kt\` is the only networking code. It uses raw \`java.net.Socket\` / \`SSLSocket\`, no OkHttp.
   It wraps the connected socket with \`(sslFactory ?: SSLSocketFactory.getDefault()).createSocket(...)\`, where
@@ -66,9 +68,20 @@ For the server chain \`chain\` (leaf = \`chain[0]\`):
    accept. The socket keeps \`endpointIdentificationAlgorithm = "HTTPS"\`, so the hostname check still runs. A pin for
    this origin, if any, is not consulted and not changed.
 2. **Classify a failure.** Only a failure whose cause is an unknown issuer or a self-signed certificate
-   (\`CertPathValidatorException\` with reason \`TRUST_ANCHOR_NOT_FOUND\`, or the platform's equivalent
+   (`CertPathValidatorException` with reason `TRUST_ANCHOR_NOT_FOUND`, or the platform's equivalent
    "Trust anchor for certification path not found") goes on. Any other failure (bad signature, wrong key usage,
    unsupported algorithm, a malformed chain) is an ordinary TLS failure.
+   - **Conscrypt (M2 review note):** Conscrypt, Android's TLS provider, reports a leaf whose issuer name is in the
+     trust store but whose signature doesn't verify as "Trust anchor for certification path not found", the same
+     message as an unknown issuer. So `PinnedTrust` also treats the failure as an ordinary TLS failure, never as a
+     pin candidate, when any certificate in the chain names an issuer that is the subject of an accepted issuer.
+   - **Signatures:** an unknown-issuer failure doesn't prove the chain's signatures are good, so each certificate
+     must verify against the next one (and a self-signed last certificate against its own key). Otherwise it is an
+     ordinary TLS failure.
+   - **Limit (M3 review note):** a leaf issued by a CA that isn't in the chain can't be signature-checked, because the
+     issuer's key isn't there. A forged leaf sent without its issuing CA's certificate therefore reaches the pin
+     decision: with no pin it waits as `NeedsPin`, and it never matches a pin stored for the genuine leaf (its digest
+     differs). It also can't complete a handshake without the matching private key.
 3. **Dates.** \`leaf.checkValidity()\` must pass. Expired or not-yet-valid → ordinary TLS failure, and **no pin is
    offered** (no fingerprint is captured).
 4. **Pin.** Compute \`fp = SHA-256(leaf.encoded)\`.
@@ -94,13 +107,25 @@ When \`startHandshake()\` throws \`SSLException\`, \`FetchClient\` checks that r
 
 The existing cancellation and deadline handling (watchdog, \`Cancelled\`, \`TimedOut\`) is unchanged and is checked first.
 
-**Hostname skip for a pinned match.** The simplest safe way: build the pinned \`SSLSocket\` without
-\`endpointIdentificationAlgorithm\`, and after \`startHandshake()\` succeeds, check the recorded result. If it is
-\`SystemTrusted\`, verify the hostname in code with the platform's default \`HostnameVerifier\`
-(\`HttpsURLConnection.getDefaultHostnameVerifier()\`) against \`ssl.session\`, and fail as \`TlsFailed\` if it doesn't
-match. If it is \`PinnedMatch\`, skip that check. Either way nothing is written before the check passes. Sprite may
-choose an equivalent approach, as long as the hostname check is skipped only for \`PinnedMatch\` and never for a
-system-trusted chain.
+**Hostname skip for a pinned match (as built).** The pinned `SSLSocket` is built without
+`endpointIdentificationAlgorithm`, and after `startHandshake()` succeeds, `FetchClient` checks the recorded result.
+If it is not `PinnedMatch` (so `SystemTrusted`, or nothing recorded), it verifies the hostname in code with
+`fetch/HttpsHostCheck.kt` against `ssl.session`, and fails as `TlsFailed` if it doesn't match. If it is
+`PinnedMatch`, that check is skipped. Either way nothing is written before the check passes.
+
+- `HttpsHostCheck` replaces the design's `HttpsURLConnection.getDefaultHostnameVerifier()`. It is the tested
+  equivalent: the JVM unit-test `android.jar` stub of `getDefaultHostnameVerifier()` always returns `false`. A
+  `FetchClient` without the pin check keeps the platform's own check on the socket
+  (`endpointIdentificationAlgorithm = "HTTPS"`).
+- `HttpsHostCheck` follows the platform's HTTPS rules (RFC 2818 / 6125): an IP literal must equal an `iPAddress`
+  SAN; a DNS name is matched against the `dNSName` SANs, ASCII case-insensitively, with a wildcard allowed only as
+  the whole leftmost label and only for one label. CN fallback, matching the most specific CN when the certificate
+  has no `dNSName` SAN, is intended.
+- `Reply.NeedsPin(origin, fingerprint)` and `Reply.CertChanged(origin, newFingerprint)` carry the canonical origin
+  and the fingerprint only, with no certificate subject or dates. The re-pin sheet reads the previously trusted
+  fingerprint from `CertPins`.
+- A `FetchClient` built without `pins` (the default) keeps the legacy behaviour: every TLS failure is
+  `Reply.TlsFailed`. The app builds its clients with `pins = certPins`.
 
 ### 3.3 Redirects
 
@@ -132,11 +157,22 @@ New \`fetch/CertPins.kt\`, modelled on \`HttpSecretAcks\`. File: \`filesDir/cons
   \`trustedAt\`: epoch ms, for information only.
 - At most one entry per origin.
 - Writes are atomic: temp file, \`fd.sync()\`, rename, as in \`HttpSecretAcks\`.
-- **Fail closed.** An unreadable file, invalid JSON, an unknown \`version\`, or any entry whose origin isn't canonical,
-  isn't \`https://\`, or whose digest isn't 64 hex digits: that entry is ignored (a broken file: all entries). The origin
-  then behaves as unpinned (\`NeedsPin\`). Nothing is ever trusted because of a broken file.
-- API: \`pin(origin): String?\`, \`trust(origin, sha256)\` (first pin or re-pin), \`forget(origin): Boolean\`, and a
-  \`version: StateFlow<Int>\` that bumps on every change, like \`HttpSecretAcks\`.
+- **Fail closed.** An unreadable file, invalid JSON, an unknown `version`, or any entry whose origin isn't canonical,
+  isn't `https://`, or whose digest isn't 64 hex digits: that entry is ignored (a broken file: all entries). The origin
+  then behaves as unpinned (`NeedsPin`). Nothing is ever trusted because of a broken file.
+- **Per-entry rules as built (M1 review notes):**
+  - A **duplicate origin** pins nothing **for that origin**, even when the duplicate entries agree (fail closed).
+    Other origins in the file are unaffected.
+  - A stored digest must be **uppercase**: 64 uppercase hex digits. A lowercase digest on disk is ignored, and that
+    origin behaves as unpinned. (`trust` itself accepts either case and stores uppercase.)
+  - A stored origin must **already be canonical** (`Origins.canonical(origin) == origin`, with the port explicit).
+    A non-canonical spelling on disk is ignored.
+  - A broken file is left as it is on disk until the person's next `Trust` or `Forget`, which rewrites it from what
+    was loaded.
+- API: `pin(origin): String?`, `trust(origin, sha256): Boolean` (first pin or re-pin; `false`, and nothing stored,
+  when the origin isn't an `https` origin or the digest isn't 64 hex digits), `forget(origin): Boolean`,
+  `all(): List<Pin>` (every stored pin, sorted by origin; used by the detail page, §8.5), and a
+  `version: StateFlow<Int>` that bumps on every change, like `HttpSecretAcks`.
 - \`trust\` is called **only** from a sheet button the user tapped (\`Trust certificate\` / \`Trust new certificate\`),
   with the fingerprint that sheet showed.
 - Device-local: \`consent/\` is already excluded from backup and transfer. Never written to \`launcher.json\`,
@@ -154,12 +190,28 @@ New \`fetch/CertPins.kt\`, modelled on \`HttpSecretAcks\`. File: \`filesDir/cons
 
 - Other sources of the same widget keep fetching. Last-good data is kept and shown stale.
 - While waiting, the fetcher keeps the captured fingerprint **in memory**, keyed by canonical origin, for the sheet.
-  It is not written anywhere.
+  It is not written anywhere. As built, this is `fetch/CertWaits.kt` (origin, fingerprint and reason `NeedsPin` or
+  `CertChanged`). The trust sheets and detail rows read it, and `HomeViewModel.refreshSources()` drops entries for
+  origins no active source uses any more.
+- As built, `fetch/CertPinActions.kt` joins the sheet and detail buttons to the store: `trust` stores the shown
+  fingerprint, clears that origin's wait entry and calls `refresh.unblock()`; `forget` removes the pin and calls
+  `refresh.unblock()`.
+- **Redirect hops (M4 review note):** a waiting redirect hop is keyed by **the hop's own** canonical origin (the
+  origin in `Reply.NeedsPin` / `Reply.CertChanged`). It therefore shows on the widget detail page only if that hop is
+  an approved `net.fetch` origin of that widget. This is intended, and it holds for every redirect that connects,
+  because `FetchClient` refuses an unapproved redirect origin (`UnapprovedHop`) before connecting.
 - \`Trust certificate\` / \`Trust new certificate\` stores the shown fingerprint in \`CertPins\`, then calls
   \`refresh.unblock()\`, like entering a secret does, so every source waiting on that origin retries.
 - \`Don't trust\` records nothing. The source stays waiting; the sheet can be reopened from the detail page.
-- \`Forget certificate\` removes the pin, then unblocks: the next fetch gets \`NeedsPin\` and waits again.
-- A manual \`Reload data\` retries as usual; if the certificate is still untrusted and unpinned it waits again.
+- `Forget certificate` removes the pin, then unblocks. A source that was waiting as `CertChanged` retries at once
+  and now waits as `NeedsPin`. If the source is currently healthy (not waiting, for example because the server
+  moved to a certificate Android trusts, D8), `Forget` does **not** force an immediate fetch: the next scheduled
+  fetch gets `NeedsPin` and waits.
+- A manual `Reload data` intentionally **skips** sources that are waiting on a certificate
+  (`Waiting.NeedsPin` / `Waiting.CertChanged`), the same as sources waiting for a secret or an OK:
+  `RefreshScheduler.reload` starts only sources that aren't waiting. A cert-waiting source retries only once
+  `Trust certificate`, `Trust new certificate` or `Forget certificate` unblocks it (or the gates reopen). If the
+  certificate is still untrusted and unpinned then, it waits again.
 
 ## 6. When the sheets open
 
@@ -226,6 +278,8 @@ Confirm dialog (initial focus on \`Cancel\`, no Undo, no History row):
 
 ### 8.6 Fingerprint display
 
+- As built, `CertFingerprint.display` (visual) and `CertFingerprint.spoken` (TalkBack) return `null` when the input
+  isn't a 64-hex-digit digest.
 - Visual: colon-separated uppercase hex pairs (\`A1:B2:…\`) in \`FontFamily.Monospace\` inside a \`surfaceVariant\`
   rounded box, wrapping **between pairs** and never splitting a 2-character pair, even at 200 % font scale.
 - A \`Copy fingerprint\` button beside the \`SHA-256\` label.
