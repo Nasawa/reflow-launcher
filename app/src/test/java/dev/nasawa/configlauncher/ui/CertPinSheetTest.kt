@@ -15,7 +15,12 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -182,5 +187,53 @@ class CertPinSheetTest {
         assertNull(waits.seen(origin443))
         assertEquals(1, unblocks)
         assertNull(prompts.current.value)
+    }
+    /** The sheet window's scrim ("Close sheet"), tapped above the sheet: swipe-away / scrim / Back all go through onDismissRequest. */
+    private fun dismissSheet() {
+        val scrim = rule.onAllNodes(
+            hasContentDescription("Close sheet", substring = true) or hasContentDescription("Dismiss", substring = true),
+        )
+        if (scrim.fetchSemanticsNodes().isNotEmpty()) {
+            scrim.onFirst().performClick()
+        } else {
+            rule.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(width / 2f, 4f)) }
+        }
+        rule.waitForIdle()
+    }
+
+    @Test fun dismissingTheFirstPinSheetCountsAsDontTrustAndNeverTrusts() {
+        show(CertPinPrompts.Prompt(origin8123, fp1, CertPinPrompts.Mode.FirstPin))
+        dismissSheet()
+        assertEquals("dismiss is Don't trust", 1, dontTrusted)
+        assertEquals("dismiss never trusts", 0, trusted)
+    }
+
+    @Test fun dismissingTheRePinSheetCountsAsDontTrustAndNeverTrusts() {
+        show(CertPinPrompts.Prompt(origin8123, fp2, CertPinPrompts.Mode.RePin, previousFingerprint = fp1))
+        dismissSheet()
+        assertEquals(1, dontTrusted)
+        assertEquals(0, trusted)
+    }
+
+    @Test fun dismissingTheSheetThroughTheQueueKeepsTheOriginWaitingAndAdvances() {
+        val pins = CertPins(tmp.newFolder(), clock = { 100L })
+        val waits = CertWaits()
+        val actions = CertPinActions(pins, waits) { }
+        val prompts = CertPinPrompts(pins, waits, actions)
+        waits.record(origin8123, fp1, CertWaits.Why.NeedsPin)
+        waits.record(origin443, fp2, CertWaits.Why.NeedsPin)
+        prompts.askFromWait(origin8123)
+        prompts.askFromWait(origin443)
+        rule.setContent {
+            MaterialTheme {
+                val cur by prompts.current.collectAsState()
+                cur?.let { p -> CertPinSheet(p, onTrust = prompts::trust, onDontTrust = prompts::dontTrust) }
+            }
+        }
+        rule.waitForIdle()
+        dismissSheet()
+        assertNull("nothing pinned by a dismiss", pins.pin(origin8123))
+        assertNotNull("the dismissed origin stays waiting for detail reopen", waits.seen(origin8123))
+        rule.onNode(hasText("https://status.example.com uses a certificate", substring = true)).assertExists()
     }
 }

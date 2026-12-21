@@ -39,7 +39,8 @@ class CertPinPrompts(
     private val _current = MutableStateFlow<Prompt?>(null)
     val current: StateFlow<Prompt?> = _current
     private val queue = LinkedHashSet<Prompt>()
-    private val pendingAfterAllow = LinkedHashSet<String>()
+    /** Origins expected after `Allow` → the newest fetch attempt number when the expectation was made. */
+    private val pendingAfterAllow = LinkedHashMap<String, Long>()
 
     /** Queues [p] in FIFO order unless an entry for the same origin is already queued. */
     @Synchronized fun ask(p: Prompt) {
@@ -76,20 +77,39 @@ class CertPinPrompts(
                 pendingAfterAllow.remove(o)
                 ask(Prompt(o, seen.fingerprint, Mode.FirstPin))
             } else {
-                pendingAfterAllow += o
+                // Attempts numbered up to here started before `Allow`; only a later attempt can end this expectation.
+                pendingAfterAllow[o] = waits.lastFetchAttempt()
             }
         }
     }
 
     /** Hook for [CertWaits.onRecorded]: opens the first-pin follow-on only for origins expected after `Allow`. */
     @Synchronized fun onWaitRecorded(seen: CertWaits.Seen) {
-        if (seen.why == CertWaits.Why.NeedsPin && pendingAfterAllow.remove(seen.origin)) {
+        if (seen.why == CertWaits.Why.NeedsPin && pendingAfterAllow.remove(seen.origin) != null) {
             ask(Prompt(seen.origin, seen.fingerprint, Mode.FirstPin))
         }
     }
 
     /** Hook for [CertWaits.onCleared]: drops any pending post-`Allow` expectation when an origin succeeds. */
     @Synchronized fun onOriginCleared(origin: String) {
+        pendingAfterAllow.remove(origin)
+    }
+
+    /**
+     * Hook for [CertWaits.onFetchFinished]: fetch attempt [attempt] has finished for [origin] (the source's own origin or a
+     * redirect hop), whatever it returned; [contacted] is false when it returned before reaching the client. A `NeedsPin`
+     * from that attempt was already handled by [onWaitRecorded] (which consumes the expectation and opens the sheet); any
+     * other outcome of the attempt that follows `Allow` ends the expectation, so a later background-refresh `NeedsPin` on
+     * that origin never opens the first-pin sheet (§6: never from a background refresh or a load).
+     *
+     * Only the attempt that follows `Allow` may end it: an attempt that started before `Allow` (numbered at or below the
+     * stored number), an attempt that never contacted the origin, or one that finishes while another attempt started after
+     * `Allow` is still running for that origin, leaves the expectation alone (Grace, #546 review).
+     */
+    @Synchronized fun onFetchFinished(origin: String, attempt: Long, contacted: Boolean) {
+        val since = pendingAfterAllow[origin] ?: return
+        if (!contacted || attempt <= since) return
+        if (waits.laterAttemptRunning(origin, since, attempt)) return
         pendingAfterAllow.remove(origin)
     }
 

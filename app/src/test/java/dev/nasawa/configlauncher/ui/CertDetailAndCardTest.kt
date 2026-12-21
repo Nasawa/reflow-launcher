@@ -16,7 +16,16 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -45,6 +54,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.util.Locale
 
+@OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
 /**
  * #371 TOFU M4 (docs/design/tofu-https.md §6, §8.3, §8.5, §8.6; ux.md §17.13):
  * Widget detail rows (reopening after Don't trust, Review certificate, pinned block + copy, Forget certificate dialog
@@ -175,16 +185,21 @@ class CertDetailAndCardTest {
         rule.onNodeWithContentDescription("Forget certificate for https://ha.example.com:8123. Can't be undone.").assertExists()
 
         // Open Forget certificate dialog: initial focus on Cancel, exact §8.5 copy.
+        // Robolectric lays the dialog window out a little after it opens; the dialog retries its Cancel focus request until it lands.
         rule.onNodeWithContentDescription("Forget certificate for https://ha.example.com:8123. Can't be undone.").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Forget certificate for https://ha.example.com:8123?").assertIsDisplayed()
         rule.onNodeWithText("The trusted certificate is removed from this phone. Every widget that connects to https://ha.example.com:8123 stops updating until you trust its certificate again.").assertIsDisplayed()
         rule.onNodeWithText("Cancel").assertIsFocused()
         rule.onNodeWithText("Forget").assertIsNotFocused()
-
-        // Cancel keeps the pin intact.
-        rule.onNodeWithText("Cancel").performClick()
+        // Enter activates whichever button holds focus: it must be Cancel, so the pin stays and nothing is unblocked.
+        rule.onNode(isFocused()).performKeyInput { pressKey(Key.Enter) }
         rule.waitForIdle()
+        assertEquals("Enter on the initially focused button is Cancel", fp1, pins.pin(origin))
+        assertEquals(0, unblocks)
+        assertEquals("Enter closed the dialog through Cancel", 0, rule.onAllNodesWithText("Forget certificate for https://ha.example.com:8123?").fetchSemanticsNodes().size)
+
+        // Cancel keeps the pin intact (Enter above already closed the dialog through Cancel).
         assertEquals(fp1, pins.pin(origin))
         assertEquals(0, unblocks)
 

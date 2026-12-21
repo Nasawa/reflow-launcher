@@ -51,6 +51,7 @@ class ConfigLauncherApp : Application() {
         dev.nasawa.configlauncher.fetch.CertPinPrompts(certPins, certWaits, certPinActions).also { prompts ->
             certWaits.onRecorded = prompts::onWaitRecorded
             certWaits.onCleared = prompts::onOriginCleared
+            certWaits.onFetchFinished = prompts::onFetchFinished
         }
     }
     val fetcher by lazy { dev.nasawa.configlauncher.fetch.SourceFetcher(fetchClients, secrets, httpSecretAcks, certWaits = certWaits) }

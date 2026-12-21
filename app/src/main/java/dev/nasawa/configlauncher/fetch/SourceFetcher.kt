@@ -90,7 +90,30 @@ class SourceFetcher(
         data object Inert : Outcome
     }
 
+    /**
+     * #371 M4 follow-up (Grace, #544 and #546 reviews): whenever a fetch attempt has finished, whatever the outcome (data,
+     * wait, failure, cancel), [CertWaits] reports every origin it touched (the source's own and any redirect hop) with the
+     * attempt's number and whether it reached the client. [CertPinPrompts] uses it to end the post-`Allow` expectation after
+     * the attempt that follows `Allow`, so a later background `NeedsPin` never opens the sheet.
+     */
     fun fetch(r: SourceRequest): Outcome {
+        // The attempt's number is taken before anything else, so CertPinPrompts can tell attempts that started before
+        // `Allow` from the one that follows it.
+        val attempt = certWaits.beginFetchAttempt()
+        // Every origin this attempt touched: the source's own, plus each redirect hop (a hop's wait is keyed by the hop's origin).
+        val origins = LinkedHashSet<String>()
+        Origins.ofUrl(r.url)?.let { origins += it; certWaits.noteFetchOrigin(attempt, it) }
+        // True once the request reached the client; an attempt that returned early (unapproved, secret missing, …) never
+        // contacted the origin, so it says nothing about a certificate wait there.
+        var contacted = false
+        try {
+            return fetchAttempt(r, attempt, origins) { contacted = true }
+        } finally {
+            certWaits.endFetchAttempt(attempt, origins, contacted)
+        }
+    }
+
+    private fun fetchAttempt(r: SourceRequest, attempt: Long, origins: MutableSet<String>, onContact: () -> Unit): Outcome {
         if (featureLevel < Elements.FL_FETCH) return Outcome.Inert
         val elementPath = "elements[${r.elementIndex}]"
         val path = "$elementPath.data.sources[${r.sourceIndex}]"
@@ -120,12 +143,16 @@ class SourceFetcher(
             return Outcome.Wait(Waiting.NeedsOk, FetchWarnings.waitingForOk(elementPath, r.widget, name))
         }
         var calls = 0
+        onContact()
         val reply = clients.forElement(r.elementId).fetch(r.url, r.approvedOrigins) { url, same ->
+            Origins.ofUrl(url)?.let { o -> origins += o; certWaits.noteFetchOrigin(attempt, o) }
             if (calls++ == 0) Prepared(first.requestUrl, first.headers, r.auth.isNotEmpty())
             else if (same && http && names.any { !acks.isAcknowledged(it, origin) }) null      // forgotten mid-fetch: no secret goes over http without the OK
             else if (same) (AuthPlacement.place(url, r.headers, r.auth, secrets) as? AuthPlacement.Placed.Ok)?.let { Prepared(it.requestUrl, it.headers, r.auth.isNotEmpty()) }
             else Prepared(url, r.headers, false)        // another origin: no secret, only the literal headers
         }
+        // A hop refused before its request was built (unapproved hop, https to http, …) never reached `place`.
+        replyOrigin(reply)?.let { o -> if (o.isNotEmpty()) origins += o }
         return when (reply) {
             is Reply.Ok -> {
                 certWaits.clear(origin)
@@ -164,6 +191,21 @@ class SourceFetcher(
             Reply.Cancelled -> Outcome.Cancelled
             Reply.Inert -> Outcome.Inert
         }
+    }
+
+    /** The canonical origin a reply names (a redirect hop's when the chain ended there), or null when it names none. */
+    private fun replyOrigin(reply: Reply): String? = when (reply) {
+        is Reply.Refused -> reply.origin
+        is Reply.Unreachable -> reply.origin
+        is Reply.TlsFailed -> reply.origin
+        is Reply.NeedsPin -> reply.origin
+        is Reply.CertChanged -> reply.origin
+        is Reply.TooLarge -> reply.origin
+        is Reply.Encoded -> reply.origin
+        is Reply.Malformed -> reply.origin
+        is Reply.TimedOut -> reply.origin
+        is Reply.BadRequest -> reply.origin
+        is Reply.Ok, is Reply.Status, Reply.Cancelled, Reply.Inert -> null
     }
 
     private fun refused(path: String, r: Reply.Refused): String = when (r.reason) {

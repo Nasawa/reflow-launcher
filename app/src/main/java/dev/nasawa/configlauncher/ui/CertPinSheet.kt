@@ -190,5 +190,11 @@ fun ForgetCertDialog(origin: String, onForget: () -> Unit, onCancel: () -> Unit)
         dismissButton = { TextButton(onCancel, Modifier.focusRequester(cancelFocus)) { Text(stringResource(R.string.forget_cancel)) } },
         confirmButton = { TextButton(onForget) { Text(stringResource(R.string.forget_confirm), color = MaterialTheme.colorScheme.error) } },
     )
-    LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; runCatching { cancelFocus.requestFocus() } }
+    LaunchedEffect(Unit) {
+        repeat(60) {
+            kotlinx.coroutines.delay(16)
+            androidx.compose.runtime.withFrameNanos { }
+            if (runCatching { cancelFocus.requestFocus() }.getOrDefault(false)) { return@LaunchedEffect }
+        }
+    }
 }
