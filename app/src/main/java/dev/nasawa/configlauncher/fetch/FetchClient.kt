@@ -46,6 +46,10 @@ sealed interface Reply {
     data class Unreachable(val origin: String) : Reply
     /** The certificate or handshake failed (a self-signed origin until RW-11). The certificate is never accepted silently. */
     data class TlsFailed(val origin: String) : Reply
+    /** #371 (§3.2): a self-signed (untrusted-issuer) certificate for [origin] with no pin. [fingerprint] is the leaf's SHA-256, 64 uppercase hex digits. Nothing was sent. */
+    data class NeedsPin(val origin: String, val fingerprint: String) : Reply
+    /** #371 (§3.2): a self-signed certificate for [origin] that differs from its pin. [newFingerprint] is the new leaf's SHA-256. Nothing was sent. */
+    data class CertChanged(val origin: String, val newFingerprint: String) : Reply
     data class TooLarge(val origin: String) : Reply
     /** The answer is HTTP but in an encoding the client won't decode (`Content-Encoding`, or a `Transfer-Encoding` that isn't chunked). */
     data class Encoded(val origin: String) : Reply
@@ -85,6 +89,10 @@ class FetchClient(
     private val sslFactory: SSLSocketFactory? = null,
     private val timeoutMs: Int = TIMEOUT_MS,
     private val clock: () -> Long = System::nanoTime,
+    /** #371 M2 (§3): the device-local certificate pins. Null turns the pin check off (every TLS failure stays [Reply.TlsFailed]). */
+    private val pins: CertPins? = null,
+    /** The trust manager that stands for the system trust store; tests pass one that trusts a test certificate. */
+    private val systemTrust: (() -> javax.net.ssl.X509TrustManager)? = null,
 ) {
     private val inFlight: MutableSet<Socket> = ConcurrentHashMap.newKeySet()
     @Volatile private var generation = 0
@@ -189,16 +197,30 @@ class FetchClient(
                 val left = leftMs(deadline)
                 if (left <= 0) return Exchange.Stop(Reply.TimedOut(origin))
                 val fired = AtomicBoolean(false)
+                // #371 M2 (§3.3): each hop decides with its own canonical origin and its own PinnedTrust.
+                val trust = pins?.let { p -> systemTrust?.let { PinnedTrust(origin, p, it()) } ?: PinnedTrust(origin, p) }
                 val dog = watchdog.schedule({ fired.set(true); runCatching { sock.close() } }, left.toLong(), TimeUnit.MILLISECONDS)
                 live = try {
                     sock.soTimeout = left.coerceAtLeast(1)
-                    val ssl = (sslFactory ?: (SSLSocketFactory.getDefault() as SSLSocketFactory)).createSocket(sock, host.removePrefix("[").removeSuffix("]"), port, true) as SSLSocket
+                    val factory = trust?.socketFactory ?: sslFactory ?: (SSLSocketFactory.getDefault() as SSLSocketFactory)
+                    val ssl = factory.createSocket(sock, host.removePrefix("[").removeSuffix("]"), port, true) as SSLSocket
                     inFlight += ssl
-                    ssl.sslParameters = ssl.sslParameters.also { it.endpointIdentificationAlgorithm = "HTTPS" }   // the socket's own parameters (protocols, ciphers), plus name checking
+                    // Without the pin check the socket checks the name itself. With it, the name is checked below, after the handshake,
+                    // unless the leaf is the pinned one (§3.2, D5).
+                    if (trust == null) ssl.sslParameters = ssl.sslParameters.also { it.endpointIdentificationAlgorithm = "HTTPS" }   // the socket's own parameters (protocols, ciphers), plus name checking
                     ssl.startHandshake()
+                    if (trust != null && trust.result != PinnedTrust.Result.PinnedMatch &&
+                        !HttpsHostCheck.verify(host.removePrefix("[").removeSuffix("]"), ssl.session))
+                        return Exchange.Stop(Reply.TlsFailed(origin))
                     ssl
                 } catch (_: SocketTimeoutException) { return Exchange.Stop(if (gen != generation) Reply.Cancelled else Reply.TimedOut(origin)) }
-                catch (_: SSLException) { return Exchange.Stop(if (gen != generation) Reply.Cancelled else if (fired.get()) Reply.TimedOut(origin) else Reply.TlsFailed(origin)) }
+                catch (_: SSLException) {
+                    return Exchange.Stop(if (gen != generation) Reply.Cancelled else if (fired.get()) Reply.TimedOut(origin) else when (val t = trust?.result) {
+                        is PinnedTrust.Result.NeedsPin -> Reply.NeedsPin(t.origin, t.fingerprint)
+                        is PinnedTrust.Result.CertChanged -> Reply.CertChanged(t.origin, t.newFingerprint)
+                        else -> Reply.TlsFailed(origin)
+                    })
+                }
                 catch (_: IOException) { return Exchange.Stop(if (gen != generation) Reply.Cancelled else if (fired.get()) Reply.TimedOut(origin) else Reply.Unreachable(origin)) }
                 finally { dog.cancel(false) }
             }

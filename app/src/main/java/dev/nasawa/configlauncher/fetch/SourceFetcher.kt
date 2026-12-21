@@ -142,6 +142,9 @@ class SourceFetcher(
             is Reply.Refused -> Outcome.Failed(Failure.Refused, refused(path, reply))
             is Reply.Unreachable -> Outcome.Failed(Failure.Unreachable, FetchWarnings.unreachable(path, reply.origin.ifEmpty { origin }))
             is Reply.TlsFailed -> Outcome.Failed(Failure.Tls, FetchWarnings.tlsFailed(path, reply.origin))
+            // #371 M2: until M3 maps these to Outcome.Wait, they fail exactly as an ordinary TLS failure does today.
+            is Reply.NeedsPin -> Outcome.Failed(Failure.Tls, FetchWarnings.tlsFailed(path, reply.origin))
+            is Reply.CertChanged -> Outcome.Failed(Failure.Tls, FetchWarnings.tlsFailed(path, reply.origin))
             is Reply.TooLarge -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, reply.origin, FetchWarnings.Why.TooLarge))
             is Reply.Encoded -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, reply.origin, FetchWarnings.Why.Encoded))
             is Reply.Malformed -> Outcome.Failed(Failure.BadAnswer, FetchWarnings.failed(path, reply.origin, FetchWarnings.Why.Broken))

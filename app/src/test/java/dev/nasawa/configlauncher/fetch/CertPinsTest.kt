@@ -171,6 +171,25 @@ class CertPinsTest {
         assertEquals(setOf("cert-pins.json"), dir.list()!!.toSet())    // the written temp file is removed
     }
 
+    @Test fun writesReplaceTheFileByRenameInsteadOfOverwritingItInPlace() {
+        // Grace's M1 nit (M09): a second hard link to the old file keeps the old inode. A rename puts a new inode at the
+        // file's name and leaves the old inode alone; writing the target in place would change the linked copy too.
+        val s = store(); s.trust(a, fa)
+        val before = file.readText()
+        val witness = File(dir, "witness.link")
+        java.nio.file.Files.createLink(witness.toPath(), file.toPath())
+        assertEquals(before, witness.readText())
+        s.trust(b, fb)
+        assertTrue(file.readText().contains(fb))
+        assertEquals("the old inode was not written in place", before, witness.readText())
+        val witness2 = File(dir, "witness2.link")
+        java.nio.file.Files.createLink(witness2.toPath(), file.toPath())
+        val before2 = file.readText()
+        s.forget(a)
+        assertFalse(file.readText().contains(fa))
+        assertEquals("forget also replaces by rename", before2, witness2.readText())
+    }
+
     @Test fun anUnwritableDirectoryKeepsThePinInMemory() {
         val blocked = File(tmp.root, "file"); blocked.writeText("x")
         val s = CertPins(File(blocked, "consent")) { now }
@@ -196,6 +215,14 @@ class CertPinsTest {
         for (t in listOf("", "   ", "{not json", """{"version":1,"pins":[""", "null", "[]", "42", "\"text\"",
             """{"version":1}""", """{"pins":[${entry(a, fa)}]}""", """{"version":1,"pins":{}}""", """{"version":1,"pins":null}"""))
             assertPinsNothing(t)
+    }
+
+    @Test fun validJsonFollowedByTrailingGarbagePinsNothing() {
+        // Grace's M1 nit: a whole, valid document with anything after it is a broken file.
+        val good = doc(entry(a, fa))
+        assertEquals(fa, run { write(good); store().pin(a) })
+        for (tail in listOf(" x", "}", "{}", "\u0000", "\n[]", " // comment", ",")) assertPinsNothing(good + tail)
+        assertPinsNothing(good + good)
     }
 
     @Test fun anUnknownVersionPinsNothing() {

@@ -107,11 +107,14 @@ class RoutedConnector(private val route: (InetAddress, Int) -> Int = { _, p -> p
 /** A throw-away self-signed certificate for `ha.example.com` (and 127.0.0.1) made with the JDK's keytool at test time: no key is committed. */
 object TestTls {
     private val dir: File by lazy { java.nio.file.Files.createTempDirectory("reflow-tls").toFile().also { it.deleteOnExit() } }
-    private fun make(name: String, cn: String): File {
+    private fun make(name: String, cn: String, startDate: String? = null, validity: String = "2", san: Boolean = true): File {
         val ks = File(dir, "$name.p12")
         val keytool = File(System.getProperty("java.home"), "bin/keytool").path
-        val p = ProcessBuilder(keytool, "-genkeypair", "-alias", "t", "-keyalg", "RSA", "-keysize", "2048", "-validity", "2", "-dname", "CN=$cn",
-            "-ext", "san=dns:$cn,ip:127.0.0.1", "-storetype", "PKCS12", "-keystore", ks.path, "-storepass", "changeit", "-keypass", "changeit")
+        val args = mutableListOf(keytool, "-genkeypair", "-alias", "t", "-keyalg", "RSA", "-keysize", "2048", "-validity", validity, "-dname", "CN=$cn")
+        if (san) args += listOf("-ext", "san=dns:$cn,ip:127.0.0.1")
+        if (startDate != null) args += listOf("-startdate", startDate)
+        args += listOf("-storetype", "PKCS12", "-keystore", ks.path, "-storepass", "changeit", "-keypass", "changeit")
+        val p = ProcessBuilder(args)
             .redirectErrorStream(true).start()
         val out = p.inputStream.readBytes(); check(p.waitFor() == 0) { String(out) }
         ks.deleteOnExit()
@@ -120,6 +123,21 @@ object TestTls {
     private fun load(f: File) = KeyStore.getInstance("PKCS12").apply { f.inputStream().use { load(it, "changeit".toCharArray()) } }
     val good: File by lazy { make("good", "ha.example.com") }
     val other: File by lazy { make("other", "ha.example.com") }
+    /** #371 M2 (§9): an expired self-signed certificate for ha.example.com. */
+    val expired: File by lazy { make("expired", "ha.example.com", startDate = "-10d", validity = "2") }
+    /** A self-signed certificate for ha.example.com that is not valid yet. */
+    val future: File by lazy { make("future", "ha.example.com", startDate = "+10d", validity = "2") }
+    /** A self-signed certificate for other.example.com only (its CN/SAN don't match ha.example.com). */
+    val wrongName: File by lazy { make("wrongname", "other.example.com") }
+
+    /** The leaf certificate in [ks]. */
+    fun leaf(ks: File = good): java.security.cert.X509Certificate = load(ks).getCertificate("t") as java.security.cert.X509Certificate
+
+    /** A trust manager that trusts exactly [ks]'s certificate (standing for "a publicly trusted certificate"). */
+    fun trustManager(ks: File = good): javax.net.ssl.X509TrustManager {
+        val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(load(ks)) }
+        return tmf.trustManagers.filterIsInstance<javax.net.ssl.X509TrustManager>().first()
+    }
 
     fun server(ks: File = good): SSLContext = SSLContext.getInstance("TLS").apply {
         val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(load(ks), "changeit".toCharArray()) }
