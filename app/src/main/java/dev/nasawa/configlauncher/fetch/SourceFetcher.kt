@@ -90,7 +90,20 @@ class SourceFetcher(
         data object Inert : Outcome
     }
 
+    /**
+     * #371 M4 follow-up (Grace, #544 review): called with the source's canonical origin whenever a fetch attempt for it
+     * has finished, whatever the outcome (data, wait, failure, cancel). [CertPinPrompts] uses it to end the post-`Allow`
+     * expectation after that origin's first completed attempt, so a later background `NeedsPin` never opens the sheet.
+     */
     fun fetch(r: SourceRequest): Outcome {
+        try {
+            return fetchAttempt(r)
+        } finally {
+            Origins.ofUrl(r.url)?.let { o -> certWaits.onFetchFinished?.invoke(o) }
+        }
+    }
+
+    private fun fetchAttempt(r: SourceRequest): Outcome {
         if (featureLevel < Elements.FL_FETCH) return Outcome.Inert
         val elementPath = "elements[${r.elementIndex}]"
         val path = "$elementPath.data.sources[${r.sourceIndex}]"

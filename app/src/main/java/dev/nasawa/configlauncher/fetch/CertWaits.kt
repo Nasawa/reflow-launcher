@@ -27,6 +27,9 @@ class CertWaits {
     /** Optional hook invoked when an origin succeeds or clears (used by [CertPinPrompts] to drop stale post-Allow expectations). */
     @Volatile var onCleared: ((String) -> Unit)? = null
 
+    /** #371 M4 follow-up: called with a source's canonical origin when a fetch attempt for it finished, whatever the outcome. */
+    @Volatile var onFetchFinished: ((String) -> Unit)? = null
+
     fun record(origin: String, fingerprint: String, why: Why) {
         val entry = Seen(origin, fingerprint, why)
         seen[origin] = entry

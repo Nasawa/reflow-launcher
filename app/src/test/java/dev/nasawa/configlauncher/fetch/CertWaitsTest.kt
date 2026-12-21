@@ -209,4 +209,25 @@ class CertWaitsTest {
         assertEquals(vBefore + 2, waits.version.value)
         assertTrue(waits.all().isEmpty())
     }
+    // ---- M4 follow-up: every finished fetch attempt reports its origin ----
+
+    @Test fun everyFinishedFetchReportsItsOriginWhateverTheOutcome() {
+        val seen = mutableListOf<String>()
+        waits.onFetchFinished = { o -> seen += o }
+        val f = fetcher()
+        val s = server(TestTls.good); val u = "https://ha.example.com:${s.port}/api"
+        assertEquals(Outcome.Wait(Waiting.NeedsPin, needsPinText(o(u))), f.fetch(req(u)))
+        assertEquals(listOf(o(u)), seen)
+        // Unapproved origin: refused before any connection, still a finished attempt.
+        val other = "https://status.example.com:443/api"
+        f.fetch(req(other, approved = emptySet()))
+        assertEquals(listOf(o(u), o(other)), seen)
+        pins.trust(o(u), fp(TestTls.good))
+        assertTrue(f.fetch(req(u)) is Outcome.Data)
+        assertEquals(3, seen.size)
+        s.close()
+        val down = "https://ha.example.com:${s.port}/api"
+        assertTrue("closed server is unreachable", f.fetch(req(down)) is Outcome.Failed)
+        assertEquals(listOf(o(u), o(other), o(u), o(down)), seen)
+    }
 }

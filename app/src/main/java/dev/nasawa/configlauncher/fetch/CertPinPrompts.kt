@@ -93,6 +93,16 @@ class CertPinPrompts(
         pendingAfterAllow.remove(origin)
     }
 
+    /**
+     * Hook for [SourceFetcher.onFetchFinished]: the fetch that follows `Allow` has finished for [origin], whatever it
+     * returned. A `NeedsPin` from that attempt was already handled by [onWaitRecorded] (which consumes the expectation
+     * and opens the sheet); any other outcome ends the expectation, so a later background-refresh `NeedsPin` on that
+     * origin never opens the first-pin sheet (§6: never from a background refresh or a load).
+     */
+    @Synchronized fun onFetchFinished(origin: String) {
+        pendingAfterAllow.remove(origin)
+    }
+
     /** Pins the exact fingerprint shown by the current sheet, unblocks waiting sources, and advances the queue. */
     @Synchronized fun trust() {
         val p = _current.value ?: return

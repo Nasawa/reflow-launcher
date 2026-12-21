@@ -108,4 +108,47 @@ class CertPinPromptsTest {
         waits.record(o1, fp3, CertWaits.Why.CertChanged)
         assertNull(prompts.current.value)
     }
+    // ---- Grace's M4 follow-ups (#544 review) ----
+
+    @Test fun aFailedImmediatePostAllowFetchEndsTheExpectationSoALaterBackgroundNeedsPinDoesNotOpenTheSheet() {
+        assertNull(prompts.current.value)
+        prompts.expectAfterAllow(listOf("net.fetch $o1"))
+        // The fetch right after Allow fails for another reason (server down / timeout / ordinary TLS error): no NeedsPin recorded.
+        prompts.onFetchFinished(o1)
+        // A later background refresh finds a self-signed certificate: the sheet must not open unprompted (§6).
+        waits.record(o1, fp1, CertWaits.Why.NeedsPin)
+        assertNull("no sheet from a background refresh after the post-Allow attempt failed", prompts.current.value)
+    }
+
+    @Test fun aPostAllowNeedsPinStillOpensWhenTheFinishedFetchIsTheOneThatRecordedIt() {
+        assertNull(prompts.current.value)
+        prompts.expectAfterAllow(listOf("net.fetch $o1"))
+        // NeedsPin is recorded during the attempt; the attempt then finishes.
+        waits.record(o1, fp1, CertWaits.Why.NeedsPin)
+        prompts.onFetchFinished(o1)
+        assertEquals(CertPinPrompts.Prompt(o1, fp1, CertPinPrompts.Mode.FirstPin), prompts.current.value)
+        prompts.dontTrust()
+        // The expectation is spent: a later background NeedsPin doesn't reopen it.
+        waits.record(o1, fp2, CertWaits.Why.NeedsPin)
+        assertNull(prompts.current.value)
+    }
+
+    @Test fun aFinishedFetchForAnotherOriginKeepsThisOriginsExpectation() {
+        assertNull(prompts.current.value)
+        prompts.expectAfterAllow(listOf("net.fetch $o1", "net.fetch $o2"))
+        prompts.onFetchFinished(o2)
+        waits.record(o1, fp1, CertWaits.Why.NeedsPin)
+        assertEquals(CertPinPrompts.Prompt(o1, fp1, CertPinPrompts.Mode.FirstPin), prompts.current.value)
+    }
+
+    @Test fun anHttpOriginRecordedAfterAllowNeverOpensTheFirstPinSheet() {
+        assertNull(prompts.current.value)
+        val http = "http://ha.lan:8123"
+        prompts.expectAfterAllow(listOf("net.fetch $o1", "net.fetch $http"))
+        // Something records a wait keyed by the http origin: it must not be treated as expected after Allow.
+        waits.record(http, fp2, CertWaits.Why.NeedsPin)
+        assertNull("http origins are never pinned, so no sheet", prompts.current.value)
+        waits.record(o1, fp1, CertWaits.Why.NeedsPin)
+        assertEquals(CertPinPrompts.Prompt(o1, fp1, CertPinPrompts.Mode.FirstPin), prompts.current.value)
+    }
 }

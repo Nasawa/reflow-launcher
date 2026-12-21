@@ -259,4 +259,70 @@ class WidgetStackTileTest {
         rule.onNodeWithText("✕").performClick()
         assertTrue(dismissed)
     }
+
+    /** Grace S04 (#540 review): mid-crossfade the outgoing member ("Weather") is the hidden, non-focusable frame; the incoming one is neither. */
+    @Test fun s04OutgoingMemberFrameIsHiddenAndRefusesFocusWhileIncomingIsFocusable() {
+        var active by mutableStateOf("m1")
+        rule.setContent {
+            Box(Modifier.fillMaxSize()) {
+                WidgetStackCell(
+                    stack = placeholderStackFor(active),
+                    cellWDp = 80.dp, cellHDp = 80.dp, baseXDp = 0.dp, baseYDp = 0.dp, columns = 4,
+                    reducedMotion = false, runtime = null, cards = null, stops = null, tab = null, onPage = true,
+                    onSelect = { _, mid -> active = mid }, onStackLong = {}, onTileTap = {}, onHostedTap = { null },
+                    onPermissions = {}, elementActions = { _, _ -> emptyList() },
+                    memberLabel = { if (it == "m1") "Weather" else "Calendar" },
+                )
+            }
+        }
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithContentDescription("Next widget, 1 of 2").performSemanticsAction(SemanticsActions.OnClick)
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeBy(50L)
+
+        val hidden = SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility)
+        val weather = hasContentDescription("Weather", substring = true) and !hasContentDescription("widget stack", substring = true)
+        val calendar = hasContentDescription("Calendar", substring = true) and !hasContentDescription("widget stack", substring = true)
+        val out = rule.onAllNodes(weather, useUnmergedTree = true)
+        assertTrue("mid-crossfade the outgoing member is still composed", out.fetchSemanticsNodes().isNotEmpty())
+        assertTrue(
+            "the outgoing member's frame is hidden from accessibility",
+            rule.onAllNodes(weather and hasAnyAncestor(hidden), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty(),
+        )
+        assertTrue(
+            "the incoming member's frame is not hidden",
+            rule.onAllNodes(calendar, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() &&
+                rule.onAllNodes(calendar and hasAnyAncestor(hidden), useUnmergedTree = true).fetchSemanticsNodes().isEmpty(),
+        )
+        // canFocus = false on the outgoing frame: a focus request on the outgoing member is refused and leaves focus elsewhere.
+        val outNode = out.onFirst()
+        outNode.performSemanticsAction(SemanticsActions.RequestFocus)
+        rule.mainClock.advanceTimeByFrame()
+        outNode.assertIsNotFocused()
+        rule.mainClock.autoAdvance = true
+    }
+
+    /** Grace S09 (#540 review): the member Undo snackbar's message is a polite live region. */
+    @Test fun s09MemberUndoSnackbarMessageIsAPoliteLiveRegion() {
+        rule.setContent {
+            MemberUndoSnackbar(key = "k1", text = "Removed \"Status\" from stack.", windowMs = 10_000L, onUndo = {}, onDismiss = {})
+        }
+        val msg = rule.onNodeWithText("Removed \"Status\" from stack.", useUnmergedTree = true).fetchSemanticsNode()
+        assertEquals(androidx.compose.ui.semantics.LiveRegionMode.Polite, (if (msg.config.contains(SemanticsProperties.LiveRegion)) msg.config[SemanticsProperties.LiveRegion] else null))
+    }
+
+    /** Grace S10 (#540 review): Undo is a TalkBack custom action on the message, and invoking it calls onUndo. */
+    @Test fun s10MemberUndoSnackbarOffersUndoAsACustomActionThatUndoes() {
+        var undone = 0
+        rule.setContent {
+            MemberUndoSnackbar(key = "k1", text = "Removed \"Status\" from stack.", windowMs = 10_000L, onUndo = { undone++ }, onDismiss = {})
+        }
+        val msg = rule.onNodeWithText("Removed \"Status\" from stack.", useUnmergedTree = true).fetchSemanticsNode()
+        val actions = (if (msg.config.contains(SemanticsActions.CustomActions)) msg.config[SemanticsActions.CustomActions] else emptyList())
+        assertEquals(listOf("Undo"), actions.map { it.label })
+        rule.runOnUiThread { actions.single().action() }
+        assertEquals(1, undone)
+    }
 }
