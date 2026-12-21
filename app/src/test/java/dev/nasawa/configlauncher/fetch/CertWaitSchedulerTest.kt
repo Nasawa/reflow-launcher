@@ -167,4 +167,45 @@ class CertWaitSchedulerTest {
         assertNull(waits.seen(o(u)))
         assertTrue(s.requests.isEmpty())
     }
+
+    // ---- Grace's M3 follow-up #2: multiple sources waiting on the same origin ----
+
+    @Test fun multipleSourcesWaitingOnTheSameOriginAllPauseAndUnblockTogether() {
+        val s = tls(TestTls.good)
+        val u1 = "https://ha.example.com:${s.port}/one"
+        val u2 = "https://ha.example.com:${s.port}/two"
+        start(source("one", u1, 0), source("two", u2, 1))
+        advance(10_000) // allow second source on the same origin past ORIGIN_GAP_MS
+        assertEquals(2, starts.size)
+        assertTrue("neither source writes request bytes before pin", s.requests.isEmpty())
+        assertEquals(
+            listOf(
+                FetchWarnings.certNeedsPin("elements[0].data.sources[0]", o(u1)),
+                FetchWarnings.certNeedsPin("elements[0].data.sources[1]", o(u2)),
+            ),
+            sched.warnings.value,
+        )
+        // Both sources pause without backoff.
+        advance(2 * hour)
+        assertEquals(2, starts.size)
+        assertTrue(s.requests.isEmpty())
+
+        // Trusting the single origin unblocks both sources cleanly.
+        assertTrue(actions.trust(o(u1), fp(TestTls.good)))
+        advance(10_000) // allow second source on the same origin past ORIGIN_GAP_MS
+        assertEquals(4, starts.size)
+        assertEquals(2, s.requests.size)
+        assertTrue(sched.warnings.value.isEmpty())
+        assertEquals("""{"ok":true}""", snap("one"))
+        assertEquals("""{"ok":true}""", snap("two"))
+
+        // Forgetting the pin removes it; at their next scheduled fetch both return to NeedsPin while keeping last-good data.
+        assertTrue(actions.forget(o(u1)))
+        advance(min + 10_000)
+        assertEquals(6, starts.size)
+        assertEquals(2, s.requests.size)
+        assertEquals(2, sched.warnings.value.size)
+        assertEquals("""{"ok":true}""", snap("one"))
+        assertEquals("""{"ok":true}""", snap("two"))
+    }
 }

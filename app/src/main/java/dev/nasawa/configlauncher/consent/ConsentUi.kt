@@ -239,14 +239,20 @@ object ConsentUi {
                       /** Nothing missing, so `Allow` turns it back on without a prompt. */
                       val allowNeedsNoPrompt: Boolean,
                       /** RW-10: what each `secret` line (declared or only approved) is on this phone, keyed by `(name, origin)`. Empty below level 7. */
-                      val secrets: Map<Pair<String, String>, SecretStates.State> = emptyMap()) {
+                      val secrets: Map<Pair<String, String>, SecretStates.State> = emptyMap(),
+                      /** #371 M4: waiting certificate states keyed by canonical `https://` origin. */
+                      val certWaits: Map<String, dev.nasawa.configlauncher.fetch.CertWaits.Why> = emptyMap(),
+                      /** #371 M4: pinned SHA-256 leaf fingerprints keyed by canonical `https://` origin. */
+                      val certPins: Map<String, String> = emptyMap()) {
         /** `Forget approval` shows whenever this phone holds an approval for the widget. */
         val canForget get() = approved.isNotEmpty() || always.isNotEmpty()
     }
 
     fun detail(c: LauncherConfig, st: Consent.Status, e: Consent.Entry?,
                secretState: (name: String, origin: String) -> SecretStates.State = { _, _ -> SecretStates.State.Saved },
-               featureLevel: Int = Elements.FEATURE_LEVEL): Detail? {
+               featureLevel: Int = Elements.FEATURE_LEVEL,
+               certWait: (origin: String) -> dev.nasawa.configlauncher.fetch.CertWaits.Why? = { null },
+               certPin: (origin: String) -> String? = { null }): Detail? {
         val card = card(c, st.id, featureLevel) ?: return null
         val ceiling = e?.ceiling.orEmpty()
         val allowedNow = st.state == Consent.State.Allowed
@@ -260,8 +266,11 @@ object ConsentUi {
         }
         val approved = ceiling.sorted().mapNotNull { r -> line(st.id, r)?.let { it to (r !in st.lines) } }.sortedBy { tier(it.first.kind) }
         val secrets = (st.lines + ceiling).mapNotNull(Consent::secretOf).distinct().associateWith { (n, o) -> secretState(n, o) }
+        val httpsOrigins = ceiling.asSequence().filter { it.startsWith(Consent.NET) }.map { it.removePrefix(Consent.NET) }.filter { it.startsWith("https://") }.distinct().toList()
+        val certWaits = httpsOrigins.mapNotNull { o -> certWait(o)?.let { o to it } }.toMap()
+        val certPins = httpsOrigins.mapNotNull { o -> certPin(o)?.let { o to it } }.toMap()
         return Detail(st.id, st.title, card.str("author")?.takeIf { it.isNotBlank() }, where(c, card), e?.changed ?: e?.seen, st.state,
-            lines, approved, e?.alwaysAllow.orEmpty().sorted(), e?.history.orEmpty().reversed(), st.missing.isEmpty(), secrets)
+            lines, approved, e?.alwaysAllow.orEmpty().sorted(), e?.history.orEmpty().reversed(), st.missing.isEmpty(), secrets, certWaits, certPins)
     }
 
     /** The ceiling line a shown line came from (for the open-source line, its canonical origin). */

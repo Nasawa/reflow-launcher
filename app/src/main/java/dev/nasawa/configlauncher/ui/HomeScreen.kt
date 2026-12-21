@@ -120,7 +120,7 @@ fun HomeScreen(vm: HomeViewModel) {
     val consentReport = remember(ui.load.config, consentVersion) { consent?.report(ui.load.config).orEmpty() }
     fun consentTiles(pageId: String) = ConsentUi.tiles(ui.load.config, consentReport, pageId)
     // #362 RW-2: live card renderer state (data, clock tick, link taps, reload).
-    val cards = rememberCardHost(vm.store.engine, consent, ui.load.config, fetched = vm.refresh.snapshots, fetchedAt = vm.refresh.fetchedAt, neverGood = vm.refresh.neverGood, secrets = vm.secretActions)
+    val cards = rememberCardHost(vm.store.engine, consent, ui.load.config, fetched = vm.refresh.snapshots, fetchedAt = vm.refresh.fetchedAt, neverGood = vm.refresh.neverGood, secrets = vm.secretActions, certWaits = vm.certWaits)
     // #364 `ui.openDrawer`: a card's tap opens the drawer; its `keyboard` (true unless the file says false) beats the menu setting for this one open.
     var drawerKeyboard by remember { mutableStateOf<Boolean?>(null) }
     cards.openDrawer = { keyboard -> drawerKeyboard = keyboard; drawerOpen = true }
@@ -742,8 +742,9 @@ fun HomeScreen(vm: HomeViewModel) {
     }
     LaunchedEffect(pager.settledPage, pages) { vm.refreshGates.setPage(pages.getOrNull(pager.settledPage)?.id) }
     val httpPromptShowing = vm.httpSecretPrompts.current.collectAsStateWithLifecycle().value != null
+    val certPromptShowing = vm.certPinPrompts.current.collectAsStateWithLifecycle().value != null
     val covered = drawerOpen || widgetSheet != null || hostedSheet != null || stackSheet != null || drawerSheet != null || hiddenSheet || titleBarSheet || pageList || warningsOpen || reviewOpen ||
-        consentOpen != null || sheetFor != null || menuOpen || homeMenu || pickerOpen || detailFor != null || httpPromptShowing
+        consentOpen != null || sheetFor != null || menuOpen || homeMenu || pickerOpen || detailFor != null || httpPromptShowing || certPromptShowing
     LaunchedEffect(covered) { vm.refreshGates.setCovered(covered) }
     // `+ Page` pages exist only in edit mode: whatever ends it (or a recreate that starts outside it) drops the unwritten ones.
     LaunchedEffect(editing) { if (!editing) vm.store.drafts.value = emptyList() }
@@ -1306,6 +1307,8 @@ fun HomeScreen(vm: HomeViewModel) {
                         scope.launch(kotlinx.coroutines.Dispatchers.IO) { vm.store.engine.consentChanged() }
                         // RW-10 §6.5: the http OK follows `Allow` (one sheet per http secret line with no OK, in turn); a file load never opens it.
                         vm.secretActions.afterAllow(consentText(o.prompt.title) ?: o.prompt.id, o.lines)
+                        // #371 TOFU M4 (§6): open the first-pin sheet as a follow-on if the fetch after `Allow` returns `NeedsPin`.
+                        vm.certPinPrompts.expectAfterAllow(o.lines)
                     } else changedSnack = res.getString(R.string.consent_changed_snack, consentText(o.prompt.title) ?: o.prompt.id)
                 },
                 onDismiss = { consentOpen = null }, secrets = vm.secretActions)
@@ -1413,6 +1416,9 @@ fun HomeScreen(vm: HomeViewModel) {
         // #368: nothing asks for this below feature level 7 (the fetch runtime is inert), so it can't appear before #370.
         val httpPrompt by vm.httpSecretPrompts.current.collectAsStateWithLifecycle()
         httpPrompt?.let { p -> HttpSecretSheet(p, onSend = vm.httpSecretPrompts::send, onCancel = vm.httpSecretPrompts::cancel) }
+        // #371 TOFU M4: first-pin and re-pin sheets, one at a time in FIFO order.
+        val certPrompt by vm.certPinPrompts.current.collectAsStateWithLifecycle()
+        certPrompt?.let { p -> CertPinSheet(p, onTrust = vm.certPinPrompts::trust, onDontTrust = vm.certPinPrompts::dontTrust) }
         cards.linkAsk?.let { ask -> LinkConfirmSheet(ask, onOpen = { always -> cards.confirmOpen(ask, always) }, onCancel = cards::cancelOpen) }
         widgetSheet?.let { w ->
             // #362: a live card's sheet is titled with its title (else its id) and captions `as of 08:38`; `Reload` when it declares ui.reload.
@@ -1436,8 +1442,10 @@ fun HomeScreen(vm: HomeViewModel) {
                 }
             }, onDismiss = { widgetSheet = null })
         }
-        // RW-10: a row's state is read again after an entry, a forget or an OK (secretVersion), never from the snapshot.
+        // RW-10 / #371 M4: row states are read again whenever secrets, cert waits, or cert pins change.
         val secretVersion by vm.secretActions.version.collectAsStateWithLifecycle(0)
+        val certWaitVersion by vm.certWaits.version.collectAsStateWithLifecycle(0)
+        val certPinVersion by vm.certPinActions.version.collectAsStateWithLifecycle(0)
         if (reviewOpen && consent != null) ReviewScreen(ConsentUi.review(ui.load.config, consentReport, consent.entries(),
             secretState = { n, o -> secretVersion.let { vm.secretActions.state(n, o) } }),
             onNeeds = { id -> openPrompt(id) }, onOpen = { id -> focusReturn = null; detailFor = id }, onDismiss = { reviewOpen = false },
@@ -1445,7 +1453,9 @@ fun HomeScreen(vm: HomeViewModel) {
         detailFor?.let { id ->
             val st = consentReport.firstOrNull { it.id == id }
             val d = if (consent == null || st == null) null else ConsentUi.detail(ui.load.config, st, consent.entry(id),
-                secretState = { n, o -> secretVersion.let { vm.secretActions.state(n, o) } })
+                secretState = { n, o -> secretVersion.let { vm.secretActions.state(n, o) } },
+                certWait = { o -> certWaitVersion.let { vm.certWaits.seen(o)?.why } },
+                certPin = { o -> certPinVersion.let { vm.certPins.pin(o) } })
             if (consent == null || d == null) { LaunchedEffect(id) { detailFor = null }; return@let }
             val installed by vm.installedApps.collectAsStateWithLifecycle()
             fun changed() { scope.launch(kotlinx.coroutines.Dispatchers.IO) { vm.store.engine.consentChanged() } }
@@ -1464,7 +1474,9 @@ fun HomeScreen(vm: HomeViewModel) {
                     before?.let { b -> { consent.undo(id, b, dev.nasawa.configlauncher.consent.Consent.Event.Kind.SiteRemoved) } }
                 },
                 onDismiss = { detailFor = null }, snack = consentSnacks.forDetail(id), onSnack = consentSnacks::show, onUndo = consentSnacks::undo,
-                notice = changedSnack, secrets = vm.secretActions)
+                notice = changedSnack, secrets = vm.secretActions,
+                onReviewCert = vm.certPinPrompts::askFromWait,
+                onForgetCert = { o -> vm.certPinActions.forget(o) })
         }
         if (titleBarSheet) TitleBarSheet(TitleBarEdits.state(ui.load.config),
             onToggle = { on -> TitleBarEdits.toggle(vm.store.shownConfig(), on)?.let(vm.store::edit) },

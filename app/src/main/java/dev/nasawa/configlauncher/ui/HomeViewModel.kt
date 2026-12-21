@@ -26,6 +26,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     val httpSecretPrompts = graph.httpSecretPrompts
     /** RW-10: the secret rows, entry, Forget and the http OK follow-on. */
     val secretActions = graph.secretActions
+    /** #371 TOFU M4: self-signed certificate pins, waiting states, actions and FIFO sheet queue. */
+    val certPins = graph.certPins
+    val certWaits = graph.certWaits
+    val certPinActions = graph.certPinActions
+    val certPinPrompts = graph.certPinPrompts
     /** #300: hosted widgets (providers, tiles, status). */
     val widgets = graph.widgets
     /** #474 S3: device-local active member per widgetStack. */
@@ -57,8 +62,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         if (Elements.FEATURE_LEVEL < Elements.FL_FETCH) return
         val allowed = store.engine.consentReport().filter { it.state == Consent.State.Allowed }.map { it.id }.toSet()
         val consent = store.engine.consent
-        refresh.setSources(SourcePlan.sources(store.state.value.config, allowed = { it in allowed }, approved = { id -> consent?.approvedOrigins(id).orEmpty() },
-            secrets = { name, url -> graph.secrets.getForUrl(name, url) }))
+        val sources = SourcePlan.sources(store.state.value.config, allowed = { it in allowed }, approved = { id -> consent?.approvedOrigins(id).orEmpty() },
+            secrets = { name, url -> graph.secrets.getForUrl(name, url) })
+        refresh.setSources(sources)
+        // Grace's M3 follow-up: prune captured CertWaits for origins no longer referenced by any active source.
+        certWaits.retain(sources.flatMap { it.request.approvedOrigins + it.origin }.filter { it.isNotEmpty() }.toSet())
     }
 
     init {

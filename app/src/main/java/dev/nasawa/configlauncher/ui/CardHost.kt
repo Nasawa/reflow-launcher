@@ -82,6 +82,10 @@ class CardHost internal constructor(
     var secrets: dev.nasawa.configlauncher.consent.SecretActions? = null
     /** Bumps when a value or an OK changes, so a card that reads its status redraws. */
     var secretTick by mutableStateOf(0)
+    /** #371 TOFU M4: waiting self-signed certificate states, for the live card's status line. */
+    var certWaits: dev.nasawa.configlauncher.fetch.CertWaits? = null
+    /** Bumps when a certificate wait is recorded, cleared, or pruned, so affected cards redraw. */
+    var certTick by mutableStateOf(0)
     var ambient by mutableStateOf(CardAmbient(true, null, false, false, false, null))
 
     /** `ui.openDrawer`: set by the home screen, which owns the drawer. The argument is the tap's `keyboard` (true unless the file says false). */
@@ -123,10 +127,28 @@ class CardHost internal constructor(
         return statusCache[id]
     }
 
+    /** #371 TOFU M4: the certificate wait status for card [id]'s declared `https://` origins, or null. */
+    fun certStatus(id: String): CardCertStatus? {
+        @Suppress("UNUSED_EXPRESSION") certTick
+        val w = certWaits?.takeIf { featureLevel >= Elements.FL_FETCH } ?: return null
+        val e = element(id) ?: return null
+        val origins = dev.nasawa.configlauncher.consent.Consent.lines(e, featureLevel)
+            .filter { it.startsWith(dev.nasawa.configlauncher.consent.Consent.NET) }
+            .map { it.removePrefix(dev.nasawa.configlauncher.consent.Consent.NET) }
+            .filter { it.startsWith("https://") }
+        var needsPin: String? = null
+        for (o in origins) {
+            val seen = w.seen(o) ?: continue
+            if (seen.why == dev.nasawa.configlauncher.fetch.CertWaits.Why.CertChanged) return CardCertStatus.CertChanged(o)
+            if (needsPin == null) needsPin = o
+        }
+        return needsPin?.let { CardCertStatus.NeedsPin(it) }
+    }
+
     /** The card as it should draw now, or null when it isn't a card this launcher can parse. */
     fun view(id: String): CardView? {
         val s = spec(id) ?: return null
-        return CardView(s, env(id), snapshots[id]?.problem == true, id in reloading, announced?.takeIf { it.first == id }?.second, fetchTimes(id), snapshots[id]?.let { s -> (s.goodAt ?: s.readAt).let(Instant::ofEpochMilli) }, secretStatus(id))
+        return CardView(s, env(id), snapshots[id]?.problem == true, id in reloading, announced?.takeIf { it.first == id }?.second, fetchTimes(id), snapshots[id]?.let { s -> (s.goodAt ?: s.readAt).let(Instant::ofEpochMilli) }, secretStatus(id), certStatus(id))
     }
 
     /** The name the long-press sheet and TalkBack use: the card's title, or its element id. */
@@ -240,6 +262,8 @@ fun rememberCardHost(
     featureLevel: Int = Elements.FEATURE_LEVEL,
     /** RW-10: the secret store's view, for the status line. */
     secrets: dev.nasawa.configlauncher.consent.SecretActions? = null,
+    /** #371 TOFU M4: waiting certificate states, for the live card's status line. */
+    certWaits: dev.nasawa.configlauncher.fetch.CertWaits? = null,
 ): CardHost {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
@@ -258,10 +282,13 @@ fun rememberCardHost(
     host.config = config
     host.snapshots = data
     host.secrets = secrets
+    host.certWaits = certWaits
     // A value entered or forgotten, an OK given, or an approval changed: the status looks again.
     val secretNow = secrets?.version?.collectAsStateWithLifecycle(0)?.value
     val consentNow = consent?.version?.collectAsStateWithLifecycle()?.value
     host.secretTick = (secretNow ?: 0) + (consentNow ?: 0)
+    val certNow = certWaits?.version?.collectAsStateWithLifecycle(0)?.value
+    host.certTick = (certNow ?: 0) + (consentNow ?: 0)
     val fetchedNow = fetched?.collectAsStateWithLifecycle()?.value
     if (fetchedNow != null) host.fetched = fetchedNow
     val fetchedAtNow = fetchedAt?.collectAsStateWithLifecycle()?.value

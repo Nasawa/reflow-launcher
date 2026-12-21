@@ -82,4 +82,56 @@ class HttpsHostCheckTest {
         assertFalse(HttpsHostCheck.verify("::1", leaf))
         assertFalse("a DNS name never matches an IP SAN", HttpsHostCheck.verify("other.example", leaf))
     }
+
+    // ---- Grace's M3 follow-up: partial-label & multiple wildcards (kills N10) ----
+
+    private fun certWithDnsSans(vararg dnsNames: String): java.security.cert.X509Certificate {
+        val delegate = TestTls.leaf(TestTls.good)
+        return object : java.security.cert.X509Certificate() {
+            override fun getSubjectAlternativeNames(): MutableCollection<MutableList<*>> =
+                dnsNames.map { mutableListOf<Any>(2, it) }.toMutableList()
+            override fun getSubjectX500Principal() = delegate.subjectX500Principal
+            override fun checkValidity() = delegate.checkValidity()
+            override fun checkValidity(date: java.util.Date?) = delegate.checkValidity(date)
+            override fun getVersion() = delegate.version
+            override fun getSerialNumber() = delegate.serialNumber
+            override fun getIssuerDN() = delegate.issuerDN
+            override fun getSubjectDN() = delegate.subjectDN
+            override fun getNotBefore() = delegate.notBefore
+            override fun getNotAfter() = delegate.notAfter
+            override fun getTBSCertificate() = delegate.tbsCertificate
+            override fun getSignature() = delegate.signature
+            override fun getSigAlgName() = delegate.sigAlgName
+            override fun getSigAlgOID() = delegate.sigAlgOID
+            override fun getSigAlgParams() = delegate.sigAlgParams
+            override fun getIssuerUniqueID() = delegate.issuerUniqueID
+            override fun getSubjectUniqueID() = delegate.subjectUniqueID
+            override fun getKeyUsage() = delegate.keyUsage
+            override fun getBasicConstraints() = delegate.basicConstraints
+            override fun getEncoded() = delegate.encoded
+            override fun verify(key: java.security.PublicKey?) = delegate.verify(key)
+            override fun verify(key: java.security.PublicKey?, sigProvider: String?) = delegate.verify(key, sigProvider)
+            override fun toString() = delegate.toString()
+            override fun getPublicKey() = delegate.publicKey
+            override fun hasUnsupportedCriticalExtension() = delegate.hasUnsupportedCriticalExtension()
+            override fun getCriticalExtensionOIDs() = delegate.criticalExtensionOIDs
+            override fun getNonCriticalExtensionOIDs() = delegate.nonCriticalExtensionOIDs
+            override fun getExtensionValue(oid: String?) = delegate.getExtensionValue(oid)
+        }
+    }
+
+    @Test fun partialLabelAndMultipleWildcardsAreRejected() {
+        assertFalse("foo*.example.com must not match foobar.example.com",
+            HttpsHostCheck.verify("foobar.example.com", certWithDnsSans("foo*.example.com")))
+        assertFalse("a*b.example.com must not match axb.example.com",
+            HttpsHostCheck.verify("axb.example.com", certWithDnsSans("a*b.example.com")))
+        assertFalse("*a.example.com must not match ba.example.com",
+            HttpsHostCheck.verify("ba.example.com", certWithDnsSans("*a.example.com")))
+        assertFalse("*.a*.example.com has a second wildcard and must be rejected",
+            HttpsHostCheck.verify("ha.a*.example.com", certWithDnsSans("*.a*.example.com")))
+        assertFalse("*.*.example.com has multiple wildcards and must be rejected",
+            HttpsHostCheck.verify("a.b.example.com", certWithDnsSans("*.*.example.com")))
+        assertTrue("standard leftmost wildcard still matches one label",
+            HttpsHostCheck.verify("ha.example.com", certWithDnsSans("*.example.com")))
+    }
 }

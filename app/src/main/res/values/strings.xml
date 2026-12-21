@@ -519,4 +519,40 @@
     <string name="stack_action_remove_member">Remove "%1$s" from stack</string>
     <string name="stack_action_remove_stack">Remove stack</string>
     <string name="removed_stack_member">Removed "%1$s" from stack.</string>
+    <!-- #371 TOFU HTTPS M4 (docs/design/tofu-https.md §8, ux.md §17.13): first-pin and re-pin sheets, detail rows, Forget certificate dialog, card status. -->
+    <string name="pin_title">Trust this certificate?</string>
+    <!-- %1$s = origin -->
+    <string name="pin_body">%1$s uses a certificate Android doesn\'t trust. Check that this fingerprint matches your server before you trust it.</string>
+    <string name="pin_sha_label">SHA-256</string>
+    <string name="pin_new_sha_label">New SHA-256</string>
+    <string name="pin_prev_sha_label">Previously trusted SHA-256</string>
+    <string name="pin_copy">Copy fingerprint</string>
+    <string name="pin_trust">Trust certificate</string>
+    <string name="pin_dont_trust">Don\'t trust</string>
+    <!-- %1$s = origin, %2$s = fingerprint read in pairs. TalkBack only. -->
+    <string name="pin_a11y">Trust this certificate for %1$s? SHA-256: %2$s. Check it matches your server before you tap Trust certificate.</string>
+    <!-- %1$s = origin -->
+    <string name="tofu_changed_title">Certificate changed for %1$s</string>
+    <string name="tofu_changed_body">The certificate no longer matches the one you trusted. This can be normal, like a renewed certificate, or someone could be intercepting the connection. Check that this new fingerprint matches your server before you trust it.</string>
+    <string name="tofu_trust">Trust new certificate</string>
+    <string name="tofu_dont_trust">Don\'t trust</string>
+    <string name="cert_needs_pin_status">Waiting for your OK to trust its certificate</string>
+    <string name="cert_trust_review">Trust certificate…</string>
+    <!-- %1$s = origin. TalkBack only. -->
+    <string name="cert_trust_review_a11y">Trust certificate for %1$s</string>
+    <string name="cert_paused_status">Paused: certificate changed</string>
+    <string name="cert_changed_review">Review certificate…</string>
+    <!-- %1$s = origin. TalkBack only. -->
+    <string name="cert_changed_review_a11y">Review new certificate for %1$s</string>
+    <!-- %1$s = origin. TalkBack only. -->
+    <string name="cert_paused_a11y">stale, paused because the certificate for %1$s changed</string>
+    <string name="card_cert_needs_pin">Certificate not trusted</string>
+    <string name="cert_forget">Forget certificate</string>
+    <!-- %1$s = origin. TalkBack only. -->
+    <string name="cert_forget_a11y">Forget certificate for %1$s. Can\'t be undone.</string>
+    <!-- %1$s = origin -->
+    <string name="cert_forget_title">Forget certificate for %1$s?</string>
+    <!-- %1$s = origin -->
+    <string name="cert_forget_body">The trusted certificate is removed from this phone. Every widget that connects to %1$s stops updating until you trust its certificate again.</string>
+    <string name="cert_forget_snack">Certificate forgotten.</string>
 </resources>

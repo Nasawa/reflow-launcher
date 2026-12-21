@@ -91,7 +91,22 @@ class CardView(
     val fileReadAt: java.time.Instant? = null,
     /** RW-10: what the widget's secrets lack (`Needs a secret`, `Secret rejected`, `Waiting for your OK`), shown in the `as of` slot; last-good data stays and is stale. Null below level 7. */
     val secretStatus: dev.nasawa.configlauncher.consent.SecretStates.CardStatus? = null,
+    /** #371 TOFU M4: shown in the `as of` slot when a self-signed https origin is waiting for trust or re-pin. */
+    val certStatus: CardCertStatus? = null,
 )
+
+/** #371 TOFU M4 (§8.3, ux.md §17.13): certificate wait status shown on a live card. */
+sealed interface CardCertStatus {
+    val origin: String
+    data class NeedsPin(override val origin: String) : CardCertStatus
+    data class CertChanged(override val origin: String) : CardCertStatus
+}
+
+@Composable
+internal fun certStatusText(s: CardCertStatus): String = stringResource(when (s) {
+    is CardCertStatus.NeedsPin -> R.string.card_cert_needs_pin
+    is CardCertStatus.CertChanged -> R.string.cert_paused_status
+})
 
 /** The status's words (`card_secret_missing` …). */
 @Composable
@@ -161,12 +176,19 @@ internal fun CardTile(
     val look = remember(surface, dark, scheme) { CardLook.of(surface, dark, scheme) }
     val shape = RoundedCornerShape(t.radiusCard.dp)
     val name = CardChrome.name(spec, view.env)
-    // RW-10: a secret status makes the card stale (last-good data kept) and TalkBack appends it in lowercase after a comma, never repeating the title.
-    val fresh = CardChrome.freshness(spec, view.env, view.problem, view.fetch, view.fileReadAt).let { if (view.secretStatus != null) it.copy(stale = true) else it }
+    // RW-10 / #371 M4: a secret or certificate status makes the card stale (last-good data kept); TalkBack appends NeedsPin / secret status in lowercase, and uses cert_paused_a11y for CertChanged.
+    val fresh = CardChrome.freshness(spec, view.env, view.problem, view.fetch, view.fileReadAt).let {
+        if (view.secretStatus != null || view.certStatus != null) it.copy(stale = true) else it
+    }
     val staleOnly = stringResource(R.string.card_stale_a11y)
     val statusText = view.secretStatus?.let { secretStatusText(it) }
-    val staleSpoken = CardChrome.staleSpoken(fresh, view.env, staleOnly) { res.getString(R.string.card_stale_as_of_a11y, it) }
-        ?.let { s -> statusText?.let { "$s, ${it.lowercase(java.util.Locale.getDefault())}" } ?: s }
+        ?: view.certStatus?.let { certStatusText(it) }
+    val staleSpoken = when {
+        view.secretStatus == null && view.certStatus is CardCertStatus.CertChanged ->
+            stringResource(R.string.cert_paused_a11y, dev.nasawa.configlauncher.secrets.SecretEntry.displayOrigin(view.certStatus.origin))
+        else -> CardChrome.staleSpoken(fresh, view.env, staleOnly) { res.getString(R.string.card_stale_as_of_a11y, it) }
+            ?.let { s -> statusText?.let { "$s, ${it.lowercase(java.util.Locale.getDefault())}" } ?: s }
+    }
     val cue = spec.belowMinSpan()
     val said = stringResource(R.string.card_a11y, name) + (if (cue) stringResource(R.string.hosted_size_cue_a11y) else "")
     val layout = CardResolve.chooseLayout(spec.layouts, spec.w, spec.h)
@@ -333,6 +355,7 @@ private fun BoxScope.HeaderRow(name: String, fresh: CardChrome.Freshness, view: 
         val right = when {
             view.reloading -> stringResource(R.string.reload_in_progress)
             view.secretStatus != null -> secretStatusText(view.secretStatus)
+            view.certStatus != null -> certStatusText(view.certStatus)
             asOf != null && fresh.stale -> stringResource(R.string.card_stale, asOf)
             asOf != null -> stringResource(R.string.card_as_of, asOf)
             else -> null

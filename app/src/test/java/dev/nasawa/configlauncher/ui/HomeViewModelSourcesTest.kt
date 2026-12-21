@@ -31,4 +31,12 @@ class HomeViewModelSourcesTest {
             src.contains("stackSelection.version.drop(1).collect { store.engine.refreshStatus() }"),
         )
     }
+
+    @Test fun refreshSourcesPrunesStaleCertWaits() {
+        val src = File(System.getProperty("repoRoot")!!, "app/src/main/java/dev/nasawa/configlauncher/ui/HomeViewModel.kt").readText()
+        assertTrue(
+            "HomeViewModel.refreshSources must prune stale CertWaits entries on config reload / source removal",
+            src.contains("certWaits.retain("),
+        )
+    }
 }

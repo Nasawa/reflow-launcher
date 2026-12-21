@@ -315,7 +315,13 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
                  onForget: () -> Unit, onRemoveSite: (String) -> (() -> Unit)?, onDismiss: () -> Unit,
                  snack: ConsentSnack?, onSnack: (ConsentSnack) -> Unit, onUndo: () -> Unit, notice: String? = null,
                  /** RW-10: the secret rows' actions. Null (or below level 7): a secret line is plain text, as any other. */
-                 secrets: SecretActions? = null) {
+                 secrets: SecretActions? = null,
+                 /** #371 TOFU M4: reopen the first-pin / re-pin sheet for a waiting `https://` origin. */
+                 onReviewCert: (String) -> Unit = {},
+                 /** #371 TOFU M4: forget a pinned certificate for an `https://` origin. */
+                 onForgetCert: (String) -> Unit = {},
+                 /** Optional override for copying a pinned fingerprint (defaults to ClipboardManager). */
+                 onCopyCert: ((String) -> Unit)? = null) {
     val title = consentText(d.title) ?: d.id
     val res = androidx.compose.ui.platform.LocalResources.current
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -324,6 +330,7 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
     // RW-10: one re-enter sheet and one Forget confirm at a time, for the one row that was tapped (no picker, no queue).
     var entering by remember { mutableStateOf<SecretEntry.Request?>(null) }
     var forgetting by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var forgettingCert by remember { mutableStateOf<String?>(null) }
     var restoreFocus by remember { mutableStateOf<Pair<String, String>?>(null) }
     // Index of the forgotten unused Approved secret in that section, captured before the value is removed.
     var restoreIndex by remember { mutableStateOf(-1) }
@@ -404,6 +411,47 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
                     // A secret the file no longer declares keeps its row while its value is stored, so it can still be forgotten.
                     if (rows != null && notUsed && key != null && (d.secrets[key] ?: SecretStates.State.Missing) != SecretStates.State.Missing)
                         ForgetSecretButton(key.first, key.second) { askForget(key) }
+                    // #371 TOFU M4 (§8.3, §8.5): waiting state + reopen button, and pinned fingerprint block + Forget certificate.
+                    val certOrigin = if (l.kind == Line.Kind.Net) l.arg?.takeIf { it.startsWith("https://") } else null
+                    val certWait = certOrigin?.let { d.certWaits[it] }
+                    val certPin = certOrigin?.let { d.certPins[it] }
+                    if (certOrigin != null && certWait != null) {
+                        val shown = SecretEntry.displayOrigin(certOrigin)
+                        val statusRes = when (certWait) {
+                            dev.nasawa.configlauncher.fetch.CertWaits.Why.NeedsPin -> R.string.cert_needs_pin_status
+                            dev.nasawa.configlauncher.fetch.CertWaits.Why.CertChanged -> R.string.cert_paused_status
+                        }
+                        val btnRes = when (certWait) {
+                            dev.nasawa.configlauncher.fetch.CertWaits.Why.NeedsPin -> R.string.cert_trust_review
+                            dev.nasawa.configlauncher.fetch.CertWaits.Why.CertChanged -> R.string.cert_changed_review
+                        }
+                        val btnA11y = when (certWait) {
+                            dev.nasawa.configlauncher.fetch.CertWaits.Why.NeedsPin -> stringResource(R.string.cert_trust_review_a11y, shown)
+                            dev.nasawa.configlauncher.fetch.CertWaits.Why.CertChanged -> stringResource(R.string.cert_changed_review_a11y, shown)
+                        }
+                        Text(stringResource(statusRes), style = MaterialTheme.typography.bodySmall, color = secondary(), modifier = Modifier.padding(start = 10.dp))
+                        TextButton({ onReviewCert(certOrigin) }, Modifier.padding(start = 4.dp).clearAndSetSemantics {
+                            contentDescription = btnA11y; role = Role.Button; onClick { onReviewCert(certOrigin); true }
+                        }) { Text(stringResource(btnRes)) }
+                    }
+                    if (certOrigin != null && certPin != null) {
+                        val shown = SecretEntry.displayOrigin(certOrigin)
+                        val copyFn: (String) -> Unit = onCopyCert ?: { text ->
+                            ctx.getSystemService(android.content.ClipboardManager::class.java)
+                                ?.setPrimaryClip(android.content.ClipData.newPlainText("SHA-256", text))
+                        }
+                        Column(Modifier.padding(start = 10.dp, top = 4.dp, bottom = 4.dp)) {
+                            FingerprintBlock(
+                                label = stringResource(R.string.pin_sha_label),
+                                sha256 = certPin,
+                                onCopy = copyFn,
+                            )
+                            val forgetA11y = stringResource(R.string.cert_forget_a11y, shown)
+                            TextButton({ forgettingCert = certOrigin }, Modifier.clearAndSetSemantics {
+                                contentDescription = forgetA11y; role = Role.Button; onClick { forgettingCert = certOrigin; true }
+                            }) { Text(stringResource(R.string.cert_forget), color = MaterialTheme.colorScheme.error) }
+                        }
+                    }
                 }
             }
         }
@@ -444,6 +492,14 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
     }
     entering?.let { req ->
         SecretEntrySheet(req, onSave = { typed -> rows?.save(req, typed) ?: SecretEntry.Next.ShowFailed }, onDismiss = { entering = null })
+    }
+    forgettingCert?.let { origin ->
+        ForgetCertDialog(origin, onForget = {
+            forgettingCert = null
+            onForgetCert(origin)
+            // §8.5: 4 s snackbar, no Undo, no History row.
+            onSnack(ConsentSnack(ResourceLocale.stringBidi(ctx, R.string.cert_forget_snack, rtl), null, SHORT_SNACK_MS, d.id))
+        }, onCancel = { forgettingCert = null })
     }
     forgetting?.let { (name, origin) ->
         ForgetSecretDialog(name, origin, onForget = {
