@@ -508,4 +508,15 @@
     <string name="http_secret_body">\"%1$s\" wants to send the secret \"%2$s\" to %3$s. The connection isn\'t private. Others on your network could see or change it. Only allow this if you trust this network. You\'re choosing a less secure connection.</string>
     <string name="http_secret_send">Send unencrypted</string>
     <string name="http_secret_cancel">Cancel</string>
+    <!-- #474 S4: Widget stack TalkBack, dots pill, long-press sheet, and Undo copy (docs/design/widget-stacks.md §7). -->
+    <!-- %1$s = active member name, %2$d = 1-based position, %3$d = total shown members -->
+    <string name="stack_a11y">%1$s, widget stack, %2$d of %3$d</string>
+    <string name="stack_switched_a11y">%1$s, %2$d of %3$d</string>
+    <string name="stack_action_next">Next widget</string>
+    <string name="stack_action_prev">Previous widget</string>
+    <string name="stack_pill_a11y">Next widget, %1$d of %2$d</string>
+    <string name="stack_sheet_subtitle">Widget stack · %1$d of %2$d · from launcher.json</string>
+    <string name="stack_action_remove_member">Remove "%1$s" from stack</string>
+    <string name="stack_action_remove_stack">Remove stack</string>
+    <string name="removed_stack_member">Removed "%1$s" from stack.</string>
 </resources>

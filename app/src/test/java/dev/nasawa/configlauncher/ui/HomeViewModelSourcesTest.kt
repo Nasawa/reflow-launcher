@@ -21,4 +21,14 @@ class HomeViewModelSourcesTest {
             src.contains("secretActions.version.collect { refreshSources(); refresh.unblock() }"),
         )
     }
+
+    // ---- #474 Q13: HomeViewModel refreshes status.json on StackSelectionStore changes ----
+
+    @Test fun stackSelectionChangeTriggersRefreshStatusCollector() {
+        val src = File(System.getProperty("repoRoot")!!, "app/src/main/java/dev/nasawa/configlauncher/ui/HomeViewModel.kt").readText()
+        assertTrue(
+            "HomeViewModel must collect stackSelection.version.drop(1) to call store.engine.refreshStatus()",
+            src.contains("stackSelection.version.drop(1).collect { store.engine.refreshStatus() }"),
+        )
+    }
 }

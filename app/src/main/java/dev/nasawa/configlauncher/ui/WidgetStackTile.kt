@@ -1,0 +1,368 @@
+package dev.nasawa.configlauncher.ui
+
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import dev.nasawa.configlauncher.R
+import dev.nasawa.configlauncher.hosted.HostedWidgets
+
+private val StackPillBg = Color(0x99000000)
+private val StackDotActive = Color.White
+private val StackDotInactive = Color(0x66FFFFFF)
+
+/**
+ * #474 S4 (§7.1, §7.2): bottom-center translucent dark pill with dots; one hit target cycling to next member wrapping.
+ * Hidden when [count] <= 1. Non-Tab-focusable so keyboard Tab stays on the stack container and active member controls (§7.4).
+ */
+@Composable
+internal fun StackDotsPill(
+    count: Int,
+    activeIndex: Int,
+    spanH: Int,
+    onNext: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val geom = WidgetStackUi.pillGeometry(count, spanH)
+    if (!geom.visible) return
+    val pillDesc = stringResource(R.string.stack_pill_a11y, activeIndex + 1, count)
+    Box(
+        modifier = modifier
+            .padding(bottom = geom.bottomOffsetDp.dp)
+            .size(geom.hitWidthDp.dp, geom.hitHeightDp.dp)
+            .focusProperties { canFocus = false }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onNext,
+            )
+            .semantics { contentDescription = pillDesc },
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Row(
+            modifier = Modifier
+                .height(geom.pillHeightDp.dp)
+                .background(StackPillBg, RoundedCornerShape(percent = 50))
+                .padding(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(geom.dotGapDp.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            repeat(count) { i ->
+                val active = i == activeIndex
+                val sz = if (active) geom.activeDotDp.dp else geom.inactiveDotDp.dp
+                Box(Modifier.size(sz).background(if (active) StackDotActive else StackDotInactive, CircleShape))
+            }
+        }
+    }
+}
+
+/**
+ * #474 S4 (§6, §7.1–§7.7): stack container composing ONLY the active member, with:
+ * - 150 ms crossfade (0 ms when [reducedMotion] is true), outgoing frame non-focusable and invisible to a11y
+ * - TalkBack description `%1$s, widget stack, %2$d of %3$d`, `Next widget` / `Previous widget` actions before
+ *   `Move to…` / `Remove from home`, and polite `%1$s, %2$d of %3$d` announcement on switch
+ * - Keyboard Left/Right (RTL-aware) when focus is on the stack container itself, keeping focus parked on the stack
+ * - Dots pill overlaid at bottom center when shown member count > 1
+ */
+@Composable
+internal fun WidgetStackCell(
+    stack: WidgetStackUi.StackTile,
+    cellWDp: Dp,
+    cellHDp: Dp,
+    baseXDp: Dp,
+    baseYDp: Dp,
+    columns: Int,
+    reducedMotion: Boolean,
+    runtime: dev.nasawa.configlauncher.hosted.WidgetRuntime?,
+    cards: CardHost?,
+    stops: TabChain?,
+    tab: HomeTab?,
+    onPage: Boolean,
+    onSelect: (stackId: String, memberId: String) -> Unit,
+    onStackLong: (WidgetStackUi.StackTile) -> Unit,
+    onTileTap: (dev.nasawa.configlauncher.consent.ConsentUi.Tile) -> Unit,
+    onHostedTap: (HostedWidgets.Tile) -> (() -> Unit)?,
+    onPermissions: (String) -> Unit,
+    elementActions: (String, ElementKind) -> List<CustomAccessibilityAction>,
+    memberLabel: (String) -> String,
+) {
+    val p = stack.placement
+    val res = LocalResources.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val shownIds = stack.shownMemberIds
+    val shownCount = shownIds.size
+    val activeLabel = WidgetStackUi.activeLabel(stack.active, stack.id)
+
+    val containerFocus = remember(stack.id) { FocusRequester() }
+    var containerFocused by remember(stack.id) { mutableStateOf(false) }
+    var hasFocus by remember(stack.id) { mutableStateOf(false) }
+    var parkPending by remember(stack.id) { mutableStateOf(false) }
+    var switchAnnouncement by remember(stack.id) { mutableStateOf("") }
+
+    fun switchMember(delta: Int, parkFocus: Boolean) {
+        val nextId = WidgetStackUi.stepMemberId(shownIds, stack.active.id, delta) ?: return
+        if (nextId == stack.active.id) return
+        val nextIdx = shownIds.indexOf(nextId).coerceAtLeast(0)
+        // #511 focus-parking discipline (§6): before the old member leaves composition, park focus on the stack container
+        // so removing/replacing the active member never drops focus to a neighbouring widget or the page label.
+        if (parkFocus || hasFocus) {
+            (stack.active as? WidgetStackUi.ActiveMember.Hosted)?.let { h -> tab?.releaseHostFocus("h:" + h.tile.id) }
+            parkPending = true
+            runCatching { containerFocus.requestFocus() }
+        }
+        switchAnnouncement = res.getString(R.string.stack_switched_a11y, memberLabel(nextId), nextIdx + 1, shownCount)
+        onSelect(stack.id, nextId)
+    }
+
+    LaunchedEffect(stack.active.id, parkPending) {
+        if (parkPending) {
+            runCatching { containerFocus.requestFocus() }
+            parkPending = false
+        }
+    }
+
+    val nextActionLabel = stringResource(R.string.stack_action_next)
+    val prevActionLabel = stringResource(R.string.stack_action_prev)
+    val activeKind = when (stack.active) {
+        is WidgetStackUi.ActiveMember.Hosted -> ElementKind.APP_WIDGET
+        is WidgetStackUi.ActiveMember.LiveCard -> ElementKind.LIVE_CARD
+        is WidgetStackUi.ActiveMember.ConsentPlaceholder -> ElementKind.CONSENT_TILE
+    }
+    val stackActions = buildList {
+        if (shownCount > 1) {
+            add(CustomAccessibilityAction(nextActionLabel) { switchMember(+1, parkFocus = true); true })
+            add(CustomAccessibilityAction(prevActionLabel) { switchMember(-1, parkFocus = true); true })
+        }
+        addAll(elementActions(stack.id, activeKind))
+    }
+
+    val baseDesc = stringResource(R.string.stack_a11y, activeLabel, stack.shownIndex + 1, shownCount)
+    val sizeCueA11y = if ((stack.active as? WidgetStackUi.ActiveMember.Hosted)?.tile?.range != null) {
+        stringResource(R.string.hosted_size_cue_a11y)
+    } else null
+    val stackDesc = if (sizeCueA11y != null) "$baseDesc$sizeCueA11y" else baseDesc
+
+    val slotW = cellWDp * p.w
+    val slotH = cellHDp * p.h
+    val stackKey = "s:" + stack.id
+
+    Box(
+        modifier = Modifier
+            .offset(baseXDp + cellWDp * p.x, baseYDp + cellHDp * p.y)
+            .size(slotW, slotH)
+            .focusRequester(containerFocus)
+            .onFocusChanged {
+                containerFocused = it.isFocused
+                hasFocus = it.hasFocus
+            }
+            .onKeyEvent { ev ->
+                if (!containerFocused || ev.type != KeyEventType.KeyDown || shownCount <= 1) return@onKeyEvent false
+                when (ev.key) {
+                    Key.DirectionLeft -> { switchMember(WidgetStackUi.keyStepDelta(isLeft = true, rtl = rtl), parkFocus = true); true }
+                    Key.DirectionRight -> { switchMember(WidgetStackUi.keyStepDelta(isLeft = false, rtl = rtl), parkFocus = true); true }
+                    else -> false
+                }
+            }
+            .tabStop(stops, stackKey)
+            .stopId(tab, stackKey)
+            .focusable()
+            .semantics {
+                isTraversalGroup = true
+                traversalIndex = gridTraversalIndex(p.x, p.y, columns)
+                contentDescription = stackDesc
+                if (stackActions.isNotEmpty()) customActions = stackActions
+            },
+    ) {
+        // Polite switch announcement node (§7.3: "%1$s, %2$d of %3$d" on switch only).
+        if (switchAnnouncement.isNotEmpty()) {
+            Box(
+                Modifier.size(0.dp).semantics {
+                    liveRegion = LiveRegionMode.Polite
+                    contentDescription = switchAnnouncement
+                }
+            )
+        }
+
+        // §7.7: 150 ms crossfade (0 ms when reduced motion is on). Only the current targetState can take focus/a11y.
+        Crossfade(
+            targetState = stack.active,
+            animationSpec = tween(WidgetStackUi.crossfadeMs(reducedMotion)),
+            label = "widget-stack-${stack.id}",
+            modifier = Modifier.fillMaxSize(),
+        ) { target ->
+            val isCurrent = target.id == stack.active.id
+            val frameMod = if (isCurrent) Modifier.fillMaxSize()
+            else Modifier.fillMaxSize().focusProperties { canFocus = false }.semantics { hideFromAccessibility() }
+            Box(frameMod, contentAlignment = Alignment.Center) {
+                when (target) {
+                    is WidgetStackUi.ActiveMember.Hosted -> {
+                        val t = target.tile
+                        key(t.id) {
+                            val bound = t.state == HostedWidgets.State.BOUND && t.appWidgetId != null && runtime != null
+                            val hostKey = "h:" + t.id
+                            if (!bound && isCurrent) stops?.setCanFocus(hostKey, true)
+                            val (provMinW, provMinH) = runtime?.providerMinDp(t.pkg, t.cls) ?: (0f to 0f)
+                            val (hostW, hostH) = HomeGeometry.widgetHostSizeDp(p.w, p.h, cellWDp.value, cellHDp.value, provMinW, provMinH)
+                            HostedWidgetCell(
+                                t, runtime, hostW, hostH,
+                                onLong = { onStackLong(stack) },
+                                onTap = onHostedTap(t),
+                                modifier = Modifier.size(hostW.dp, hostH.dp),
+                                actions = stackActions,
+                                entry = if (isCurrent) Modifier.hostedEntry(stops, hostKey) else Modifier,
+                                before = if (isCurrent) Modifier.hostedEdge(stops, hostKey, forward = false) else Modifier,
+                                after = if (isCurrent) Modifier.hostedEdge(stops, hostKey, forward = true) else Modifier,
+                                onTabFocusable = { if (isCurrent) stops?.setCanFocus(hostKey, it) },
+                                onPage = onPage && isCurrent,
+                                onHostView = { v -> if (isCurrent) tab?.setHostView(hostKey, v) },
+                            )
+                        }
+                    }
+                    is WidgetStackUi.ActiveMember.ConsentPlaceholder -> {
+                        val t = target.tile
+                        val (hostW, hostH) = HomeGeometry.consentTileSizeDp(p.w, p.h, cellWDp.value, cellHDp.value)
+                        ConsentTile(
+                            t, onReview = { onTileTap(t) },
+                            modifier = Modifier.size(hostW.dp, hostH.dp),
+                            onLongPress = { onStackLong(stack) },
+                            actions = stackActions,
+                        )
+                    }
+                    is WidgetStackUi.ActiveMember.LiveCard -> {
+                        val l = target.live
+                        val (hostW, hostH) = HomeGeometry.widgetHostSizeDp(p.w, p.h, cellWDp.value, cellHDp.value)
+                        val view = cards?.view(l.id)
+                        if (cards != null && view != null) {
+                            CardTile(
+                                view, minOf(cellWDp.value, cellHDp.value),
+                                focusTrack = if (isCurrent) tab?.let { it to ("l:" + l.id) } else null,
+                                modifier = Modifier.size(hostW.dp, hostH.dp),
+                                tabStop = Modifier,
+                                tabTail = Modifier,
+                                tabRev = Modifier,
+                                pictures = cards.pictures,
+                                onLongPress = { onStackLong(stack) },
+                                onPermissions = { onPermissions(l.id) },
+                                onReload = { cards.reload(l.id) },
+                                onTap = { t, path -> cards.tap(l.id, t, path) },
+                                appIcon = cards::appIcon,
+                                actions = stackActions,
+                            )
+                        } else LiveCardTarget(
+                            l, onLongPress = { onStackLong(stack) }, onPermissions = { onPermissions(l.id) },
+                            modifier = Modifier.size(hostW.dp, hostH.dp),
+                            actions = stackActions,
+                        )
+                    }
+                }
+            }
+        }
+
+        // §7.1 / §7.2: dots pill overlaid at bottom center when shownCount > 1.
+        StackDotsPill(
+            count = shownCount,
+            activeIndex = stack.shownIndex,
+            spanH = p.h,
+            onNext = { switchMember(+1, parkFocus = hasFocus) },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
+    }
+}
+
+/**
+ * #474 S4 (§7.5): long-press sheet for a `widgetStack`.
+ * Header: active member title (or stack id). Subtitle: `Widget stack · %1$d of %2$d · from launcher.json`.
+ * Active member actions first, then stack-level actions below. `Remove "…" from stack` is absent at 1 member.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun WidgetStackSheet(
+    stack: WidgetStackUi.StackTile,
+    activeLabel: String,
+    actions: List<WidgetStackUi.StackSheetAction>,
+    onAction: (WidgetStackUi.StackSheetAction) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    MenuOpenHaptic()
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismiss, sheetState = sheet, modifier = Modifier.ignoreHeldEnter()) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
+            Text(activeLabel, style = MaterialTheme.typography.titleMedium)
+            Text(
+                stringResource(R.string.stack_sheet_subtitle, stack.shownIndex + 1, stack.shownMemberIds.size),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if ((stack.active as? WidgetStackUi.ActiveMember.Hosted)?.tile?.range != null) {
+                Text(
+                    stringResource(R.string.hosted_size_cue_sheet),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SizeCueAmber,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            actions.forEach { action ->
+                val label = when (action) {
+                    WidgetStackUi.StackSheetAction.REVIEW -> stringResource(R.string.widget_action_review)
+                    WidgetStackUi.StackSheetAction.PERMISSIONS -> stringResource(R.string.widget_action_permissions)
+                    WidgetStackUi.StackSheetAction.RELOAD -> stringResource(R.string.widget_action_reload)
+                    WidgetStackUi.StackSheetAction.RETRY -> stringResource(R.string.hosted_retry)
+                    WidgetStackUi.StackSheetAction.RECONFIGURE -> stringResource(R.string.hosted_reconfigure)
+                    WidgetStackUi.StackSheetAction.APP_INFO -> stringResource(R.string.action_app_info)
+                    WidgetStackUi.StackSheetAction.NEXT_WIDGET -> stringResource(R.string.stack_action_next)
+                    WidgetStackUi.StackSheetAction.PREV_WIDGET -> stringResource(R.string.stack_action_prev)
+                    WidgetStackUi.StackSheetAction.REMOVE_MEMBER -> stringResource(R.string.stack_action_remove_member, activeLabel)
+                    WidgetStackUi.StackSheetAction.EDIT_LAYOUT -> stringResource(R.string.action_edit_layout)
+                    WidgetStackUi.StackSheetAction.RESIZE -> stringResource(R.string.menu_resize)
+                    WidgetStackUi.StackSheetAction.MOVE_TO -> stringResource(R.string.a11y_move_to)
+                    WidgetStackUi.StackSheetAction.REMOVE_STACK -> stringResource(R.string.stack_action_remove_stack)
+                }
+                TextButton(onClick = { onAction(action) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(label, modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
+    }
+}
