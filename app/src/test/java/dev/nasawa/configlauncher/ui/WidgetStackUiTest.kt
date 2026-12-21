@@ -183,4 +183,88 @@ class WidgetStackUiTest {
         val disabled = ok(doc(stack("$cardMember,$awMember", extra = ""","enabled":false""")))
         assertTrue(WidgetStackUi.stacks(disabled, cs.report(disabled), HostedWidgets.tiles(disabled, emptyMap(), providers), "home").isEmpty())
     }
+
+    // ---- #474 Q04: corrupt stack-selection.json loads cleanly as empty ----
+
+    @Test fun q04CorruptSelectionFileLoadsAsEmptyAndRecoversOnWrite() {
+        val selFile = File(tmp.newFolder("w_q04"), "stack-selection.json")
+        selFile.writeText("{not valid json")
+        val store = StackSelectionStore(selFile)
+        assertNull("corrupt file loads as empty", store.saved("stack-glance"))
+        assertEquals("m-weather", store.active("stack-glance", listOf("m-weather", "m-status")))
+        store.select("stack-glance", "m-status")
+        val reloaded = StackSelectionStore(selFile)
+        assertEquals("m-status", reloaded.saved("stack-glance"))
+    }
+
+    // ---- #474 S4 pure logic: WS-16, WS-17, WS-20/WS-27, WS-23 ----
+
+    @Test fun ws16CycleWrapsAroundAndCrossfadeRespectsReducedMotion() {
+        val ids = listOf("a", "b", "c")
+        assertEquals("b", WidgetStackUi.nextMemberId(ids, "a"))
+        assertEquals("c", WidgetStackUi.nextMemberId(ids, "b"))
+        assertEquals("a", WidgetStackUi.nextMemberId(ids, "c"))
+        assertEquals("c", WidgetStackUi.prevMemberId(ids, "a"))
+        assertEquals("a", WidgetStackUi.prevMemberId(listOf("a"), "a"))
+        assertEquals(150, WidgetStackUi.crossfadeMs(reducedMotion = false))
+        assertEquals(0, WidgetStackUi.crossfadeMs(reducedMotion = true))
+    }
+
+    @Test fun ws17PillGeometrySizesAndOmittedAtOneMember() {
+        val one = WidgetStackUi.pillGeometry(memberCount = 1, spanH = 2)
+        assertFalse("dots hidden at 1 member", one.visible)
+
+        val tall = WidgetStackUi.pillGeometry(memberCount = 3, spanH = 2)
+        assertTrue(tall.visible)
+        assertEquals(16, tall.pillHeightDp)
+        assertEquals(6, tall.activeDotDp)
+        assertEquals(5, tall.inactiveDotDp)
+        assertEquals(6, tall.dotGapDp)
+        assertEquals(4, tall.bottomOffsetDp)
+        assertEquals(48, tall.hitHeightDp)
+        assertEquals(tall.pillWidthDp + 16, tall.hitWidthDp)
+
+        val short = WidgetStackUi.pillGeometry(memberCount = 3, spanH = 1)
+        assertTrue(short.visible)
+        assertTrue("h==1 hit height in 36..40 dp", short.hitHeightDp in 36..40)
+        assertEquals(short.pillWidthDp + 8, short.hitWidthDp)
+    }
+
+    @Test fun ws20KeyboardDirectionIsRtlAware() {
+        assertEquals(+1, WidgetStackUi.keyStepDelta(isLeft = false, rtl = false))
+        assertEquals(-1, WidgetStackUi.keyStepDelta(isLeft = true, rtl = false))
+        assertEquals(+1, WidgetStackUi.keyStepDelta(isLeft = true, rtl = true))
+        assertEquals(-1, WidgetStackUi.keyStepDelta(isLeft = false, rtl = true))
+    }
+
+    @Test fun ws23SheetActionsOrderAndOmissionAtOneMember() {
+        val live = WidgetStackUi.ActiveMember.LiveCard(ConsentUi.Live("m-status", Elements.Placement("home", 0, 2, 4, 2), "Status"))
+        assertEquals(
+            listOf(
+                WidgetStackUi.StackSheetAction.PERMISSIONS,
+                WidgetStackUi.StackSheetAction.RELOAD,
+                WidgetStackUi.StackSheetAction.NEXT_WIDGET,
+                WidgetStackUi.StackSheetAction.PREV_WIDGET,
+                WidgetStackUi.StackSheetAction.REMOVE_MEMBER,
+                WidgetStackUi.StackSheetAction.EDIT_LAYOUT,
+                WidgetStackUi.StackSheetAction.RESIZE,
+                WidgetStackUi.StackSheetAction.MOVE_TO,
+                WidgetStackUi.StackSheetAction.REMOVE_STACK,
+            ),
+            WidgetStackUi.sheetActions(live, memberCount = 3, canReload = true, assisted = true),
+        )
+
+        val placeholder = WidgetStackUi.ActiveMember.ConsentPlaceholder(
+            ConsentUi.Tile("m-status", Elements.Placement("home", 0, 2, 4, 2), "Status", ConsentUi.Reason.NeedsOk, null)
+        )
+        assertEquals(
+            listOf(
+                WidgetStackUi.StackSheetAction.REVIEW,
+                WidgetStackUi.StackSheetAction.EDIT_LAYOUT,
+                WidgetStackUi.StackSheetAction.RESIZE,
+                WidgetStackUi.StackSheetAction.REMOVE_STACK,
+            ),
+            WidgetStackUi.sheetActions(placeholder, memberCount = 1, assisted = false),
+        )
+    }
 }

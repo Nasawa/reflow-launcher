@@ -138,6 +138,7 @@ fun HomeScreen(vm: HomeViewModel) {
         hostedAll.forEach { t -> dev.nasawa.configlauncher.hosted.WidgetRuntime.debug { "${t.id} ${t.state.key} ${t.pkg}/${t.cls} ${t.placement.w}x${t.placement.h}${t.range?.let { r -> " range(below=${r.below} ${r.limitW}x${r.limitH})" } ?: ""}" } }
     }
     var hostedSheet by remember { mutableStateOf<dev.nasawa.configlauncher.hosted.HostedWidgets.Tile?>(null) }
+    var stackSheet by remember { mutableStateOf<WidgetStackUi.StackTile?>(null) }
     // #460: the sheet above was opened from a keyboard (held Enter) or with TalkBack on: it adds `Move to…`, and its `Resize` opens the stepper sheet.
     var sheetAssisted by remember { mutableStateOf(false) }
     val a11yManager = remember { ctx.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager }
@@ -482,6 +483,7 @@ fun HomeScreen(vm: HomeViewModel) {
         ElementUndo({ vm.store.shownConfig() }, { e -> vm.store.tryEdit(e) }, holds) { e, onKept, onUnkept -> vm.store.editKept(e, onKept, onUnkept) }
     }
     var elementSnack by remember { mutableStateOf<ElementSnack?>(null) }
+    var memberSnack by remember { mutableStateOf<Pair<ElementUndo.RemovedMember, String>?>(null) }
     var elementNote by remember { mutableStateOf<ElementNote?>(null) }
     /** #314 GO follow-up: the Undo in flight is waiting on B5 / B6 ([ElementUndo.waitsOn]); shown until it finishes. */
     var undoWaiting by remember { mutableStateOf<String?>(null) }
@@ -507,7 +509,34 @@ fun HomeScreen(vm: HomeViewModel) {
         vm.store.launch { elementUndo.release(snack.removed) }
     }
     // Home leaves the composition (the activity is recreated): its snackbar goes with it, so the window ends too.
-    DisposableEffect(Unit) { onDispose { elementSnack?.let(::endUndoWindow) } }
+    fun endMemberUndoWindow(pair: Pair<ElementUndo.RemovedMember, String>) {
+        vm.store.launch { elementUndo.releaseMember(pair.first) }
+    }
+    fun removeStackMember(stackId: String, memberId: String, memberName: String) {
+        homeTab.releaseHostFocus("h:" + memberId)
+        vm.store.launch {
+            val rm = elementUndo.removeMember(stackId, memberId) ?: return@launch
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                memberSnack?.let(::endMemberUndoWindow)
+                memberSnack = rm to memberName
+            }
+        }
+    }
+    fun undoStackMember(pair: Pair<ElementUndo.RemovedMember, String>) {
+        memberSnack = null
+        vm.store.launch {
+            val out = elementUndo.undoMember(pair.first)
+            if (out != ElementUndo.MemberUndone.Restored) elementUndo.releaseMember(pair.first)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                when (out) {
+                    ElementUndo.MemberUndone.Restored -> {}
+                    ElementUndo.MemberUndone.Back -> note(bidi(R.string.undo_element_back, pair.second))
+                    ElementUndo.MemberUndone.Unavailable -> note(bidi(R.string.undo_element_no_room, pair.second))
+                }
+            }
+        }
+    }
+    DisposableEffect(Unit) { onDispose { elementSnack?.let(::endUndoWindow); memberSnack?.let(::endMemberUndoWindow) } }
     /**
      * #449: a Remove from the card or hosted sheet is in flight. Its close does not restore focus yet; the result does:
      * removed (or already gone) marks the stop removed, any other failure leaves it, so focus stays on the item.
@@ -617,7 +646,7 @@ fun HomeScreen(vm: HomeViewModel) {
     // §4.1 30 s idle exit. #313 nit 1: paused while the picker or an edit sheet/dialog is up, or a handle is held;
     // closing it starts a fresh 30 s (the key changes). One timer (a stale duplicate left edit mode without saving).
     // #315 GO follow-up: also while a bind flow is running (Android's bind dialog or the widget's setup screen is up).
-    val editPaused = EditIdle.paused(pickerOpen, hostedSheet != null, widgetSheet != null, sheetFor != null, moveFor != null,
+    val editPaused = EditIdle.paused(pickerOpen, hostedSheet != null, widgetSheet != null, stackSheet != null, sheetFor != null, moveFor != null,
         elementMove != null, elementResize != null, homeMenu, resizingElement, EditIdle.bindUp(bindPending))
     // #469 nit 3: a key press in edit mode (Tab, Shift+Tab, arrows) is activity: it restarts the idle window.
     var editKeyTick by remember { mutableStateOf(0) }
@@ -659,7 +688,7 @@ fun HomeScreen(vm: HomeViewModel) {
     val pager = rememberPagerById(pages.map { it.id })
     homeTab.currentPage = { pages.getOrNull(pager.currentPage)?.id }
     // #439/#443: a sheet, detail page, prompt, or Move/Resize dialog closing returns focus to the stop that opened it.
-    val focusOpen = focusReturn != null && (widgetSheet != null || hostedSheet != null || detailFor != null || consentOpen != null ||
+    val focusOpen = focusReturn != null && (widgetSheet != null || hostedSheet != null || stackSheet != null || detailFor != null || consentOpen != null ||
         elementMove != null || elementResize != null || moveFor != null || sheetRemovePending)
     LaunchedEffect(focusOpen) {
         val was = focusWasOpen
@@ -713,7 +742,7 @@ fun HomeScreen(vm: HomeViewModel) {
     }
     LaunchedEffect(pager.settledPage, pages) { vm.refreshGates.setPage(pages.getOrNull(pager.settledPage)?.id) }
     val httpPromptShowing = vm.httpSecretPrompts.current.collectAsStateWithLifecycle().value != null
-    val covered = drawerOpen || widgetSheet != null || hostedSheet != null || drawerSheet != null || hiddenSheet || titleBarSheet || pageList || warningsOpen || reviewOpen ||
+    val covered = drawerOpen || widgetSheet != null || hostedSheet != null || stackSheet != null || drawerSheet != null || hiddenSheet || titleBarSheet || pageList || warningsOpen || reviewOpen ||
         consentOpen != null || sheetFor != null || menuOpen || homeMenu || pickerOpen || detailFor != null || httpPromptShowing
     LaunchedEffect(covered) { vm.refreshGates.setCovered(covered) }
     // `+ Page` pages exist only in edit mode: whatever ends it (or a recreate that starts outside it) drops the unwritten ones.
@@ -810,6 +839,17 @@ fun HomeScreen(vm: HomeViewModel) {
                     elementSnack?.let { u ->
                         ElementUndoSnackbar(u, undoWindowMs, tab = homeTab, onUndo = { homeTab.snackUndone = true; undoElement(u) },
                             onDismiss = { if (elementSnack == u) { elementSnack = null; endUndoWindow(u) } })
+                    }
+                    memberSnack?.let { ms ->
+                        LaunchedEffect(ms) {
+                            kotlinx.coroutines.delay(undoWindowMs)
+                            if (memberSnack == ms) { memberSnack = null; endMemberUndoWindow(ms) }
+                        }
+                        Snackbar(
+                            modifier = Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                            action = { TextButton(onClick = { undoStackMember(ms) }) { Text(stringResource(R.string.merge_undo)) } },
+                            dismissAction = { TextButton(onClick = { if (memberSnack == ms) { memberSnack = null; endMemberUndoWindow(ms) } }) { Text("✕") } },
+                        ) { Text(bidi(R.string.removed_stack_member, ms.second)) }
                     }
                     undoSnack?.let { u ->
                         UndoSnackbar(u, tab = homeTab, onUndo = {
@@ -1003,7 +1043,11 @@ fun HomeScreen(vm: HomeViewModel) {
                         hosted = hostedAll.filter { t -> t.stackId == null && t.placement.page == it.id },
                         stacks = remember(ui.load.config, consentReport, hostedAll, it.id, stackSelVersion) {
                             WidgetStackUi.stacks(ui.load.config, consentReport, hostedAll, it.id, activeFor = vm.stackSelection::active)
-                        }, runtime = widgets,
+                        },
+                        onStackSelect = { sid, mid -> vm.stackSelection.select(sid, mid) },
+                        onStackLong = { s -> sheetAssisted = assistedOpen(); if (homeTab.has("s:" + s.id)) focusReturn = homeTab.focusReturnFor("s:" + s.id); stackSheet = s },
+                        memberLabel = { mid -> elementName(mid) },
+                        runtime = widgets,
                         onHostedLong = { t -> sheetAssisted = assistedOpen(); if (homeTab.has("h:" + t.id)) focusReturn = homeTab.focusReturnFor("h:" + t.id); hostedSheet = t }, onHostedTap = ::hostedTap,
                         onCell = { w, h -> if (widgets.setCell(w, h)) hostedScope.launch(kotlinx.coroutines.Dispatchers.IO) { vm.store.engine.appWidgetsChanged() } },
                         elementActions = elementActions, selected = selectedElement,
@@ -1280,6 +1324,47 @@ fun HomeScreen(vm: HomeViewModel) {
                 onRemove = { sheetRemovePending = focusReturn != null; hostedSheet = null; removeElement(t.id, fromSheet = true) },
                 onResize = { hostedSheet = null; resizeFromSheet(t.id, sheetAssisted) },
                 onMove = if (sheetAssisted) { { hostedSheet = null; moveElement(t.id) } } else null)
+        }
+        stackSheet?.let { s ->
+            val activeLabel = WidgetStackUi.activeLabel(s.active, s.id)
+            val activeHosted = (s.active as? WidgetStackUi.ActiveMember.Hosted)?.tile
+            val installed = activeHosted?.let { t -> remember(t.pkg) { runCatching { ctx.packageManager.getPackageInfo(t.pkg, 0); true }.getOrDefault(false) } } ?: false
+            val canReconfigure = activeHosted != null &&
+                activeHosted.state == dev.nasawa.configlauncher.hosted.HostedWidgets.State.BOUND &&
+                widgets.info(activeHosted.pkg, activeHosted.cls)?.let(widgets::target)?.reconfigurable == true
+            val canReload = (s.active as? WidgetStackUi.ActiveMember.LiveCard)?.live?.id?.let { cards.canReload(it) } == true
+            val actions = WidgetStackUi.sheetActions(
+                active = s.active,
+                memberCount = s.shownMemberIds.size,
+                canReload = canReload,
+                canReconfigure = canReconfigure,
+                appInstalled = installed,
+                assisted = sheetAssisted,
+            )
+            WidgetStackSheet(
+                stack = s,
+                activeLabel = activeLabel,
+                actions = actions,
+                onDismiss = { stackSheet = null },
+                onAction = { a ->
+                    stackSheet = null
+                    when (a) {
+                        WidgetStackUi.StackSheetAction.REVIEW -> (s.active as? WidgetStackUi.ActiveMember.ConsentPlaceholder)?.tile?.id?.let(::openPrompt)
+                        WidgetStackUi.StackSheetAction.PERMISSIONS -> (s.active as? WidgetStackUi.ActiveMember.LiveCard)?.live?.id?.let { detailFor = it }
+                        WidgetStackUi.StackSheetAction.RELOAD -> (s.active as? WidgetStackUi.ActiveMember.LiveCard)?.live?.id?.let { cards.reload(it) }
+                        WidgetStackUi.StackSheetAction.RETRY -> activeHosted?.let { widgets.retry(it.id) }
+                        WidgetStackUi.StackSheetAction.RECONFIGURE -> activeHosted?.let { widgets.flow.reconfigure(it.id) }
+                        WidgetStackUi.StackSheetAction.APP_INFO -> activeHosted?.let { vm.apps.appInfo(it.pkg, null, dev.nasawa.configlauncher.model.Profile.PERSONAL) }
+                        WidgetStackUi.StackSheetAction.NEXT_WIDGET -> WidgetStackUi.nextMemberId(s.shownMemberIds, s.active.id)?.let { vm.stackSelection.select(s.id, it) }
+                        WidgetStackUi.StackSheetAction.PREV_WIDGET -> WidgetStackUi.prevMemberId(s.shownMemberIds, s.active.id)?.let { vm.stackSelection.select(s.id, it) }
+                        WidgetStackUi.StackSheetAction.REMOVE_MEMBER -> removeStackMember(s.id, s.active.id, activeLabel)
+                        WidgetStackUi.StackSheetAction.EDIT_LAYOUT -> editing = true
+                        WidgetStackUi.StackSheetAction.RESIZE -> resizeFromSheet(s.id, sheetAssisted)
+                        WidgetStackUi.StackSheetAction.MOVE_TO -> moveElement(s.id)
+                        WidgetStackUi.StackSheetAction.REMOVE_STACK -> { sheetRemovePending = focusReturn != null; removeElement(s.id, fromSheet = true) }
+                    }
+                },
+            )
         }
         if (pickerOpen) {
             val grid = ui.load.config.effectiveGrid
@@ -1577,6 +1662,9 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                      windowWidthClass: HomeGeometry.WidthClass? = null,
                      hosted: List<dev.nasawa.configlauncher.hosted.HostedWidgets.Tile> = emptyList(),
                      stacks: List<WidgetStackUi.StackTile> = emptyList(),
+                     onStackSelect: (String, String) -> Unit = { _, _ -> },
+                     onStackLong: (WidgetStackUi.StackTile) -> Unit = {},
+                     memberLabel: (String) -> String = { it },
                      runtime: dev.nasawa.configlauncher.hosted.WidgetRuntime? = null,
                      onHostedLong: (dev.nasawa.configlauncher.hosted.HostedWidgets.Tile) -> Unit = {}, onHostedTap: (dev.nasawa.configlauncher.hosted.HostedWidgets.Tile) -> (() -> Unit)? = { null },
                      onCell: (Float, Float) -> Unit = { _, _ -> },
@@ -1597,12 +1685,7 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
             live.forEach { add(gridTraversalIndex(it.placement.x, it.placement.y, grid.columns) to "l:" + it.id) }
             hosted.forEach { add(gridTraversalIndex(it.placement.x, it.placement.y, grid.columns) to "h:" + it.id) }
             stacks.forEach { s ->
-                val key = when (val a = s.active) {
-                    is WidgetStackUi.ActiveMember.Hosted -> "h:" + a.tile.id
-                    is WidgetStackUi.ActiveMember.LiveCard -> "l:" + a.live.id
-                    is WidgetStackUi.ActiveMember.ConsentPlaceholder -> "t:" + (a.tile.id ?: "${s.placement.x},${s.placement.y}")
-                }
-                add(gridTraversalIndex(s.placement.x, s.placement.y, grid.columns) to key)
+                add(gridTraversalIndex(s.placement.x, s.placement.y, grid.columns) to "s:" + s.id)
             }
         }.sortedBy { it.first }.map { it.second }
     }
@@ -1876,69 +1959,32 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
                     onTabFocusable = { stops?.setCanFocus(hostKey, it) }, onPage = onPage,
                     onHostView = { v -> tab?.setHostView(hostKey, v) })
             } }
-            // #474 S3: widget stacks render ONLY their active member at the stack's shared size (hidden members are never composed).
-            stacks.forEach { s -> key("stack-" + s.id) {
-                val p = s.placement
-                when (val active = s.active) {
-                    is WidgetStackUi.ActiveMember.Hosted -> {
-                        val t = active.tile
-                        key(t.id) {
-                            val bound = t.state == dev.nasawa.configlauncher.hosted.HostedWidgets.State.BOUND && t.appWidgetId != null && runtime != null
-                            val hostKey = "h:" + t.id
-                            if (!bound) stops?.setCanFocus(hostKey, true)
-                            val (provMinW, provMinH) = runtime?.providerMinDp(t.pkg, t.cls) ?: (0f to 0f)
-                            val (hostW, hostH) = HomeGeometry.widgetHostSizeDp(p.w, p.h, cellWDp.value, cellHDp.value, provMinW, provMinH)
-                            val (offX, offY) = HomeGeometry.widgetHostOffsetDp(p.w, p.h, cellWDp.value, cellHDp.value, provMinW, provMinH)
-                            HostedWidgetCell(t, runtime, hostW, hostH, onLong = { onHostedLong(t) }, onTap = onHostedTap(t),
-                                modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp)
-                                    .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) }
-                                    .then(if (bound) Modifier else Modifier.tabStop(stops, hostKey)).stopId(tab, hostKey),
-                                actions = elementActions(s.id, ElementKind.APP_WIDGET),
-                                entry = Modifier.hostedEntry(stops, hostKey), before = Modifier.hostedEdge(stops, hostKey, forward = false),
-                                after = Modifier.hostedEdge(stops, hostKey, forward = true),
-                                onTabFocusable = { stops?.setCanFocus(hostKey, it) }, onPage = onPage,
-                                onHostView = { v -> tab?.setHostView(hostKey, v) })
-                        }
-                    }
-                    is WidgetStackUi.ActiveMember.ConsentPlaceholder -> {
-                        val t = active.tile
-                        val (hostW, hostH) = HomeGeometry.consentTileSizeDp(p.w, p.h, cellWDp.value, cellHDp.value)
-                        ConsentTile(
-                            t, onReview = { onTile(t) },
-                            modifier = Modifier.offset(baseXDp + cellWDp * p.x, baseYDp + cellHDp * p.y).size(hostW.dp, hostH.dp)
-                                .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) }
-                                .tabStop(stops, "t:" + (t.id ?: "${p.x},${p.y}")).stopId(tab, "t:" + (t.id ?: "${p.x},${p.y}")),
-                            onLongPress = { onWidgetLong(WidgetSheetFor(t, null)) },
-                            actions = elementActions(s.id, ElementKind.CONSENT_TILE),
-                        )
-                    }
-                    is WidgetStackUi.ActiveMember.LiveCard -> {
-                        val l = active.live
-                        val (hostW, hostH) = HomeGeometry.widgetHostSizeDp(p.w, p.h, cellWDp.value, cellHDp.value)
-                        val (offX, offY) = HomeGeometry.widgetHostOffsetDp(p.w, p.h, cellWDp.value, cellHDp.value)
-                        val view = cards?.view(l.id)
-                        if (cards != null && view != null) {
-                            CardTile(
-                                view, minOf(cellWDp.value, cellHDp.value),
-                                focusTrack = tab?.let { it to ("l:" + l.id) },
-                                modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp)
-                                    .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) },
-                                tabStop = Modifier.tabStop(stops, "l:" + l.id, card = true).stopId(tab, "l:" + l.id), tabTail = Modifier.tabTail(stops, "l:" + l.id), tabRev = Modifier.tabRev(stops, "l:" + l.id),
-                                pictures = cards.pictures,
-                                onLongPress = { onWidgetLong(WidgetSheetFor(null, l)) }, onPermissions = { onPermissions(l.id) },
-                                onReload = { cards.reload(l.id) }, onTap = { t, path -> cards.tap(l.id, t, path) }, appIcon = cards::appIcon,
-                                actions = elementActions(s.id, ElementKind.LIVE_CARD),
-                            )
-                        } else LiveCardTarget(
-                            l, onLongPress = { onWidgetLong(WidgetSheetFor(null, l)) }, onPermissions = { onPermissions(l.id) },
-                            modifier = Modifier.offset(baseXDp + cellWDp * p.x + offX.dp, baseYDp + cellHDp * p.y + offY.dp).size(hostW.dp, hostH.dp)
-                                .semantics { isTraversalGroup = true; traversalIndex = gridTraversalIndex(p.x, p.y, grid.columns) }
-                                .tabStop(stops, "l:" + l.id).stopId(tab, "l:" + l.id),
-                            actions = elementActions(s.id, ElementKind.LIVE_CARD),
-                        )
-                    }
+            // #474 S4: widget stack containers compose ONLY their active member, with dots pill, crossfade, TalkBack, keyboard Left/Right, and focus parking.
+            stacks.forEach { s ->
+                key("stack-" + s.id) {
+                    WidgetStackCell(
+                        stack = s,
+                        cellWDp = cellWDp,
+                        cellHDp = cellHDp,
+                        baseXDp = baseXDp,
+                        baseYDp = baseYDp,
+                        columns = grid.columns,
+                        reducedMotion = reducedMotion,
+                        runtime = runtime,
+                        cards = cards,
+                        stops = stops,
+                        tab = tab,
+                        onPage = onPage,
+                        onSelect = onStackSelect,
+                        onStackLong = onStackLong,
+                        onTileTap = onTile,
+                        onHostedTap = onHostedTap,
+                        onPermissions = onPermissions,
+                        elementActions = elementActions,
+                        memberLabel = memberLabel,
+                    )
                 }
-            } }
+            }
             // #303 §16.7.2: in edit mode a widget or card is dragged by its whole span (on top, so the widget's own
             // touches pause while editing); it lands only on a fully free rectangle, in one write.
             if (editing) {

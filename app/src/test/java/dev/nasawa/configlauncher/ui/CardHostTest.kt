@@ -345,4 +345,42 @@ class CardHostTest {
         assertEquals(Instant.ofEpochMilli(snap.goodAt ?: snap.readAt), r.host.view("w-1")!!.fileReadAt)
         assertNull("a card with no file read has nothing to clamp to", r.host.view("w-2"))
     }
+
+    // ---- #474 Q12: CardHost resolves a card member inside a widgetStack ----
+
+    @Test fun stackMemberCardResolvesSpecViewAndTapWarningPath() = runBlocking {
+        val dir = tmp.newFolder()
+        val src = LocalFileSource(dir)
+        val stackDoc = """{"schemaVersion":1,"grid":{"columns":4,"rows":6},"pages":[{"id":"home","items":[]}],"elements":[
+        {"id":"stack-1","type":"widgetStack","requires":8,"page":"home","x":0,"y":0,"w":4,"h":2,"members":[
+          {"id":"m-card","type":"card","requires":6,"title":"Stack Card","source":"status.example.com",
+           "capabilities":[{"kind":"data.file"},{"kind":"ui.openUrl"}],
+           "layouts":{"4x2":[{"type":"tile","tap":{"kind":"ui.openUrl","url":"{data:u}"},"children":[{"type":"text","text":"Open"}]}]}}
+        ]}]}"""
+        src.file.writeText(stackDoc)
+        val clock = longArrayOf(1_000_000)
+        val consent = ConsentStore(tmp.newFolder())
+        val engine = ConfigEngine(src, LastGoodStore(tmp.newFolder()), 0, clock = { clock[0] }, consent = consent)
+        engine.poll(force = true)
+        engine.consentReport().firstOrNull { it.id == "m-card" }?.let { consent.allow("m-card", it.lines, engine.state.value.config) }
+        engine.consentChanged()
+        val f = File(dir, ".configlauncher/widgets-data/m-card.json"); f.parentFile.mkdirs()
+        f.writeText("""{"u":"javascript:alert(1)"}""")
+        engine.pollWidgets(force = true)
+        val opened = mutableListOf<Intent>()
+        val host = CardHost(ctx, CoroutineScope(Dispatchers.Unconfined), engine, consent, minReloadMs = 0, startActivity = { opened += it; true })
+        host.config = engine.state.value.config
+        host.snapshots = engine.widgetData.value
+        host.now = Instant.parse("2026-10-19T15:00:00Z")
+
+        assertNotNull("stack member card resolves spec", host.spec("m-card"))
+        assertNotNull("stack member card resolves view", host.view("m-card"))
+        assertEquals("Stack Card", host.name("m-card"))
+
+        // Blocked tap on a stack member card records warning with elements[0].members[0] path.
+        host.tap("m-card", CardSpec.Tap.OpenUrl("{data:u}"), "layouts.4x2[0]")
+        assertTrue(opened.isEmpty())
+        val warnings = Json.parseToJsonElement(File(dir, ".configlauncher/status.json").readText()).jsonObject["warnings"]!!.jsonArray.map { it.jsonPrimitive.content }
+        assertTrue("warning uses elements[0].members[0]: $warnings", warnings.any { it.contains("elements[0].members[0].layouts.4x2[0].tap") })
+    }
 }
