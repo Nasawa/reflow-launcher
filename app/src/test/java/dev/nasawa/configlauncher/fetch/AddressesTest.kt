@@ -88,4 +88,12 @@ class AddressesTest {
     @Test fun aWrongSizeIsPublicSoHttpRefusesIt() {
         assertEquals(Kind.Public, Addresses.classify(ByteArray(5)))
     }
+
+    @Test fun loopbackIsThisPhoneItselfAndNothingElseIs() {
+        // #535 item 2
+        for (a in listOf("127.0.0.1", "127.1.2.3", "127.255.255.255", "::1", "::ffff:127.0.0.1", "64:ff9b::7f00:1"))
+            assertTrue(a, Addresses.isLoopback(FakeDns.addr(a)))
+        for (a in listOf("192.168.1.5", "10.0.0.2", "169.254.1.1", "126.255.255.255", "128.0.0.1", "fe80::1", "fc00::1", "::", "8.8.8.8", "::ffff:192.168.1.5"))
+            assertFalse(a, Addresses.isLoopback(FakeDns.addr(a)))
+    }
 }

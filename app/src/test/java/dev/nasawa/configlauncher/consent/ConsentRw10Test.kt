@@ -168,7 +168,10 @@ class ConsentRw10Test {
     }
 
     @Test fun thePrivateNoteIsForALiteralLanAddressOrLocalhostOverHttpAndNothingElse() {
-        listOf("http://192.168.1.5:80", "http://10.0.0.2:8123", "http://172.16.0.9:80", "http://localhost:80", "http://localhost:8123", "http://169.254.1.1:80").forEach { assertTrue(it, ConsentUi.privateNote(it)) }
+        listOf("http://192.168.1.5:80", "http://10.0.0.2:8123", "http://172.16.0.9:80", "http://169.254.1.1:80").forEach { assertTrue(it, ConsentUi.privateNote(it)) }
+        // #535 item 2: loopback is this phone itself, not "your local network".
+        listOf("http://localhost:80", "http://localhost:8123", "http://127.0.0.1:8765", "http://127.0.0.2:80", "http://[::1]:8765").forEach { assertFalse(it, ConsentUi.privateNote(it)); assertTrue(it, ConsentUi.loopbackOrigin(it)) }
+        listOf("http://192.168.1.5:80", "http://nas.local:80", "https://localhost:443", "https://127.0.0.1:443").forEach { assertFalse(it, ConsentUi.loopbackOrigin(it)) }
         listOf("http://nas.local:80", "http://ha.lan:80", "http://nas.example.com:80", "https://192.168.1.5:443", "https://localhost:443", "https://ha.example.com:443", "http://8.8.8.8:80", "http://93.184.216.34:80").forEach { assertFalse(it, ConsentUi.privateNote(it)) }
     }
 

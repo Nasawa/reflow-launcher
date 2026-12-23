@@ -477,6 +477,9 @@
     <!-- %1$s = first three, %2$d = the rest -->
     <string name="cap_list_more">%1$s and %2$d more</string>
     <string name="cap_http_note">The connection to %1$s isn\'t private. Others on your network could see or change it. Only allow this if you trust this network. You\'re choosing a less secure connection.</string>
+    <!-- #535 item 2: loopback origins (127.0.0.1, localhost, [::1]) are this phone itself, so no "network" wording. -->
+    <string name="cap_http_note_loopback">The connection to %1$s isn\'t encrypted, but it stays on this phone. Only allow this if you trust the app or service on this phone that answers there.</string>
+    <string name="http_secret_body_loopback">\"%1$s\" wants to send the secret \"%2$s\" to %3$s. The connection isn\'t encrypted, but it stays on this phone. Only allow this if you trust the app or service on this phone that answers there.</string>
     <string name="cap_private_note">%1$s is on your local network. Only allow this if you know what it is and trust it. You\'re responsible for this choice.</string>
     <!-- %1$s = secret name, %2$s = origin -->
     <string name="cap_secret">Send the secret \"%1$s\" to %2$s</string>

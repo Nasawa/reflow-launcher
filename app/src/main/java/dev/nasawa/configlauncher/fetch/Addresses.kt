@@ -62,6 +62,14 @@ object Addresses {
         }
     }
 
+    /** #535: loopback (`127/8`, `::1`, mapped or NAT64 included): this phone itself, not a network. */
+    fun isLoopback(a: InetAddress): Boolean {
+        val b = a.address
+        val v4 = when (b.size) { 4 -> b; 16 -> embedded(b); else -> null }
+        if (v4 != null) return (v4[0].toInt() and 0xff) == 127
+        return b.size == 16 && (0 until 15).all { b[it].toInt() == 0 } && b[15].toInt() == 1
+    }
+
     /** A literal address (dotted IPv4, or an IPv6 in brackets or not), parsed without DNS; null for a name (or a malformed number, which is never looked up). */
     fun literal(host: String): InetAddress? {
         val h = host.removePrefix("[").removeSuffix("]")

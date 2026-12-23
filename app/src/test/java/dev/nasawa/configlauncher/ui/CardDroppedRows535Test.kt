@@ -1,0 +1,87 @@
+package dev.nasawa.configlauncher.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.nasawa.configlauncher.card.CardFixtures
+import dev.nasawa.configlauncher.card.CardSpec
+import dev.nasawa.configlauncher.consent.ConsentStore
+import dev.nasawa.configlauncher.store.ConfigEngine
+import dev.nasawa.configlauncher.store.LastGoodStore
+import dev.nasawa.configlauncher.store.LocalFileSource
+import dev.nasawa.configlauncher.store.droppedRowsWarning
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/** #535 item 5: a card whose layout leaves nodes out for space adds a note to status.json, and drops it when all fit again. */
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w320dp-h711dp-xhdpi")
+class CardDroppedRows535Test {
+    @get:Rule val rule = createComposeRule()
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val crowded = CardFixtures.spec(
+        """{"id":"w-x","type":"card","requires":6,"page":"home","x":0,"y":0,"w":2,"h":2,"title":"T",
+           "capabilities":[{"kind":"ui.reload"}],
+           "layouts":{"2x2":[{"type":"text","role":"title","text":"Line 1","priority":9},{"type":"text","role":"title","text":"Line 2","priority":9},{"type":"text","role":"title","text":"Line 3","priority":9},{"type":"text","role":"title","text":"Line 4","priority":9},{"type":"text","role":"title","text":"Line 5","priority":9},{"type":"text","role":"title","text":"Line 6","priority":9},{"type":"text","role":"title","text":"Line 7","priority":9},{"type":"text","role":"title","text":"Line 8","priority":9}]}}""")
+
+    private val reports = mutableListOf<Pair<String, Int>>()
+
+    @Composable
+    private fun card(h: Float) {
+        CompositionLocalProvider(LocalDroppedRowsReport provides { id, n -> reports += id to n }) {
+            CardTile(CardView(crowded, CardFixtures.env(null), false), 80f, androidx.compose.ui.Modifier.size(160.dp, h.dp))
+        }
+    }
+
+    @Test fun aCardReportsTheNodesItLeftOutAndZeroWhenTheyFitOrItLeaves() {
+        val height = androidx.compose.runtime.mutableStateOf(80f)
+        val shown = androidx.compose.runtime.mutableStateOf(true)
+        rule.setContent { if (shown.value) card(height.value) }
+        rule.waitForIdle()
+        val small = reports.last { it.first == "w-x" }.second
+        assertTrue("a short card leaves nodes out, reported $small", small > 0)
+        height.value = 1200f
+        rule.waitForIdle()
+        assertEquals("a tall card fits everything", 0, reports.last { it.first == "w-x" }.second)
+        height.value = 80f
+        rule.waitForIdle()
+        assertTrue(reports.last().second > 0)
+        shown.value = false
+        rule.waitForIdle()
+        assertEquals("a card that leaves the screen reports 0", 0, reports.last().second)
+    }
+
+    @Test fun theEngineWritesTheNoteToStatusJsonAndRemovesItWhenNothingIsLeftOut() = runBlocking {
+        val dir = tmp.newFolder()
+        val src = LocalFileSource(dir)
+        src.file.writeText("""{"schemaVersion":1,"grid":{"columns":4,"rows":6},"pages":[{"id":"home","items":[]}],"elements":[{"id":"w-x","type":"card","requires":4,"page":"home","x":0,"y":0,"w":2,"h":2,"title":"T","capabilities":[{"kind":"data.file"}],"layouts":{"2x2":[{"type":"text","text":"{data:a}"}]}}]}""")
+        val consent = ConsentStore(tmp.newFolder())
+        val e = ConfigEngine(src, LastGoodStore(tmp.newFolder()), 0, clock = { 1_000_000L }, consent = consent)
+        e.poll(force = true)
+        fun warnings() = Json.parseToJsonElement(File(dir, ".configlauncher/status.json").readText()).jsonObject["warnings"]!!.jsonArray.map { it.jsonPrimitive.content }
+        e.reportDroppedRows("w-x", 2)
+        e.refreshStatus()
+        assertTrue(warnings().toString(), droppedRowsWarning("elements[0]", "w-x", 2) in warnings())
+        e.reportDroppedRows("w-x", 0)
+        e.refreshStatus()
+        assertFalse(warnings().any { "left out" in it })
+        assertEquals("""elements[0]: widget "w-x" doesn't have room for all of its content at this size, so 1 row or item is left out. Make the widget larger to show everything.""", droppedRowsWarning("elements[0]", "w-x", 1))
+        assertEquals("""elements[0]: widget "w-x" doesn't have room for all of its content at this size, so 2 rows or items are left out. Make the widget larger to show everything.""", droppedRowsWarning("elements[0]", "w-x", 2))
+    }
+}

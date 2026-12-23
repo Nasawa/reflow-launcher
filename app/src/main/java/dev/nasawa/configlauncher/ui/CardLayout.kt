@@ -24,6 +24,12 @@ private class CardChildData(val child: CardChild) : ParentDataModifier {
 
 internal fun Modifier.cardChild(c: CardChild): Modifier = this.then(CardChildData(c))
 
+/**
+ * #535 item 5: hears how many nodes a card's layout left out for space (0 when all fit), so status.json can say so.
+ * Called with the card's element id. Null (a test, a preview) reports nothing.
+ */
+internal val LocalDroppedRowsReport = compositionLocalOf<((String, Int) -> Unit)?> { null }
+
 /** Paths of nodes the layout had no room for. Written from layout, read by the card's TalkBack text. */
 internal val LocalDropped = compositionLocalOf<SnapshotStateMap<String, Boolean>?> { null }
 

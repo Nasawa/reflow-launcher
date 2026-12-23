@@ -687,6 +687,17 @@ fun HomeScreen(vm: HomeViewModel) {
     // keyed by composition position, so a pager remembered inside it lost its page whenever useRail flipped.
     val pager = rememberPagerById(pages.map { it.id })
     homeTab.currentPage = { pages.getOrNull(pager.currentPage)?.id }
+    /**
+     * #535 item 1: `Allow` turns the consent tile (`t:<id>`) into the live card (`l:<id>`), so the stop the prompt was opened
+     * from is gone and focus went on to a neighbouring card, which then kept a keyboard-style outline in touch mode. The
+     * approved card is the same widget, so focus goes back to it (waiting for it to arrive, as an Undo does). A prompt closed
+     * any other way leaves the tile there, and a removed widget has neither stop, so both keep the usual rules.
+     */
+    fun afterConsent(fr: FocusReturn): FocusReturn {
+        if (!fr.key.startsWith("t:") || homeTab.holder(fr.key).attached) return fr
+        val live = "l:" + fr.key.removePrefix("t:")
+        return if (homeTab.holder(live).attached || homeTab.has(live)) FocusReturn(live, fr.neighbours, arriving = true) else fr
+    }
     // #439/#443: a sheet, detail page, prompt, or Move/Resize dialog closing returns focus to the stop that opened it.
     val focusOpen = focusReturn != null && (widgetSheet != null || hostedSheet != null || stackSheet != null || detailFor != null || consentOpen != null ||
         elementMove != null || elementResize != null || moveFor != null || sheetRemovePending)
@@ -696,7 +707,7 @@ fun HomeScreen(vm: HomeViewModel) {
         val fr = focusReturn
         if (!was || focusOpen || fr == null) return@LaunchedEffect
         focusReturn = null
-        restoreFocusTo(fr)
+        restoreFocusTo(afterConsent(fr))
     }
     // #302: show the page the picker placed the widget on, once that page is in the pager.
     LaunchedEffect(pages, pickedPage) {
@@ -1099,6 +1110,8 @@ fun HomeScreen(vm: HomeViewModel) {
             // #497: every finger-down is counted (after the banner's button has seen it), so a stop that lost focus to THIS touch can be told from one that lost it to an earlier one.
             // Grace #516 should-fix 1: any keyboard focus inside home, so a focused control with no record of its own (edit mode's
             // + Page, a title-bar page button) is still seen as held.
+            // #535 item 5: cards report the nodes their layout left out for space, for a status.json note.
+            androidx.compose.runtime.CompositionLocalProvider(LocalDroppedRowsReport provides vm.store.engine::reportDroppedRows) {
             Box(Modifier.fillMaxSize().countTouches(homeTab).onPreviewKeyEvent { if (it.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) homeTab.keyStarted(); false }.onFocusChanged { homeTab.noteHomeFocus(it.hasFocus) }) {
             if (useRail) {
                 Row(rootMod) {
@@ -1197,6 +1210,7 @@ fun HomeScreen(vm: HomeViewModel) {
             // #228: the lifted tile is drawn here, above the pager, the dock or rail and both fold halves, so no
             // page, cell or region clips it. Last child = drawn last. No input, no semantics.
             DragOverlay(drag)
+            }
             }
         }
 

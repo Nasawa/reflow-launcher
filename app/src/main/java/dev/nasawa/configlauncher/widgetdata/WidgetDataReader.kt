@@ -94,9 +94,19 @@ class WidgetDataReader(private val clock: () -> Long = System::currentTimeMillis
             when {
                 !s.unreadable -> WidgetData.missingWarning(t.path, t.id)
                 s.data == null -> WidgetData.unreadableNoValuesWarning(t.path, t.id)
-                else -> WidgetData.unreadableWarning(t.path, t.id, asOfText(s.data.updatedAt ?: s.goodAt ?: s.readAt))
+                else -> WidgetData.unreadableWarning(t.path, t.id, asOfText(lastGoodAsOf(s)))
             }
         }
+
+    /**
+     * #535 item 3: the as-of time of the last good values, as the card header computes it (reflow-widgets.md 5, C4): the
+     * file's updatedAt clamped to no later than the time it was read (Snapshot.goodAt), else that read time. A future
+     * updatedAt used to be written raw here while the header showed the clamped time.
+     */
+    internal fun lastGoodAsOf(s: Snapshot): Long {
+        val read = s.goodAt ?: s.readAt
+        return s.data?.updatedAt?.let { minOf(it, read) } ?: read
+    }
 
     companion object {
         /** `21:06` in the system zone; the app passes the phone's 12/24-hour form. */
