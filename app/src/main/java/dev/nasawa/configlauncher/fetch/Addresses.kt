@@ -62,10 +62,14 @@ object Addresses {
         }
     }
 
-    /** #535: loopback (`127/8`, `::1`, mapped or NAT64 included): this phone itself, not a network. */
+    /**
+     * #535: loopback (`127/8`, `::1`, and IPv4-mapped `::ffff:127.x`): this phone itself, not a network. A NAT64 address
+     * (`64:ff9b::/96`) is not: it goes out over the network to the NAT64 gateway, even when it embeds `127.x`.
+     */
     fun isLoopback(a: InetAddress): Boolean {
         val b = a.address
-        val v4 = when (b.size) { 4 -> b; 16 -> embedded(b); else -> null }
+        val mapped = b.size == 16 && (0 until 10).all { b[it].toInt() == 0 } && b[10].toInt() and 0xff == 0xff && b[11].toInt() and 0xff == 0xff
+        val v4 = when { b.size == 4 -> b; mapped -> b.copyOfRange(12, 16); else -> null }
         if (v4 != null) return (v4[0].toInt() and 0xff) == 127
         return b.size == 16 && (0 until 15).all { b[it].toInt() == 0 } && b[15].toInt() == 1
     }

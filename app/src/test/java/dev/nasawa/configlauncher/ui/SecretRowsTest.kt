@@ -328,6 +328,24 @@ class SecretRowsTest {
         assertEquals(1, count("http://127.0.0.1:8765 isn't encrypted, but it stays on this phone")); assertEquals(0, count("local network")); assertEquals(0, count("your network"))
     }
 
+    @Test fun aNat64AddressKeepsTheNetworkNotesOnTheAllowSheet() {
+        // Grace #547: NAT64 goes out to the NAT64 gateway, so it is not "this phone".
+        notes("""["http://[64:ff9b::7f00:1]:8765"]""")
+        assertEquals(0, count("stays on this phone")); assertEquals(1, count("isn't private"))
+    }
+
+    @Test fun theDetailPageUsesTheOnDeviceNoteForLoopback() {
+        val loop = cfg(doc(origins = """["http://127.0.0.1:8765"]""", secrets = "[]"))
+        page(loop, allowed(loop))
+        assertEquals(1, count("http://127.0.0.1:8765 isn't encrypted, but it stays on this phone")); assertEquals(0, count("your network")); assertEquals(0, count("local network"))
+    }
+
+    @Test fun theDetailPageKeepsTheNetworkNotesForANat64Address() {
+        val nat = cfg(doc(origins = """["http://[64:ff9b::7f00:1]:8765"]""", secrets = "[]"))
+        page(nat, allowed(nat))
+        assertEquals(0, count("stays on this phone")); assertEquals(1, count("isn't private"))
+    }
+
     @Test fun aDotLocalNameAnHttpsOriginAndAPublicNameGetNoPrivateNote() {
         notes("""["http://nas.local"]"""); assertEquals(1, count("isn't private")); assertEquals(0, count("local network"))
     }

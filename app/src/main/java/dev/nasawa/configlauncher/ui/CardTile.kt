@@ -195,12 +195,12 @@ internal fun CardTile(
     val resolved = remember(spec, view.env, layout) { layout?.let { CardResolve.nodes(spec, it.nodes, view.env, words(context)) }.orEmpty() }
     val summary = spec.summary?.let { Bindings.expand(it, view.env) }?.takeIf { !it.empty && it.text.isNotBlank() }?.text
     val dropped = remember { mutableStateMapOf<String, Boolean>() }
-    // #535 item 5: tell status.json when this card leaves nodes out for space; a card that leaves the screen reports 0.
+    // #535 item 5: tell status.json when this card leaves nodes out for space. Leaving composition (a page swipe) reports
+    // nothing: the engine keeps the last count while the card is in the config.
     val dropReport = LocalDroppedRowsReport.current
     if (dropReport != null) {
         val leftOut = dropped.count { it.value }
         LaunchedEffect(spec.id, leftOut) { dropReport(spec.id, leftOut) }
-        DisposableEffect(spec.id) { onDispose { dropReport(spec.id, 0) } }
     }
     val drawn = remember(spec.layers) { CardSpec.drawnLayers(spec.layers) }
     val permissions = stringResource(R.string.widget_action_permissions)

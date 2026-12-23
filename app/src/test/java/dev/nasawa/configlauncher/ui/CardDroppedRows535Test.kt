@@ -49,7 +49,7 @@ class CardDroppedRows535Test {
         }
     }
 
-    @Test fun aCardReportsTheNodesItLeftOutAndZeroWhenTheyFitOrItLeaves() {
+    @Test fun aCardReportsTheNodesItLeftOutAndZeroWhenTheyFitButNothingWhenItLeaves() {
         val height = androidx.compose.runtime.mutableStateOf(80f)
         val shown = androidx.compose.runtime.mutableStateOf(true)
         rule.setContent { if (shown.value) card(height.value) }
@@ -62,9 +62,11 @@ class CardDroppedRows535Test {
         height.value = 80f
         rule.waitForIdle()
         assertTrue(reports.last().second > 0)
+        // Grace #547: leaving composition (a page swipe) reports nothing; the engine keeps the last count while the card is in the config.
+        val before = reports.size
         shown.value = false
         rule.waitForIdle()
-        assertEquals("a card that leaves the screen reports 0", 0, reports.last().second)
+        assertTrue("no 0 report on leaving composition: $reports", reports.drop(before).none { it.second == 0 })
     }
 
     @Test fun theEngineWritesTheNoteToStatusJsonAndRemovesItWhenNothingIsLeftOut() = runBlocking {
@@ -83,5 +85,43 @@ class CardDroppedRows535Test {
         assertFalse(warnings().any { "left out" in it })
         assertEquals("""elements[0]: widget "w-x" doesn't have room for all of its content at this size, so 1 row or item is left out. Make the widget larger to show everything.""", droppedRowsWarning("elements[0]", "w-x", 1))
         assertEquals("""elements[0]: widget "w-x" doesn't have room for all of its content at this size, so 2 rows or items are left out. Make the widget larger to show everything.""", droppedRowsWarning("elements[0]", "w-x", 2))
+    }
+
+    private val one = """{"schemaVersion":1,"grid":{"columns":4,"rows":6},"pages":[{"id":"home","items":[]}],"elements":[{"id":"w-x","type":"card","requires":4,"page":"home","x":0,"y":0,"w":2,"h":2,"title":"T","capabilities":[{"kind":"data.file"}],"layouts":{"2x2":[{"type":"text","text":"{data:a}"}]}}]}"""
+    private val none = """{"schemaVersion":1,"grid":{"columns":4,"rows":6},"pages":[{"id":"home","items":[]}],"elements":[]}"""
+
+    private fun warningsOf(dir: File) = Json.parseToJsonElement(File(dir, ".configlauncher/status.json").readText()).jsonObject["warnings"]!!.jsonArray.map { it.jsonPrimitive.content }
+
+    @Test fun reportDroppedRowsWritesTheNoteItselfAndAFitClearsIt() {
+        val dir = tmp.newFolder()
+        val src = LocalFileSource(dir)
+        src.file.writeText(one)
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined)
+        val e = ConfigEngine(src, LastGoodStore(tmp.newFolder()), 0, scope = scope, clock = { 1_000_000L }, consent = ConsentStore(tmp.newFolder()))
+        runBlocking { e.poll(force = true) }
+        e.reportDroppedRows("w-x", 2)
+        assertTrue(warningsOf(dir).toString(), droppedRowsWarning("elements[0]", "w-x", 2) in warningsOf(dir))
+        // A page swipe leaves composition and reports nothing: a later status write keeps the note.
+        runBlocking { e.refreshStatus() }
+        assertTrue(warningsOf(dir).toString(), droppedRowsWarning("elements[0]", "w-x", 2) in warningsOf(dir))
+        e.reportDroppedRows("w-x", 0)
+        assertFalse(warningsOf(dir).toString(), warningsOf(dir).any { "left out" in it })
+    }
+
+    @Test fun removingTheCardFromTheConfigClearsItsNote() = runBlocking {
+        val dir = tmp.newFolder()
+        val src = LocalFileSource(dir)
+        src.file.writeText(one)
+        val e = ConfigEngine(src, LastGoodStore(tmp.newFolder()), 0, clock = { 1_000_000L }, consent = ConsentStore(tmp.newFolder()))
+        e.poll(force = true)
+        e.reportDroppedRows("w-x", 2)
+        e.refreshStatus()
+        assertTrue(warningsOf(dir).toString(), droppedRowsWarning("elements[0]", "w-x", 2) in warningsOf(dir))
+        src.file.writeText(none)
+        e.poll(force = true)
+        assertFalse(warningsOf(dir).toString(), warningsOf(dir).any { "left out" in it })
+        src.file.writeText(one)
+        e.poll(force = true)
+        assertFalse(warningsOf(dir).toString(), warningsOf(dir).any { "left out" in it })
     }
 }

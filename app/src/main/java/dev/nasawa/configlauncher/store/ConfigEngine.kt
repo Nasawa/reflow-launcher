@@ -865,8 +865,10 @@ class ConfigEngine(
     private var droppedRowNotes = emptyList<String>()
 
     /**
-     * #535 item 5: a card reports how many of its nodes the layout left out for space (0 when all fit, or when the card
-     * leaves the screen). status.json is rewritten only when the sentences change.
+     * #535 item 5: a card reports how many of its nodes the layout left out for space (0 when all fit). The count is kept
+     * while the card is in the config, even when its page isn't composed (page swipes, drags); it is cleared when the card
+     * reports 0 or the card leaves the config (pruned on each status write). A changed count triggers a status write; the
+     * status-key dedupe skips the file write when nothing in status.json changed.
      */
     fun reportDroppedRows(id: String, count: Int) {
         val before = droppedRows[id] ?: 0
@@ -961,6 +963,7 @@ class ConfigEngine(
         val awConfig = statusConfig
         val appWidgetMap = if (aw != null && awConfig != null) runCatching { aw.states(awConfig) }.getOrNull() else null
         val appWidgetWarnings = if (aw != null && awConfig != null) runCatching { aw.warnings(awConfig) }.getOrDefault(emptyList()) else emptyList()
+        if (result == "ok") statusConfig?.let { c -> droppedRows.keys.retainAll(dev.nasawa.configlauncher.config.Elements.allIds(c)) }
         val droppedPaths = if (result == "ok" && droppedRows.isNotEmpty()) {
             val c = statusConfig
             if (c == null) emptyMap() else dev.nasawa.configlauncher.consent.Consent.cards(c).mapNotNull { (path, e) ->

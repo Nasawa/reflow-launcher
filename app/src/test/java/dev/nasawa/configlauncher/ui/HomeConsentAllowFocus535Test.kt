@@ -84,6 +84,26 @@ class HomeConsentAllowFocus535Test {
         assertEquals("focus is on the approved card only, not " + f, listOf("Needs OK, widget"), f)
     }
 
+    @Test fun allowTargetsTheLiveCardBeforeItIsComposedAndWaitsForIt() {
+        val seen = mutableListOf<FocusReturn>()
+        restoreFocusSeen = { seen += it }
+        try {
+            openPrompt()
+            compose.mainClock.autoAdvance = false
+            compose.onNodeWithText(ctx.getString(R.string.consent_allow)).performTouchInput { click() }
+            compose.mainClock.advanceTimeByFrame()
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            compose.mainClock.advanceTimeByFrame()
+            compose.mainClock.autoAdvance = true
+            settle()
+            val fr = seen.last()
+            assertEquals("l:w-ok", fr.key)
+            assertTrue("waits for the live card", fr.arriving)
+            val f = focused()
+            assertEquals("focus is on the approved card, not $f", listOf("Needs OK, widget"), f)
+        } finally { restoreFocusSeen = null; compose.mainClock.autoAdvance = true }
+    }
+
     @Test fun dismissReturnsFocusToTheTile() {
         openPrompt()
         compose.runOnUiThread { ShadowDialog.getLatestDialog()!!.onBackPressed() }
