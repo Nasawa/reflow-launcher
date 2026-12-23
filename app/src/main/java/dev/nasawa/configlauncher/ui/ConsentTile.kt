@@ -550,7 +550,8 @@ internal fun LineBody(l: Line, appLabel: (String) -> String, isNew: Boolean = fa
     Text("· $shown", style = style, modifier = Modifier.then(if (many) Modifier.clickable(role = Role.Button) { expanded = !expanded } else Modifier)
         .clearAndSetSemantics { contentDescription = spoken; if (many) role = Role.Button; if (many) onClick { expanded = !expanded; true } })
     if (notes) l.origins.filter { it.startsWith("http://") }.forEach { o ->
-        val note = stringResource(R.string.cap_http_note, ConsentUi.netHost(o))
+        // #535 item 2: a loopback origin stays on this phone, so it gets the on-device note instead.
+        val note = stringResource(if (ConsentUi.loopbackOrigin(o)) R.string.cap_http_note_loopback else R.string.cap_http_note, ConsentUi.netHost(o))
         Text("▲ $note", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 10.dp).clearAndSetSemantics { contentDescription = note })
         if (ConsentUi.privateNote(o)) {

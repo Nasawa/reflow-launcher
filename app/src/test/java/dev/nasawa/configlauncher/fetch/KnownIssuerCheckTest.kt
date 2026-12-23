@@ -27,7 +27,9 @@ class KnownIssuerCheckTest {
     }
 
     private fun decide(chain: Array<X509Certificate>, system: X509TrustManager, pins: CertPins = pins()): Pair<Throwable?, PinnedTrust.Result?> {
-        val t = PinnedTrust(origin, pins, system) { java.util.Date(1797879600000L) }
+        // The clock is one hour after the leaf's own notBefore: TestTls.leaf() is made by keytool at test time, so a fixed
+        // calendar date would fall before it once that date has passed (it did on 2026-12-23).
+        val t = PinnedTrust(origin, pins, system) { java.util.Date(chain[0].notBefore.time + 3_600_000L) }
         val e = try { t.checkServerTrusted(chain, "ECDHE_ECDSA"); null } catch (x: CertificateException) { x }
         return e to t.result
     }

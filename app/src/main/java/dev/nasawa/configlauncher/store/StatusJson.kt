@@ -71,3 +71,9 @@ object StatusJson {
     /** #474 S2: one stack's status.json entry (widget-stacks.md §3). */
     data class StackStatus(val members: List<String>, val active: String?)
 }
+
+/** #535 item 5: a card whose layout left [count] nodes out for space (dynamic-widgets.md: smallest layout + drop by priority). */
+internal fun droppedRowsWarning(path: String, id: String, count: Int): String {
+    val what = if (count == 1) "1 row or item" else "$count rows or items"
+    return """$path: widget "$id" doesn't have room for all of its content at this size, so $what ${if (count == 1) "is" else "are"} left out. Make the widget larger to show everything."""
+}

@@ -292,10 +292,10 @@ private fun httpNotes(l: Line) {
     val notes = when (l.kind) {
         Line.Kind.OpenSource -> listOf(stringResource(R.string.cap_http_note_link, l.arg ?: "")).takeIf { l.http }.orEmpty()
         Line.Kind.Net -> l.origins.filter { it.startsWith("http://") }.flatMap { o ->
-            listOf(stringResource(R.string.cap_http_note, ConsentUi.netHost(o))) +
+            listOf(stringResource(if (ConsentUi.loopbackOrigin(o)) R.string.cap_http_note_loopback else R.string.cap_http_note, ConsentUi.netHost(o))) +
                 if (ConsentUi.privateNote(o)) listOf(stringResource(R.string.cap_private_note, ConsentUi.netHost(o))) else emptyList()
         }
-        Line.Kind.Secret -> listOf(stringResource(R.string.cap_http_note, ConsentUi.netHost(l.origin ?: ""))).takeIf { l.http }.orEmpty()
+        Line.Kind.Secret -> listOf(stringResource(if (ConsentUi.loopbackOrigin(l.origin ?: "")) R.string.cap_http_note_loopback else R.string.cap_http_note, ConsentUi.netHost(l.origin ?: ""))).takeIf { l.http }.orEmpty()
         else -> emptyList()
     }
     notes.forEach { note ->

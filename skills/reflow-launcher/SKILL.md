@@ -137,6 +137,8 @@ Its data file, `.configlauncher/widgets-data/w-usage.json`:
 
 ### Recipes that need no data file
 The phone supplies `{time}`, `{date}`, `{battery}`, `{batteryFraction}`, `{batteryState}` (`charging`, `full`, `low`, `not charging` when plugged in but not taking charge, or empty when unplugged) and `{nextAlarm}`. Parts that resolve empty aren't drawn, and `{token|default:text}` fills an empty phone value. A summary is one sentence for TalkBack and doesn't repeat the title.
+
+`{relative}` (`5 minutes ago`) and `{relative:path}` read only the card's data file: the root `updatedAt`, or that path. A card with no data file, such as a fetch-only card, shows `—` for it. The card header's `as of` line still shows the fetch time (or `data.asOf`), and a caption can say `updated {fetch:status.last_updated|since} ago`.
 ```json
 {
   "id": "w-battery", "type": "card", "requires": 6, "page": "battery", "x": 0, "y": 0, "w": 2, "h": 2,

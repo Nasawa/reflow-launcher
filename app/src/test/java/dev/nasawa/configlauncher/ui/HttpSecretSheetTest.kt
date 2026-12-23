@@ -76,4 +76,11 @@ class HttpSecretSheetTest {
         rule.onNodeWithText("Cancel").assertExists(); rule.onNodeWithText("Send unencrypted").assertExists()
         rule.onNodeWithText("Cancel").performClick(); assertEquals(1, cancelled)
     }
+
+    @Test fun aLoopbackOriginGetsTheOnDeviceCopy() {
+        // #535 item 2: loopback stays on this phone, so the body doesn't talk about "your network".
+        show(p = HttpSecretPrompts.Prompt("agent", "ha", "http://127.0.0.1:8765"))
+        rule.onNodeWithText(""""agent" wants to send the secret "ha" to http://127.0.0.1:8765. The connection isn't encrypted, but it stays on this phone. Only allow this if you trust the app or service on this phone that answers there.""").assertIsDisplayed()
+        rule.onNode(hasText("your network", substring = true)).assertDoesNotExist()
+    }
 }

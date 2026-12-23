@@ -111,11 +111,28 @@ object ConsentUi {
      */
     fun privateNote(origin: String): Boolean {
         if (!origin.startsWith("http://")) return false
-        val authority = origin.removePrefix("http://")
-        val host = if (authority.startsWith("[")) authority.substringBefore(']') + "]" else authority.substringBeforeLast(':')
-        if (host == "localhost") return true
+        if (loopbackOrigin(origin)) return false
+        val host = httpHost(origin)
         val a = dev.nasawa.configlauncher.fetch.Addresses.literal(host) ?: return false
         return dev.nasawa.configlauncher.fetch.Addresses.classify(a) == dev.nasawa.configlauncher.fetch.Addresses.Kind.Lan
+    }
+
+    /**
+     * #535 item 2: an `http://` origin that is this phone itself: `localhost`, or a literal loopback address (`127/8`, `::1`,
+     * and their IPv4-mapped or NAT64 forms). Nothing on it crosses a network, so the prompt uses on-device copy instead of
+     * the "others on your network" and "local network" notes. A name other than `localhost` is never judged before connect.
+     */
+    fun loopbackOrigin(origin: String): Boolean {
+        if (!origin.startsWith("http://")) return false
+        val host = httpHost(origin)
+        if (host.equals("localhost", ignoreCase = true)) return true
+        val a = dev.nasawa.configlauncher.fetch.Addresses.literal(host) ?: return false
+        return dev.nasawa.configlauncher.fetch.Addresses.isLoopback(a)
+    }
+
+    private fun httpHost(origin: String): String {
+        val authority = origin.removePrefix("http://")
+        return if (authority.startsWith("[")) authority.substringBefore(']') + "]" else authority.substringBeforeLast(':')
     }
 
     /** The `secret` lines of a prompt, one entry block each on the Allow sheet. */

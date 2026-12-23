@@ -140,4 +140,28 @@ class WidgetDataTest {
         n.now[0] += 5_000
         assertEquals(Reload.Ignored, n.e.reloadWidget("w-1"))
     }
+
+    @Test fun anUnreadableFilesWarningClampsAFutureUpdatedAtLikeTheCardHeader() = runBlocking {
+        // #535 item 3: updatedAt one minute ahead of the read. The header shows the read time, so the warning must too.
+        val v = env(doc(card()))
+        val readAt = v.now[0]
+        val future = java.time.Instant.ofEpochMilli(readAt + 60_000).toString()
+        v.data("w-1", """{"updatedAt":"$future","a":"one"}"""); v.e.pollWidgets(force = true)
+        assertEquals(readAt, v.e.widgetData.value["w-1"]!!.data!!.updatedAt!! - 60_000)
+        v.data("w-1", "{broken"); v.e.pollWidgets(force = true)
+        val hhmm = { ms: Long -> WidgetDataReader.DEFAULT_AS_OF(ms) }
+        val w = v.warnings().single { "couldn't be read" in it }
+        assertTrue(w, "(as of " + hhmm(readAt) + ")" in w)
+        assertFalse(w, "(as of " + hhmm(readAt + 60_000) + ")" in w)
+    }
+
+    @Test fun lastGoodAsOfClampsOnlyAFutureUpdatedAt() {
+        val d = { u: Long? -> WidgetData.Data(root("{}"), u, "h") }
+        val s = { u: Long?, good: Long? -> WidgetDataReader.Snapshot(d(u), true, 5_000, unreadable = true, goodAt = good) }
+        assertEquals(1_000L, WidgetDataReader(clock = { 9_000 }).lastGoodAsOf(s(1_000, 2_000)))   // past: as is
+        assertEquals(2_000L, WidgetDataReader(clock = { 9_000 }).lastGoodAsOf(s(3_000, 2_000)))   // future: the read time
+        assertEquals(2_000L, WidgetDataReader(clock = { 9_000 }).lastGoodAsOf(s(2_000, 2_000)))   // equal
+        assertEquals(2_000L, WidgetDataReader(clock = { 9_000 }).lastGoodAsOf(s(null, 2_000)))    // no updatedAt: the read time
+        assertEquals(5_000L, WidgetDataReader(clock = { 9_000 }).lastGoodAsOf(s(6_000, null)))    // no good time: readAt
+    }
 }

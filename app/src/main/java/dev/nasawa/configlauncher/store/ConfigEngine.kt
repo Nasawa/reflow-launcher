@@ -860,6 +860,22 @@ class ConfigEngine(
         emitStatus()
     }
 
+    /** #535 item 5: card id -> how many nodes its layout left out for space (only cards that left some out). */
+    private val droppedRows = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private var droppedRowNotes = emptyList<String>()
+
+    /**
+     * #535 item 5: a card reports how many of its nodes the layout left out for space (0 when all fit). The count is kept
+     * while the card is in the config, even when its page isn't composed (page swipes, drags); it is cleared when the card
+     * reports 0 or the card leaves the config (pruned on each status write). A changed count triggers a status write; the
+     * status-key dedupe skips the file write when nothing in status.json changed.
+     */
+    fun reportDroppedRows(id: String, count: Int) {
+        val before = droppedRows[id] ?: 0
+        if (count > 0) droppedRows[id] = count else droppedRows.remove(id)
+        if ((droppedRows[id] ?: 0) != before) scope?.launch { mutex.withLock { emitStatus() } }
+    }
+
     private var pictureBudget = emptyList<String>()
 
     /**
@@ -947,7 +963,15 @@ class ConfigEngine(
         val awConfig = statusConfig
         val appWidgetMap = if (aw != null && awConfig != null) runCatching { aw.states(awConfig) }.getOrNull() else null
         val appWidgetWarnings = if (aw != null && awConfig != null) runCatching { aw.warnings(awConfig) }.getOrDefault(emptyList()) else emptyList()
-        val warnings = (if (result == "ok") statusWarnings + phoneWarnings() + cardWarnings + widgetWarnings + pictureBudget + tapWarnings.values + appWidgetWarnings else statusWarnings) +
+        if (result == "ok") statusConfig?.let { c -> droppedRows.keys.retainAll(dev.nasawa.configlauncher.config.Elements.allIds(c)) }
+        val droppedPaths = if (result == "ok" && droppedRows.isNotEmpty()) {
+            val c = statusConfig
+            if (c == null) emptyMap() else dev.nasawa.configlauncher.consent.Consent.cards(c).mapNotNull { (path, e) ->
+                (e["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.let { it to path }
+            }.toMap()
+        } else emptyMap()
+        droppedRowNotes = droppedRows.entries.mapNotNull { (id, n) -> droppedPaths[id]?.let { droppedRowsWarning(it, id, n) } }.sorted()
+        val warnings = (if (result == "ok") statusWarnings + phoneWarnings() + cardWarnings + widgetWarnings + pictureBudget + droppedRowNotes + tapWarnings.values + appWidgetWarnings else statusWarnings) +
             source.suppressedNames().map(::suppressedWarning) + source.tempWarnings() + extraWarnings()
         _warnings.value = warnings // the phone's ▲ line; B5 already says the save failed there
         // #334 / #321: agents see the pending phone change that didn't save (hash/result still describe the file).

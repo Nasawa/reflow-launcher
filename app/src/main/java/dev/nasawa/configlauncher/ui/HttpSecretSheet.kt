@@ -40,7 +40,9 @@ fun HttpSecretSheet(prompt: HttpSecretPrompts.Prompt, onSend: () -> Unit, onCanc
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
             Spacer(Modifier.height(8.dp))
-            Text(stringResource(R.string.http_secret_body, prompt.widget, prompt.secret, SecretEntry.displayOrigin(prompt.origin)), style = MaterialTheme.typography.bodyMedium)
+            // #535 item 2: a loopback origin stays on this phone, so the body doesn't talk about "your network".
+            val body = if (dev.nasawa.configlauncher.consent.ConsentUi.loopbackOrigin(prompt.origin)) R.string.http_secret_body_loopback else R.string.http_secret_body
+            Text(stringResource(body, prompt.widget, prompt.secret, SecretEntry.displayOrigin(prompt.origin)), style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(16.dp))
             ImportButtons(listOf(
                 ImportButton(stringResource(R.string.http_secret_cancel), onCancel, focus = cancelFocus),
