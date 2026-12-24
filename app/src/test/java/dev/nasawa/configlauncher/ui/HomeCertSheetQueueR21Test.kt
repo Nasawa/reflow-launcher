@@ -44,7 +44,7 @@ import javax.net.ssl.SSLSocket
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xhdpi")
 class HomeCertSheetQueueR21Test {
-    /** Accepts TLS connections but holds each handshake until [release]. Bound to the box's LAN address: loopback is refused. */
+    /** Accepts TLS connections but holds each handshake until [release]. Bound to loopback, so it does not depend on the host's addresses. */
     class SlowTls : AutoCloseable {
         private val ss = TestTls.server(TestTls.good).serverSocketFactory.createServerSocket(0, 50, InetAddress.getByName(HOST)) as ServerSocket
         val port: Int get() = ss.localPort
@@ -67,7 +67,7 @@ class HomeCertSheetQueueR21Test {
         override fun close() { release.countDown(); runCatching { ss.close() }; held.forEach { runCatching { it.close() } } }
     }
 
-    companion object { const val HOST = "172.30.0.2" }
+    companion object { const val HOST = "127.0.0.1" }
 
     private val slow = SlowTls()
     private val slow2 = SlowTls()
