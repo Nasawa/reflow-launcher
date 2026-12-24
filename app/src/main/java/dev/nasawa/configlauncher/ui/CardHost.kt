@@ -100,7 +100,16 @@ class CardHost internal constructor(
 
     private fun element(id: String) = Elements.walk(config, featureLevel).firstOrNull { it.id == id }?.element
 
-    fun spec(id: String): CardSpec.Spec? = element(id)?.let(CardSpec::parse)
+    /**
+     * Recheck 21 slice 3: a stack member has no `w`/`h` of its own (the stack owns the size), so it parses as 1×1. The stack's
+     * placement gives the member its size, so the layout choice, the `as of` header and the size cue use the stack's w×h.
+     */
+    fun spec(id: String): CardSpec.Spec? {
+        val e = Elements.walk(config, featureLevel).firstOrNull { it.id == id } ?: return null
+        val s = CardSpec.parse(e.element) ?: return null
+        val p = e.placement
+        return if (e.stackId != null && p != null) s.copy(w = p.w, h = p.h) else s
+    }
 
     fun env(id: String): Bindings.Env = Bindings.Env(
         now = now, zone = ambient.zone, locale = ambient.locale, is24Hour = ambient.is24Hour,

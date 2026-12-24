@@ -696,14 +696,8 @@ fun HomeScreen(vm: HomeViewModel) {
      * any other way leaves the tile there, and a removed widget has neither stop, so both keep the usual rules.
      */
     fun afterConsent(fr: FocusReturn): FocusReturn {
-        // Grace #550 B1: a tile removed (Remove from home) or moved to another page (Move to…) from its sheet is gone for good;
-        // keep its removed return, so focus goes to a neighbour at once instead of waiting for a live card that never comes.
-        if (fr.removed) return fr
-        if (!fr.key.startsWith("t:") || homeTab.holder(fr.key).attached) return fr
         val live = "l:" + fr.key.removePrefix("t:")
-        // Recheck 21 slice 2: the live card may not be composed (or registered as a stop) yet when the prompt closes, so go to
-        // it whenever the tile is gone; restoreFocus waits for it (bounded) and falls back to the neighbours if it never comes.
-        return FocusReturn(live, fr.neighbours, arriving = true, awaitSelf = true)
+        return afterConsentReturn(fr, homeTab.holder(fr.key).attached, homeTab.holder(live).attached, homeTab.has(live))
     }
     // #439/#443: a sheet, detail page, prompt, or Move/Resize dialog closing returns focus to the stop that opened it.
     val focusOpen = focusReturn != null && (widgetSheet != null || hostedSheet != null || stackSheet != null || detailFor != null || consentOpen != null ||
