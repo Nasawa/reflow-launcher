@@ -16,6 +16,7 @@ import dev.nasawa.configlauncher.fetch.TestTls
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.junit.After
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -174,4 +175,33 @@ class HomeCertSheetQueueR21Test {
         assertNull("Don't trust pins nothing", app.certPins.pin(one))
         assertNotNull("the origin stays waiting", app.certWaits.seen(one))
     }
+
+    /** Grace #554 N1: Allow, leave the app before the handshake finishes, come back: the NeedsPin opens no sheet. */
+    @Test fun leavingTheAppAfterAllowMeansALaterNeedsPinOpensNoSheet() {
+        compose.waitForIdle()
+        allow("Card One")
+        assertTrue(step { slow.accepted.get() >= 1 })
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        compose.waitForIdle()
+        repeat(100) { compose.mainClock.advanceTimeByFrame(); shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(5) }
+        slow.release()
+        // Returning alone did not start a new attempt here, so a refresh is asked for, as a refresh after returning would.
+        app.refresh.unblock(); app.refresh.reload("w-one")
+        assertTrue("the origin is waiting for a pin", step { app.certWaits.seen(one) != null })
+        repeat(200) { compose.mainClock.advanceTimeByFrame(); shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(5) }
+        assertFalse("no first-pin sheet after leaving the app", certSheet())
+        assertNull(shownOrigin())
+    }
+
+    /** Control for the test above: staying in the app, the NeedsPin right after Allow opens the sheet. */
+    @Test fun needsPinRightAfterAllowOpensTheSheetWhileStayingInTheApp() {
+        compose.waitForIdle()
+        allow("Card One")
+        assertTrue(step { slow.accepted.get() >= 1 })
+        slow.release()
+        assertTrue("the first-pin sheet opens", step { certSheet() })
+        assertEquals(one, shownOrigin())
+    }
+
 }

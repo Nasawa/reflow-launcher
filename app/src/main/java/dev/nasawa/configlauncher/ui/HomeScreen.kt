@@ -545,8 +545,21 @@ fun HomeScreen(vm: HomeViewModel) {
      */
     var sheetRemovePending by remember { mutableStateOf(false) }
     /** [key]: the stop to move focus away from when Remove came from a custom action on it (a sheet's own close restores focus). */
-    fun removeElement(id: String, key: String? = null, fromSheet: Boolean = false, nameOverride: String? = null) {
-        val name = nameOverride ?: elementName(id)
+    /** Archimedes ruling (#474): a removed stack is named by its active member everywhere it can be removed (activeLabel rule). */
+    fun removedName(id: String): String {
+        val c = vm.store.shownConfig()
+        val E = dev.nasawa.configlauncher.config.Elements
+        val page = c.elements.orEmpty().firstOrNull {
+            (it["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content == id && (it["type"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "widgetStack"
+        }?.let(E::placement)?.page
+        val stack = page?.let { pg ->
+            WidgetStackUi.stacks(c, consent?.report(c).orEmpty(), widgets.tiles(c), pg, activeFor = vm.stackSelection::active).firstOrNull { it.id == id }
+        }
+        return if (stack != null) WidgetStackUi.activeLabel(stack.active, stack.id) else elementName(id)
+    }
+
+    fun removeElement(id: String, key: String? = null, fromSheet: Boolean = false) {
+        val name = removedName(id)
         val back = key?.takeIf { homeTab.has(it) }?.let { homeTab.focusReturnFor(it).removing() }
         if (fromSheet) sheetRemovePending = true
         // #478: a hosted widget's own views must not hold focus when the write removes it (see HomeTab.releaseHostFocus).
@@ -747,7 +760,8 @@ fun HomeScreen(vm: HomeViewModel) {
     // #369 RW-9: what the fetch scheduler needs to know. Home started is the lifecycle; the page is the one that has settled; covered is the drawer or any sheet.
     androidx.lifecycle.compose.LifecycleStartEffect(vm) {
         vm.refreshGates.start(); vm.refreshSources()
-        onStopOrDispose { vm.refreshGates.stop() }
+        // Grace #554 N1: leaving the app ends the post-Allow first-pin expectation, so no sheet pops on a later refresh.
+        onStopOrDispose { vm.refreshGates.stop(); vm.certPinPrompts.onLeftApp() }
     }
     LaunchedEffect(pager.settledPage, pages) { vm.refreshGates.setPage(pages.getOrNull(pager.settledPage)?.id) }
     val httpPromptShowing = vm.httpSecretPrompts.current.collectAsStateWithLifecycle().value != null
@@ -1378,7 +1392,7 @@ fun HomeScreen(vm: HomeViewModel) {
                         WidgetStackUi.StackSheetAction.REMOVE_STACK -> {
                             sheetRemovePending = focusReturn != null
                             // Recheck 21 slice 6: name the removed stack as the sheet header does (active member's title, else the stack id).
-                            removeElement(s.id, fromSheet = true, nameOverride = WidgetStackUi.activeLabel(s.active, s.id))
+                            removeElement(s.id, fromSheet = true)
                         }
                     }
                 },
