@@ -33,6 +33,7 @@ object AgentDocs {
         "3b3e2b8dd11c495a3f7f4f8018ae774d918bf49dbb3f6896c40fce14b0c422b1",   // #474 S1: element & widgetStack member limits
         "d3431c9e9d389118af6b718fcedd2a6401c92605ea9fa8b7bfb3f4e5e115a43e",   // #535: `{relative}` reads only the data file; SKILL.md linked by repo URL
         "21ea059cba78cfc3c9bed861c5ac5842db844a75a68e20d5c817b7f41258d405",   // recheck 21 docs sync: self-signed hosts get a Trust certificate prompt
+        "4b5070448742a0f5fbb512b418cbc2be69a6a891ddccb3dbc17b73599ffd5456",   // docs follow-up after #556: Transport wording, first-pin timing and changed-certificate case
     )
 
     enum class Outcome { WROTE, UPDATED, UP_TO_DATE, USER_CHANGED, USER_DELETED, OFF, FAILED }
