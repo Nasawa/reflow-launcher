@@ -33,6 +33,20 @@ class AfterConsentReturnTest {
         assertEquals("t:w-ok", r.key)
     }
 
+    @Test fun anAllowedCardWhoseTileIsStillAttachedGoesToTheLiveCardAndWaitsForIt() {
+        // Recheck 22 slice 1: the store already has the card allowed, but its tile is still drawn when the prompt closes.
+        val r = afterConsentReturn(FocusReturn("t:w-ok", neighbours), tileAttached = true, allowed = true)
+        assertEquals("l:w-ok", r.key)
+        assertEquals(neighbours, r.neighbours)
+        assertTrue("arriving", r.arriving)
+        assertTrue("waits for the live card itself", r.awaitSelf)
+    }
+
+    @Test fun anAllowedCardThatWasRemovedStillGoesToANeighbour() {
+        val fr = FocusReturn("t:w-ok", neighbours).removing()
+        assertSame(fr, afterConsentReturn(fr, tileAttached = true, allowed = true))
+    }
+
     @Test fun aReturnThatIsNotATileIsUnchanged() {
         val fr = FocusReturn("l:w-ok", neighbours)
         assertSame(fr, afterConsentReturn(fr, tileAttached = false))

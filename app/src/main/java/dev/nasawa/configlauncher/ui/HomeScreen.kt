@@ -708,7 +708,14 @@ fun HomeScreen(vm: HomeViewModel) {
      * approved card is the same widget, so focus goes back to it (waiting for it to arrive, as an Undo does). A prompt closed
      * any other way leaves the tile there, and a removed widget has neither stop, so both keep the usual rules.
      */
-    fun afterConsent(fr: FocusReturn): FocusReturn = afterConsentReturn(fr, homeTab.holder(fr.key).attached)
+    fun afterConsent(fr: FocusReturn): FocusReturn {
+        // Recheck 22 slice 1: the store's own state, which `Allow` updates before the prompt closes, not the report the
+        // screen has drawn so far (that can still show the approved card's tile).
+        val allowed = fr.key.startsWith("t:") && consent?.report(ui.load.config)?.any {
+            it.id == fr.key.removePrefix("t:") && it.state == dev.nasawa.configlauncher.consent.Consent.State.Allowed
+        } == true
+        return afterConsentReturn(fr, homeTab.holder(fr.key).attached, allowed)
+    }
     // #439/#443: a sheet, detail page, prompt, or Move/Resize dialog closing returns focus to the stop that opened it.
     val focusOpen = focusReturn != null && (widgetSheet != null || hostedSheet != null || stackSheet != null || detailFor != null || consentOpen != null ||
         elementMove != null || elementResize != null || moveFor != null || sheetRemovePending)

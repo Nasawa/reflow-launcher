@@ -30,14 +30,20 @@ internal fun HomeTab.focusReturnFor(key: String) = FocusReturn(key, neighbours(k
 /**
  * Recheck 21 slice 3 (Grace #550 W3): the focus return after a consent prompt closes, as a pure function.
  * [fr] is the return recorded when the prompt (or the tile's sheet) opened, [tileAttached] whether the tile t:<id> is
- * still attached. A removed return (Remove from home, or Move to… another page) is kept as it is, so focus goes to a
- * neighbour at once. A tile that is still there, or a return that is not a tile, keeps the usual rules. Otherwise Allow
- * turned the tile into the live card l:<id>, so focus goes to it and waits for it (awaitSelf), even if it is not
- * registered or attached yet.
+ * still attached, [allowed] whether the consent store already has that card as allowed. A removed return (Remove from
+ * home, or Move to… another page) is kept as it is, so focus goes to a neighbour at once. A tile that is still there and
+ * not allowed (the prompt was dismissed), or a return that is not a tile, keeps the usual rules. Otherwise Allow turned
+ * the tile into the live card l:<id>, so focus goes to it and waits for it (awaitSelf), even if it is not registered or
+ * attached yet.
+ *
+ * Recheck 22 slice 1: the store marks the card allowed at once, but the screen reads that change a little later, so when
+ * the prompt closes the approved tile can still be attached (seen with another card still waiting for OK, with the
+ * needs-OK banner dismissed or shown). The tile then left a frame later and focus went on to a neighbouring tile. So an
+ * allowed card goes to its live card even while its tile is still attached.
  */
-internal fun afterConsentReturn(fr: FocusReturn, tileAttached: Boolean): FocusReturn {
+internal fun afterConsentReturn(fr: FocusReturn, tileAttached: Boolean, allowed: Boolean = false): FocusReturn {
     if (fr.removed) return fr
-    if (!fr.key.startsWith("t:") || tileAttached) return fr
+    if (!fr.key.startsWith("t:") || (tileAttached && !allowed)) return fr
     val live = "l:" + fr.key.removePrefix("t:")
     return FocusReturn(live, fr.neighbours, arriving = true, awaitSelf = true)
 }
