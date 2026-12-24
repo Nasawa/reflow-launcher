@@ -11,7 +11,7 @@ class AfterConsentReturnTest {
     private val neighbours = listOf("a:next", "a:prev")
 
     @Test fun aGoneTileWhoseLiveCardIsNotYetRegisteredWaitsForTheLiveCardItself() {
-        val r = afterConsentReturn(FocusReturn("t:w-ok", neighbours), tileAttached = false, liveAttached = false, liveRegistered = false)
+        val r = afterConsentReturn(FocusReturn("t:w-ok", neighbours), tileAttached = false)
         assertEquals("l:w-ok", r.key)
         assertEquals(neighbours, r.neighbours)
         assertTrue("arriving", r.arriving)

@@ -1,6 +1,7 @@
 package dev.nasawa.configlauncher.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Modifier
@@ -41,6 +42,14 @@ internal val LocalDropped = compositionLocalOf<SnapshotStateMap<String, Boolean>
 @Composable
 internal fun CardFlow(vertical: Boolean, gapPx: Int, modifier: Modifier = Modifier, dropped: SnapshotStateMap<String, Boolean>? = LocalDropped.current,
                       content: @Composable () -> Unit) {
+    // Recheck 21 slice 4: the paths this container reported last time, so a path that left this container is pruned.
+    val reported = remember { HashSet<String>() }
+    // Grace #552 B1: a nested container whose children all resolve to nothing leaves composition; drop the paths it
+    // reported, so they don't keep the note. When the whole card leaves (a page swipe), the card's dropped map leaves with it
+    // or is no longer read, and leaving composition reports nothing, so the #547 note is kept.
+    androidx.compose.runtime.DisposableEffect(dropped) {
+        onDispose { if (dropped != null) reported.forEach(dropped::remove); reported.clear() }
+    }
     Layout(content, modifier) { ms, c ->
         val rtl = layoutDirection == LayoutDirection.Rtl
         val info = ms.map { (it.parentData as? CardChild) ?: CardChild("", 5, null, false) }
@@ -81,7 +90,7 @@ internal fun CardFlow(vertical: Boolean, gapPx: Int, modifier: Modifier = Modifi
             }
             val width = placeables.maxOfOrNull { it.width } ?: 0
             val height = placeables.sumOf { it.height } + gaps
-            report(ms, info, visible, dropped)
+            report(ms, info, visible, dropped, reported)
             layout(width.coerceIn(c.minWidth, maxW), height.coerceIn(c.minHeight, if (maxH == Constraints.Infinity) height else maxH)) {
                 var y = 0
                 placeables.forEach { p -> p.placeRelative(0, y); y += p.height + gapPx }
@@ -126,7 +135,7 @@ internal fun CardFlow(vertical: Boolean, gapPx: Int, modifier: Modifier = Modifi
             }
             val height = placeables.maxOfOrNull { it.height } ?: 0
             val width = (placeables.sumOf { it.width } + gaps)
-            report(ms, info, visible, dropped)
+            report(ms, info, visible, dropped, reported)
             layout(width.coerceIn(c.minWidth, maxW), height.coerceIn(c.minHeight, if (maxH == Constraints.Infinity) height else maxH)) {
                 var x = 0
                 placeables.forEach { p -> p.placeRelative(x, 0); x += p.width + gapPx }
@@ -135,11 +144,18 @@ internal fun CardFlow(vertical: Boolean, gapPx: Int, modifier: Modifier = Modifi
     }
 }
 
-private fun report(ms: List<Measurable>, info: List<CardChild>, visible: List<Int>, dropped: SnapshotStateMap<String, Boolean>?) {
+private fun report(ms: List<Measurable>, info: List<CardChild>, visible: List<Int>, dropped: SnapshotStateMap<String, Boolean>?, reported: MutableSet<String>) {
     dropped ?: return
+    val now = HashSet<String>()
     for (i in ms.indices) {
         val path = info[i].path.ifEmpty { continue }
+        now += path
         val drop = i !in visible
         if (dropped[path] != drop) dropped[path] = drop
     }
+    // Recheck 21 slice 4: a path this container reported before but no longer holds (removed content) is cleared, so it
+    // doesn't keep the dropped-rows note. Only this container's own paths, so nested or sibling containers keep theirs.
+    for (path in reported) if (path !in now) dropped.remove(path)
+    reported.clear()
+    reported += now
 }

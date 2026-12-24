@@ -695,10 +695,7 @@ fun HomeScreen(vm: HomeViewModel) {
      * approved card is the same widget, so focus goes back to it (waiting for it to arrive, as an Undo does). A prompt closed
      * any other way leaves the tile there, and a removed widget has neither stop, so both keep the usual rules.
      */
-    fun afterConsent(fr: FocusReturn): FocusReturn {
-        val live = "l:" + fr.key.removePrefix("t:")
-        return afterConsentReturn(fr, homeTab.holder(fr.key).attached, homeTab.holder(live).attached, homeTab.has(live))
-    }
+    fun afterConsent(fr: FocusReturn): FocusReturn = afterConsentReturn(fr, homeTab.holder(fr.key).attached)
     // #439/#443: a sheet, detail page, prompt, or Move/Resize dialog closing returns focus to the stop that opened it.
     val focusOpen = focusReturn != null && (widgetSheet != null || hostedSheet != null || stackSheet != null || detailFor != null || consentOpen != null ||
         elementMove != null || elementResize != null || moveFor != null || sheetRemovePending)

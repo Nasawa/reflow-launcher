@@ -35,13 +35,7 @@ internal fun HomeTab.focusReturnFor(key: String) = FocusReturn(key, neighbours(k
  * turned the tile into the live card l:<id>, so focus goes to it and waits for it (awaitSelf), even if it is not
  * registered or attached yet.
  */
-internal fun afterConsentReturn(
-    fr: FocusReturn,
-    tileAttached: Boolean,
-    /** Whether the live card l:<id> is attached / registered as a stop. Not used: the live card may not be composed yet when Allow closes the prompt. */
-    liveAttached: Boolean = false,
-    liveRegistered: Boolean = false,
-): FocusReturn {
+internal fun afterConsentReturn(fr: FocusReturn, tileAttached: Boolean): FocusReturn {
     if (fr.removed) return fr
     if (!fr.key.startsWith("t:") || tileAttached) return fr
     val live = "l:" + fr.key.removePrefix("t:")
