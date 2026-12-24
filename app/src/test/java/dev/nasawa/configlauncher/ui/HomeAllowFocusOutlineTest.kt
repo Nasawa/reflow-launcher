@@ -108,6 +108,8 @@ class HomeAllowFocusOutlineTest {
 
     @Test fun talkBackUserGetsFocusBackOnTheApprovedCardAfterAllow() {
         talkBackOn()
+        // Grace #550 N1: in touch mode, so the test fails if the gate ignores touch exploration.
+        touch()
         allow()
         val f = focused()
         assertEquals("focus is on the approved card, not $f", listOf("Needs OK, widget"), f)

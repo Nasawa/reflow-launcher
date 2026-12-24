@@ -696,6 +696,9 @@ fun HomeScreen(vm: HomeViewModel) {
      * any other way leaves the tile there, and a removed widget has neither stop, so both keep the usual rules.
      */
     fun afterConsent(fr: FocusReturn): FocusReturn {
+        // Grace #550 B1: a tile removed (Remove from home) or moved to another page (Move to…) from its sheet is gone for good;
+        // keep its removed return, so focus goes to a neighbour at once instead of waiting for a live card that never comes.
+        if (fr.removed) return fr
         if (!fr.key.startsWith("t:") || homeTab.holder(fr.key).attached) return fr
         val live = "l:" + fr.key.removePrefix("t:")
         // Recheck 21 slice 2: the live card may not be composed (or registered as a stop) yet when the prompt closes, so go to

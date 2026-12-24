@@ -48,7 +48,12 @@ internal fun Modifier.safeInitialFocus(state: SafeInitialFocusState, onActivate:
         .onFocusChanged { state.landed = it.isFocused || it.hasFocus }
         .then(
             if (!touch && state.pressed == null) Modifier else Modifier
-                .onFocusChanged { state.wrapperFocused = it.isFocused || it.hasFocus }
+                .onFocusChanged {
+                    state.wrapperFocused = it.isFocused || it.hasFocus
+                    // Grace #550 N3: the wrapper itself lost focus (Tab while an activation key is held moves it on to the
+                    // button): forget the press, so the wrapper leaves and the button keeps focus instead of nothing having it.
+                    if (!it.isFocused) state.pressed = null
+                }
                 .onKeyEvent { e ->
                     val activate = e.key == Key.Enter || e.key == Key.NumPadEnter || e.key == Key.DirectionCenter || e.key == Key.Spacebar
                     if (activate && (state.wrapperFocused || state.pressed == e.key)) {
@@ -66,8 +71,8 @@ internal fun Modifier.safeInitialFocus(state: SafeInitialFocusState, onActivate:
         )
 }
 
-/** Test hook (G9): counts every initial-focus `requestFocus()` call. */
-internal var safeInitialFocusRequests = 0
+/** Test hook (G9): called once per initial-focus `requestFocus()` call, when a test sets it. */
+internal var safeInitialFocusRequested: (() -> Unit)? = null
 
 class SafeInitialFocusState {
     val requester = FocusRequester()
@@ -97,7 +102,7 @@ internal fun SafeInitialFocusEffect(state: SafeInitialFocusState) {
         state.landed = false
         repeat(60) {
             withFrameNanos { }
-            safeInitialFocusRequests++
+            safeInitialFocusRequested?.invoke()
             // G9 (Grace #549): `landed` can be missed, because focus often lands before this effect starts and the effect
             // then resets `landed`, and no focus change follows. A request that succeeds means focus is on the safe button.
             val ok = runCatching { state.requester.requestFocus() }.getOrDefault(false)

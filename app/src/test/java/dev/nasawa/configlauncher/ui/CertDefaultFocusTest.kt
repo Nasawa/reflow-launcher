@@ -33,6 +33,9 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w360dp-h740dp-xhdpi")
 class CertDefaultFocusTest {
     @get:Rule val rule = createComposeRule()
+    private var safeFocusRequests = 0
+
+    @org.junit.After fun clearRequestHook() { safeInitialFocusRequested = null }
     private val fp1 = "A1B2C3D4".repeat(8)
     private val fp2 = "11223344".repeat(8)
     private val origin = "https://ha.example.com:8123"
@@ -266,30 +269,54 @@ class CertDefaultFocusTest {
     }
 
     @Test fun retryLoopStopsOnceFocusHasLanded() {
-        safeInitialFocusRequests = 0
+        safeInitialFocusRequested = { safeFocusRequests++ }
         showForget()
         stepFrames(3)
         assertEquals(listOf("Cancel"), focusedTexts())
-        val landed = safeInitialFocusRequests
+        val landed = safeFocusRequests
         stepFrames(80)
-        assertEquals("no further focus requests after landing", landed, safeInitialFocusRequests)
+        assertEquals("no further focus requests after landing", landed, safeFocusRequests)
         // The loop stops at the first successful request, so only a handful of requests happen in all.
         assertTrue("only a few requests in all, got $landed", landed <= 5)
     }
 
     @Test fun retryLoopStopsOnceFocusHasLandedEvenAfterMovingOn() {
-        safeInitialFocusRequests = 0
+        safeInitialFocusRequested = { safeFocusRequests++ }
         showForget()
         leaveTouchMode()
         assertEquals(listOf("Cancel"), focusedTexts())
-        val landed = safeInitialFocusRequests
+        val landed = safeFocusRequests
         // Move focus to Forget by keyboard while the retries (up to 60 frames) could still be running.
         dispatchKey(android.view.KeyEvent.KEYCODE_TAB)
         assertEquals(listOf("Forget"), focusedTexts())
         stepFrames(80)
         assertEquals("focus is not pulled back to Cancel", listOf("Forget"), focusedTexts())
-        assertEquals("no further focus requests after landing", landed, safeInitialFocusRequests)
+        assertEquals("no further focus requests after landing", landed, safeFocusRequests)
         // The loop stops at the first successful request, so only a handful of requests happen in all.
         assertTrue("only a few requests in all, got $landed", landed <= 5)
+    }
+
+    @Test fun tabAfterTheFirstEnterIsReleasedMovesFromCancelToForget() {
+        // Grace #550 N2 (X4): once the first Enter after touch is released, the press is forgotten and the wrapper leaves,
+        // so focus is on Cancel itself and Tab moves on to Forget.
+        showForget()
+        pressAcrossTouchExit(android.view.KeyEvent.KEYCODE_ENTER)
+        assertEquals(listOf(0, 1), listOf(forgotten, cancelled))
+        assertEquals(listOf("Cancel"), focusedTexts())
+        dispatchKey(android.view.KeyEvent.KEYCODE_TAB)
+        assertEquals("Tab moves focus from Cancel to Forget", listOf("Forget"), focusedTexts())
+    }
+
+    @Test fun tabWhileTheFirstEnterIsHeldLeavesFocusOnAButton() {
+        // Grace #550 N3: Tab while Enter is still held moves focus off the wrapper; the held press is forgotten, so the
+        // wrapper leaves and focus stays on a button instead of being lost with the wrapper.
+        showSheet(CertPinPrompts.Mode.FirstPin)
+        sendKey(android.view.KeyEvent.KEYCODE_ENTER, down = true)
+        leaveTouchMode()
+        dispatchKey(android.view.KeyEvent.KEYCODE_TAB)
+        val during = focusedTexts()
+        sendKey(android.view.KeyEvent.KEYCODE_ENTER, down = false)
+        assertTrue("something stays focused after Tab while Enter is held, got $during", during.isNotEmpty())
+        assertTrue("something stays focused after Enter is released, got ${focusedTexts()}", focusedTexts().isNotEmpty())
     }
 }
