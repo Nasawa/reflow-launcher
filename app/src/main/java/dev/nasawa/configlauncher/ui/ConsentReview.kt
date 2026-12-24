@@ -352,6 +352,48 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
     }
     val rows = secrets?.takeIf { it.enabled }
     val dialogView = remember { arrayOfNulls<android.view.View>(1) }
+    val certBlock: @Composable (String) -> Unit = { certOrigin ->
+                // #371 TOFU M4 (§8.3, §8.5): waiting state + reopen button, and pinned fingerprint block + Forget certificate.
+                val certWait = certOrigin?.let { d.certWaits[it] }
+                val certPin = certOrigin?.let { d.certPins[it] }
+                if (certOrigin != null && certWait != null) {
+                    val shown = SecretEntry.displayOrigin(certOrigin)
+                    val statusRes = when (certWait) {
+                        dev.nasawa.configlauncher.fetch.CertWaits.Why.NeedsPin -> R.string.cert_needs_pin_status
+                        dev.nasawa.configlauncher.fetch.CertWaits.Why.CertChanged -> R.string.cert_paused_status
+                    }
+                    val btnRes = when (certWait) {
+                        dev.nasawa.configlauncher.fetch.CertWaits.Why.NeedsPin -> R.string.cert_trust_review
+                        dev.nasawa.configlauncher.fetch.CertWaits.Why.CertChanged -> R.string.cert_changed_review
+                    }
+                    val btnA11y = when (certWait) {
+                        dev.nasawa.configlauncher.fetch.CertWaits.Why.NeedsPin -> stringResource(R.string.cert_trust_review_a11y, shown)
+                        dev.nasawa.configlauncher.fetch.CertWaits.Why.CertChanged -> stringResource(R.string.cert_changed_review_a11y, shown)
+                    }
+                    Text(stringResource(statusRes), style = MaterialTheme.typography.bodySmall, color = secondary(), modifier = Modifier.padding(start = 10.dp))
+                    TextButton({ onReviewCert(certOrigin) }, Modifier.padding(start = 4.dp).clearAndSetSemantics {
+                        contentDescription = btnA11y; role = Role.Button; onClick { onReviewCert(certOrigin); true }
+                    }) { Text(stringResource(btnRes)) }
+                }
+                if (certOrigin != null && certPin != null) {
+                    val shown = SecretEntry.displayOrigin(certOrigin)
+                    val copyFn: (String) -> Unit = onCopyCert ?: { text ->
+                        ctx.getSystemService(android.content.ClipboardManager::class.java)
+                            ?.setPrimaryClip(android.content.ClipData.newPlainText("SHA-256", text))
+                    }
+                    Column(Modifier.padding(start = 10.dp, top = 4.dp, bottom = 4.dp)) {
+                        FingerprintBlock(
+                            label = stringResource(R.string.pin_sha_label),
+                            sha256 = certPin,
+                            onCopy = copyFn,
+                        )
+                        val forgetA11y = stringResource(R.string.cert_forget_a11y, shown)
+                        TextButton({ forgettingCert = certOrigin }, Modifier.clearAndSetSemantics {
+                            contentDescription = forgetA11y; role = Role.Button; onClick { forgettingCert = certOrigin; true }
+                        }) { Text(stringResource(R.string.cert_forget), color = MaterialTheme.colorScheme.error) }
+                    }
+                }
+    }
     FullScreen(title, onDismiss, snack = {
         snack?.let { ConsentSnackbar(it, onUndo) } ?: notice?.let { NoticeSnack(it) }
     }, dialogViewSink = dialogView) {
@@ -378,6 +420,9 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
                     onEnter = { entering = rows.request(key.first, key.second, title) },
                     onSend = { rows.askHttp(title, key.first, key.second) },
                     onForget = { askForget(key) })
+                // Recheck 21 slice 6: after `Forget approval` the origin is no longer under "Approved on this phone"; keep its
+                // waiting state and pinned block (Copy, Forget certificate) here, under the origin the card still declares.
+                if (d.approved.isEmpty()) l.origins.filter { it.startsWith("https://") }.forEach { certBlock(it) }
             }
         }
 
@@ -411,47 +456,7 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
                     // A secret the file no longer declares keeps its row while its value is stored, so it can still be forgotten.
                     if (rows != null && notUsed && key != null && (d.secrets[key] ?: SecretStates.State.Missing) != SecretStates.State.Missing)
                         ForgetSecretButton(key.first, key.second) { askForget(key) }
-                    // #371 TOFU M4 (§8.3, §8.5): waiting state + reopen button, and pinned fingerprint block + Forget certificate.
-                    val certOrigin = if (l.kind == Line.Kind.Net) l.arg?.takeIf { it.startsWith("https://") } else null
-                    val certWait = certOrigin?.let { d.certWaits[it] }
-                    val certPin = certOrigin?.let { d.certPins[it] }
-                    if (certOrigin != null && certWait != null) {
-                        val shown = SecretEntry.displayOrigin(certOrigin)
-                        val statusRes = when (certWait) {
-                            dev.nasawa.configlauncher.fetch.CertWaits.Why.NeedsPin -> R.string.cert_needs_pin_status
-                            dev.nasawa.configlauncher.fetch.CertWaits.Why.CertChanged -> R.string.cert_paused_status
-                        }
-                        val btnRes = when (certWait) {
-                            dev.nasawa.configlauncher.fetch.CertWaits.Why.NeedsPin -> R.string.cert_trust_review
-                            dev.nasawa.configlauncher.fetch.CertWaits.Why.CertChanged -> R.string.cert_changed_review
-                        }
-                        val btnA11y = when (certWait) {
-                            dev.nasawa.configlauncher.fetch.CertWaits.Why.NeedsPin -> stringResource(R.string.cert_trust_review_a11y, shown)
-                            dev.nasawa.configlauncher.fetch.CertWaits.Why.CertChanged -> stringResource(R.string.cert_changed_review_a11y, shown)
-                        }
-                        Text(stringResource(statusRes), style = MaterialTheme.typography.bodySmall, color = secondary(), modifier = Modifier.padding(start = 10.dp))
-                        TextButton({ onReviewCert(certOrigin) }, Modifier.padding(start = 4.dp).clearAndSetSemantics {
-                            contentDescription = btnA11y; role = Role.Button; onClick { onReviewCert(certOrigin); true }
-                        }) { Text(stringResource(btnRes)) }
-                    }
-                    if (certOrigin != null && certPin != null) {
-                        val shown = SecretEntry.displayOrigin(certOrigin)
-                        val copyFn: (String) -> Unit = onCopyCert ?: { text ->
-                            ctx.getSystemService(android.content.ClipboardManager::class.java)
-                                ?.setPrimaryClip(android.content.ClipData.newPlainText("SHA-256", text))
-                        }
-                        Column(Modifier.padding(start = 10.dp, top = 4.dp, bottom = 4.dp)) {
-                            FingerprintBlock(
-                                label = stringResource(R.string.pin_sha_label),
-                                sha256 = certPin,
-                                onCopy = copyFn,
-                            )
-                            val forgetA11y = stringResource(R.string.cert_forget_a11y, shown)
-                            TextButton({ forgettingCert = certOrigin }, Modifier.clearAndSetSemantics {
-                                contentDescription = forgetA11y; role = Role.Button; onClick { forgettingCert = certOrigin; true }
-                            }) { Text(stringResource(R.string.cert_forget), color = MaterialTheme.colorScheme.error) }
-                        }
-                    }
+                    if (l.kind == Line.Kind.Net) l.origins.filter { it.startsWith("https://") }.forEach { certBlock(it) }
                 }
             }
         }

@@ -363,4 +363,34 @@ class HomeStackKeyboardTalkBackR21Test {
         assertTrue("AppA had focus before the pill tap: before=" + before, before == "AppA" || focusedBefore == appA)
         assertTrue("focus stayed on AppA, now " + focused() + " ids " + focusedIds, focused() == "AppA" || appA in focusedIds)
     }
+
+    /** Grace #553 note 1: pill tap while TalkBack focus is on a card member parks TalkBack focus on the stack. */
+    @Test fun pillTapWithTalkBackFocusOnCardMemberParksTalkBackFocusOnTheStack() {
+        host()
+        compose.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+        setA11yFocus { it.startsWith("Stack Card, widget stack, 2 of 2") }
+        compose.onNodeWithContentDescription("Next widget, 2 of 2", useUnmergedTree = true).performTouchInput { down(center); up() }
+        compose.waitForIdle()
+        compose.waitForIdle()
+        assertEquals(2, announced.size)
+        val f = a11yFocused()
+        assertNotNull("TalkBack focus was lost after the pill tap", f)
+        assertTrue("TalkBack focus stayed on the stack, was " + label(f!!), label(f) == "Widget stack, 1 of 2")
+    }
+
+    /** Grace #553 note 1: an arrow-key switch while TalkBack focus is on a card member parks TalkBack focus on the stack. */
+    @Test fun arrowSwitchWithTalkBackFocusOnCardMemberParksTalkBackFocusOnTheStack() {
+        host()
+        compose.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+        focusContainer()
+        setA11yFocus { it.startsWith("Stack Card, widget stack, 2 of 2") }
+        key(Key.DirectionRight)
+        compose.waitForIdle()
+        val f = a11yFocused()
+        assertNotNull("TalkBack focus was lost after the arrow switch", f)
+        assertTrue("TalkBack focus stayed on the stack, was " + label(f!!), label(f).startsWith("Widget stack, "))
+    }
+
 }

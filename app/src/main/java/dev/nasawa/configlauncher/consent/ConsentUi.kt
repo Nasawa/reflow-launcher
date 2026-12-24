@@ -283,7 +283,9 @@ object ConsentUi {
         }
         val approved = ceiling.sorted().mapNotNull { r -> line(st.id, r)?.let { it to (r !in st.lines) } }.sortedBy { tier(it.first.kind) }
         val secrets = (st.lines + ceiling).mapNotNull(Consent::secretOf).distinct().associateWith { (n, o) -> secretState(n, o) }
-        val httpsOrigins = ceiling.asSequence().filter { it.startsWith(Consent.NET) }.map { it.removePrefix(Consent.NET) }.filter { it.startsWith("https://") }.distinct().toList()
+        // Recheck 21 slice 6: pins are per origin and outlive `Forget approval` (which clears the ceiling), so the pinned
+        // block is also looked up for the `https://` origins the card still declares.
+        val httpsOrigins = (ceiling.asSequence() + st.lines.asSequence()).filter { it.startsWith(Consent.NET) }.map { it.removePrefix(Consent.NET) }.filter { it.startsWith("https://") }.distinct().toList()
         val certWaits = httpsOrigins.mapNotNull { o -> certWait(o)?.let { o to it } }.toMap()
         val certPins = httpsOrigins.mapNotNull { o -> certPin(o)?.let { o to it } }.toMap()
         return Detail(st.id, st.title, card.str("author")?.takeIf { it.isNotBlank() }, where(c, card), e?.changed ?: e?.seen, st.state,

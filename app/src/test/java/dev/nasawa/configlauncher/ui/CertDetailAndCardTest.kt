@@ -227,6 +227,49 @@ class CertDetailAndCardTest {
         assertEquals("pins are shared per origin across widgets and untouched by Forget approval", fp1, pins.pin(origin))
     }
 
+    /** Recheck 21 slice 6: after `Forget approval` the pinned block (Copy, Forget certificate) stays under its origin. */
+    @Test fun pinnedBlockStaysUnderItsOriginAfterForgetApproval() {
+        val c = cfg()
+        val consent = allowedConsent(c)
+        val pins = CertPins(tmp.newFolder(), clock = { 10L })
+        val waits = CertWaits()
+        val actions = CertPinActions(pins, waits) {}
+        pins.trust(origin, fp1)
+        var version by mutableStateOf(0)
+        val copied = mutableListOf<String>()
+        rule.setContent {
+            MaterialTheme {
+                val pv by actions.version.collectAsState()
+                val d = version.let { ConsentUi.detail(
+                    c, consent.report(c).single(), consent.entry("w-1"),
+                    featureLevel = Elements.FL_FETCH,
+                    certWait = { o -> waits.seen(o)?.why },
+                    certPin = { o -> pv.let { pins.pin(o) } },
+                )!! }
+                DetailScreen(
+                    d, { it }, onTurnOff = { null }, onAllow = {}, onForget = { consent.forget("w-1"); version++ },
+                    onRemoveSite = { null }, onDismiss = {},
+                    snack = null, onSnack = {}, onUndo = {},
+                    onForgetCert = { o -> actions.forget(o) },
+                    onCopyCert = { copied += it },
+                )
+            }
+        }
+        rule.waitForIdle()
+        val sha = "SHA-256: ${CertFingerprint.spoken(fp1)!!}"
+        rule.onNodeWithContentDescription(sha).assertExists()
+        rule.onNodeWithContentDescription("Forget approval for Example Co. Can't be undone.").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Forget").performClick()
+        rule.waitForIdle()
+        assertEquals(fp1, pins.pin(origin))
+        assertTrue("the approval is forgotten", ConsentUi.detail(c, consent.report(c).single(), consent.entry("w-1"), featureLevel = Elements.FL_FETCH)!!.approved.isEmpty())
+        rule.onNodeWithContentDescription(sha).assertExists()
+        rule.onNodeWithText("Copy fingerprint").performClick()
+        assertEquals(listOf(CertFingerprint.display(fp1)!!), copied)
+        rule.onNodeWithContentDescription("Forget certificate for https://ha.example.com:8123. Can't be undone.").assertExists()
+    }
+
     private fun cardSpec(w: Int, h: Int): CardSpec.Spec {
         val raw = """{"id":"w-1","type":"card","requires":7,"page":"home","x":0,"y":0,"w":$w,"h":$h,"title":"Example Co",
             "layouts":{"1x1":[{"type":"text","text":"42"}]}}"""

@@ -1,4 +1,6 @@
 package dev.nasawa.configlauncher.ui
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
@@ -164,6 +166,7 @@ internal fun WidgetStackCell(
     val containerHolder = tab?.holder(stackKeyEarly)
     // Recheck 21 slice 5: the hosted member's view, to see whether focus (keyboard or TalkBack) is inside it.
     var memberHost by remember(stack.id) { mutableStateOf<android.view.View?>(null) }
+    var stackCoords by remember(stack.id) { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
 
     fun insideView(v: android.view.View?, x: android.view.View?): Boolean {
         if (v == null || x == null) return false
@@ -209,9 +212,12 @@ internal fun WidgetStackCell(
             val l = stackBounds.left + loc[0]; val t = stackBounds.top + loc[1]
             return b.centerX() >= l && b.centerX() <= l + stackBounds.width && b.centerY() >= t && b.centerY() <= t + stackBounds.height
         }
-        // No holder (tests without a HomeTab): fall back to the label the member node carries.
-        val d = (focused.contentDescription ?: focused.text)?.toString().orEmpty()
-        return "widget stack" in d || d.startsWith("Widget stack")
+        // Recheck 21 slice 6 (Grace #553 note 3): no holder (tests without a HomeTab): use this stack's own laid-out bounds,
+        // which are locale-independent and specific to this stack (the old fallback matched the English "widget stack").
+        val cb = stackCoords?.takeIf { it.isAttached }?.boundsInWindow() ?: return false
+        if (cb.isEmpty) return false
+        val l = cb.left + loc[0]; val t = cb.top + loc[1]
+        return b.centerX() >= l && b.centerX() <= l + cb.width && b.centerY() >= t && b.centerY() <= t + cb.height
     }
 
     fun switchMember(delta: Int, parkFocus: Boolean, fromA11yAction: Boolean = false) {
@@ -276,6 +282,7 @@ internal fun WidgetStackCell(
         modifier = Modifier
             .offset(baseXDp + cellWDp * p.x, baseYDp + cellHDp * p.y)
             .size(slotW, slotH)
+            .onGloballyPositioned { stackCoords = it }
             .focusRequester(containerFocus)
             .onFocusChanged {
                 containerFocused = it.isFocused

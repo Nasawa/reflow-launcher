@@ -545,8 +545,8 @@ fun HomeScreen(vm: HomeViewModel) {
      */
     var sheetRemovePending by remember { mutableStateOf(false) }
     /** [key]: the stop to move focus away from when Remove came from a custom action on it (a sheet's own close restores focus). */
-    fun removeElement(id: String, key: String? = null, fromSheet: Boolean = false) {
-        val name = elementName(id)
+    fun removeElement(id: String, key: String? = null, fromSheet: Boolean = false, nameOverride: String? = null) {
+        val name = nameOverride ?: elementName(id)
         val back = key?.takeIf { homeTab.has(it) }?.let { homeTab.focusReturnFor(it).removing() }
         if (fromSheet) sheetRemovePending = true
         // #478: a hosted widget's own views must not hold focus when the write removes it (see HomeTab.releaseHostFocus).
@@ -1375,7 +1375,11 @@ fun HomeScreen(vm: HomeViewModel) {
                         WidgetStackUi.StackSheetAction.EDIT_LAYOUT -> editing = true
                         WidgetStackUi.StackSheetAction.RESIZE -> resizeFromSheet(s.id, sheetAssisted)
                         WidgetStackUi.StackSheetAction.MOVE_TO -> moveElement(s.id)
-                        WidgetStackUi.StackSheetAction.REMOVE_STACK -> { sheetRemovePending = focusReturn != null; removeElement(s.id, fromSheet = true) }
+                        WidgetStackUi.StackSheetAction.REMOVE_STACK -> {
+                            sheetRemovePending = focusReturn != null
+                            // Recheck 21 slice 6: name the removed stack as the sheet header does (active member's title, else the stack id).
+                            removeElement(s.id, fromSheet = true, nameOverride = WidgetStackUi.activeLabel(s.active, s.id))
+                        }
                     }
                 },
             )
