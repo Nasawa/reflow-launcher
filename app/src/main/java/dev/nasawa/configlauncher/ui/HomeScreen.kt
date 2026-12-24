@@ -1709,6 +1709,9 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
             hosted.forEach { add(gridTraversalIndex(it.placement.x, it.placement.y, grid.columns) to "h:" + it.id) }
             stacks.forEach { s ->
                 add(gridTraversalIndex(s.placement.x, s.placement.y, grid.columns) to "s:" + s.id)
+                // Recheck 21 slice 5 (§7.4): a bound hosted member's own controls follow the stack container in the Tab chain.
+                (s.active as? WidgetStackUi.ActiveMember.Hosted)?.tile?.takeIf { it.state == dev.nasawa.configlauncher.hosted.HostedWidgets.State.BOUND && it.appWidgetId != null }
+                    ?.let { add(gridTraversalIndex(s.placement.x, s.placement.y, grid.columns) to "h:" + it.id) }
             }
         }.sortedBy { it.first }.map { it.second }
     }

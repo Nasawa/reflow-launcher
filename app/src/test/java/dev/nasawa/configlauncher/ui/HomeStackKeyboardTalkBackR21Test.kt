@@ -1,0 +1,247 @@
+
+package dev.nasawa.configlauncher.ui
+
+import android.view.View
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityEvent
+import android.widget.Button
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.nasawa.configlauncher.MainActivity
+import dev.nasawa.configlauncher.hosted.LongPressHostView
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+/**
+ * Recheck 21 slice 5: widget stack keyboard and TalkBack (widget-stacks.md §6, §7.3, §7.4, §7.5).
+ * Page 1 ("usage") holds the seed card (2,0), a folder at (0,0), AppA and AppB at y=1, and a stack at (0,3) whose first
+ * member is a bound hosted widget (m-host) and second a card (m-card), or a second bound widget in TwoHosted tests.
+ */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xhdpi")
+class HomeStackKeyboardTalkBackR21Test {
+    private val compose = createAndroidComposeRule<MainActivity>()
+    private val seed = HomeScreenSeed.rule(
+        pageItems = listOf(
+            HomeScreenSeed.folder("f-folder", "Folder", 0, 0),
+            HomeScreenSeed.app("a-a", "AppA", 0, 1),
+            HomeScreenSeed.app("a-b", "AppB", 1, 1),
+        ),
+        hostedProvider = true, boundWidget = "m-host" to 7, moreBound = listOf("m-host2" to 8),
+        extraElementsFor = { name ->
+            val second = if ("TwoHosted" in name)
+                """{"id":"m-host2","type":"appWidget","content":{"provider":{"package":"com.example.gallery","class":".GalleryWidget"}}}"""
+            else """{"id":"m-card","type":"card","requires":6,"title":"Stack Card","layouts":{"4x2":[{"type":"text","text":"Card body"}]}}"""
+            listOf(Json.parseToJsonElement(
+                """{"id":"stack-1","type":"widgetStack","requires":8,"page":"usage","x":0,"y":3,"w":4,"h":2,"members":[
+                  {"id":"m-host","type":"appWidget","content":{"provider":{"package":"com.example.gallery","class":".GalleryWidget"}}},
+                  $second]}""") as JsonObject)
+        },
+    )
+    @get:Rule val chain: RuleChain = RuleChain.outerRule(seed).around(compose)
+
+    private val announced = mutableListOf<String>()
+    @Before fun hook() { stackSwitchAnnounced = { announced += it } }
+    @After fun unhook() { stackSwitchAnnounced = null }
+
+    private fun said(n: SemanticsNode): String =
+        (n.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" ")
+            ?: n.config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }).orEmpty()
+
+    private fun hosts(): List<LongPressHostView> {
+        val out = ArrayList<LongPressHostView>()
+        fun find(v: View) { if (v is LongPressHostView) out += v; if (v is ViewGroup) for (i in 0 until v.childCount) find(v.getChildAt(i)) }
+        find(compose.activity.window.decorView)
+        return out
+    }
+
+    private fun focused(): String {
+        for (h in hosts()) {
+            val f = h.findFocus()
+            if (f is Button) return f.text.toString()
+            if (f != null && f === h) return "HOST"
+        }
+        return compose.onAllNodes(isFocused(), useUnmergedTree = true).fetchSemanticsNodes().joinToString("|") { n ->
+            said(n).ifEmpty { "{" + n.id + " " + n.boundsInRoot.let { b -> b.left.toInt().toString() + "," + b.top.toInt().toString() + " " + b.width.toInt() + "x" + b.height.toInt() } + "}" }
+        }
+    }
+
+    private fun addControls(h: LongPressHostView) {
+        for (t in listOf("B1", "B2", "B3")) h.addView(Button(compose.activity).apply { text = t; isFocusable = true })
+        compose.waitForIdle()
+    }
+
+    private fun host(): LongPressHostView {
+        compose.waitForIdle()
+        val h = hosts().firstOrNull()
+        assertNotNull("the hosted member is bound and on screen", h)
+        return h!!
+    }
+
+    private fun key(k: Key, shift: Boolean = false) {
+        compose.onAllNodes(isRoot()).onFirst().performKeyInput {
+            if (shift) keyDown(Key.ShiftLeft)
+            pressKey(k)
+            if (shift) keyUp(Key.ShiftLeft)
+        }
+        compose.waitForIdle()
+    }
+
+    private fun tabTo(want: (String) -> Boolean, label: String) {
+        var n = 0
+        while (!want(focused())) { assertTrue("Tab never reached " + label + " (last " + focused() + ")", n++ < 25); key(Key.Tab) }
+    }
+
+    private fun stackNode() = compose.onNode(hasContentDescription("widget stack", substring = true), useUnmergedTree = true)
+
+    private fun dump() = compose.onAllNodes(SemanticsMatcher("all") { true }, useUnmergedTree = true).fetchSemanticsNodes().map { said(it) }.filter { it.isNotEmpty() }
+
+    private fun sheetOpen() = compose.onAllNodes(hasText("Remove stack"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    private fun stackDescriptions() = compose.onAllNodes(hasContentDescription("widget stack", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
+
+    /** 1: the active member's TalkBack node carries the stack description. */
+    @Test fun activeHostedMemberNodeCarriesTheStackDescription() {
+        val h = host()
+        val info = h.createAccessibilityNodeInfo()
+        val d = info.contentDescription?.toString().orEmpty()
+        assertTrue("m-host node: " + d + "; " + dump(), d.contains("widget stack, 1 of 2"))
+        // The view's description isn't a Compose semantics node, and the container no longer repeats it.
+        assertEquals(dump().toString(), 0, stackDescriptions().size)
+    }
+
+    @Test fun activeCardMemberNodeCarriesTheStackDescription() {
+        host()
+        compose.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+        val nodes = stackDescriptions()
+        assertEquals(dump().toString(), 1, nodes.size)
+        assertTrue(said(nodes[0]), said(nodes[0]).contains("widget stack, 2 of 2"))
+        assertTrue(said(nodes[0]), said(nodes[0]).startsWith("Stack Card"))
+    }
+
+    /** 2: the switch announcement is spoken through the view (TYPE_ANNOUNCEMENT). */
+    @Test fun switchAnnouncementIsSpokenThroughTheHostView() {
+        host()
+        compose.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("Stack Card, 2 of 2"), announced)
+        // The hook sits right after the view's announceForAccessibility call, so it records what was spoken.
+        assertTrue("no live-region node carries the announcement", compose.onAllNodesWithContentDescription("Stack Card, 2 of 2", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+    }
+
+    /** 3: TalkBack Next widget while focus is inside a hosted member parks focus on the stack, never on a folder label. */
+    @Test fun twoHostedSwitchFromInsideMemberParksFocusOnTheStack() {
+        val h = host()
+        addControls(h)
+        compose.runOnUiThread { h.getChildAt(0).requestFocus() }
+        compose.waitForIdle()
+        assertEquals("B1", focused())
+        val info = h.createAccessibilityNodeInfo()
+        val next = info.actionList.first { it.label?.toString() == "Next widget" }
+        compose.runOnUiThread { h.performAccessibilityAction(next.id, null) }
+        compose.waitForIdle()
+        compose.waitForIdle()
+        val f = focused()
+        println("AFTER NEXT " + f + " hosts=" + hosts().size)
+        assertTrue("focus stayed on the stack after Next widget, was " + f + "; nodes " + dump(), f.contains("widget stack") || f == "HOST" || f.endsWith("790x588}"))
+    }
+
+    /** 4: Tab reaches a hosted member's own controls after the stack container. */
+    @Test fun tabReachesTheHostedMembersControls() {
+        addControls(host())
+        val seen = mutableListOf(focused())
+        repeat(16) { key(Key.Tab); seen += focused() }
+        println("SEQ " + seen)
+        assertTrue("Tab reached B1..B3: " + seen, seen.containsAll(listOf("B1", "B2", "B3")))
+        val i = seen.indexOf("B1")
+        assertEquals(seen.toString(), listOf("B1", "B2", "B3"), seen.subList(i, i + 3))
+    }
+
+    /** 5: tapping the pill while focus is inside the stack keeps focus on the stack. */
+    @Test fun pillTapKeepsFocusOnTheStack() {
+        val h = host()
+        addControls(h)
+        compose.runOnUiThread { h.getChildAt(1).requestFocus() }
+        compose.waitForIdle()
+        assertEquals("B2", focused())
+        compose.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+        val f = focused()
+        assertTrue("focus stayed on the stack after the pill tap, was " + f + "; " + dump(), f.contains("widget stack") || f == "HOST" || f.endsWith("790x588}"))
+    }
+
+    /** The stack container is the unlabelled 790x588 stop just before the member's controls (see the Tab sequence). */
+    private fun focusContainer() = tabTo({ focused().endsWith("790x588}") }, "the stack container")
+
+    /** 6: Menu and held Enter on the stack container open the stack sheet; Shift+F10 does not. */
+    @Test fun menuOnTheStackContainerOpensTheStackSheet() {
+        host()
+        focusContainer()
+        key(Key.Menu)
+        assertTrue("Menu opened the stack sheet: " + dump(), sheetOpen())
+    }
+
+    @Test fun heldEnterOnTheStackContainerOpensTheStackSheet() {
+        host()
+        focusContainer()
+        val v = compose.activity.window.decorView
+        fun send(action: Int, repeat: Int, t: Long) = compose.runOnUiThread { v.dispatchKeyEvent(android.view.KeyEvent(0L, t, action, android.view.KeyEvent.KEYCODE_ENTER, repeat)) }
+        send(android.view.KeyEvent.ACTION_DOWN, 0, 500L)
+        send(android.view.KeyEvent.ACTION_DOWN, 1, 550L)
+        send(android.view.KeyEvent.ACTION_UP, 0, 900L)
+        compose.waitForIdle()
+        assertTrue("held Enter opened the stack sheet: " + dump(), sheetOpen())
+    }
+
+    @Test fun shiftF10OnTheStackContainerDoesNotOpenTheStackSheet() {
+        host()
+        focusContainer()
+        compose.onAllNodes(isRoot()).onFirst().performKeyInput { keyDown(Key.ShiftLeft); pressKey(Key.F10); keyUp(Key.ShiftLeft) }
+        compose.waitForIdle()
+        assertFalse("Shift+F10 does not open the sheet: " + dump(), sheetOpen())
+    }
+
+    /** Preserved: Left from inside a member reaches the neighbouring item and doesn't switch the stack. */
+    @Test fun leftFromInsideTheMemberLeavesTheStackWithoutSwitching() {
+        val h = host()
+        addControls(h)
+        compose.runOnUiThread { h.getChildAt(0).requestFocus() }
+        compose.waitForIdle()
+        key(Key.DirectionLeft)
+        val f = focused()
+        assertTrue("Left from inside the member did not switch the stack", announced.isEmpty())
+        assertFalse("Left from inside the member moved focus out of the member's controls, was " + f, f == "B1")
+    }
+}
+

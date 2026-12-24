@@ -48,6 +48,9 @@ import androidx.compose.ui.unit.dp
 import dev.nasawa.configlauncher.R
 import dev.nasawa.configlauncher.hosted.HostedWidgets
 
+/** Recheck 21 slice 5: test hook (nullable lambda) that hears each stack switch announcement that was spoken. */
+internal var stackSwitchAnnounced: ((String) -> Unit)? = null
+
 private val StackPillBg = Color(0x99000000)
 private val StackDotActive = Color.White
 private val StackDotInactive = Color(0x66FFFFFF)
@@ -63,17 +66,24 @@ internal fun StackDotsPill(
     spanH: Int,
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Recheck 21 slice 5: called on the finger-down, before the click. */
+    onPress: () -> Unit = {},
 ) {
     val geom = WidgetStackUi.pillGeometry(count, spanH)
     if (!geom.visible) return
     val pillDesc = stringResource(R.string.stack_pill_a11y, activeIndex + 1, count)
+    val pillSource = remember { MutableInteractionSource() }
+    val press by rememberUpdatedState(onPress)
+    LaunchedEffect(pillSource) {
+        pillSource.interactions.collect { if (it is androidx.compose.foundation.interaction.PressInteraction.Press) press() }
+    }
     Box(
         modifier = modifier
             .padding(bottom = geom.bottomOffsetDp.dp)
             .size(geom.hitWidthDp.dp, geom.hitHeightDp.dp)
             .focusProperties { canFocus = false }
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = pillSource,
                 indication = null,
                 onClick = onNext,
             )
@@ -138,7 +148,44 @@ internal fun WidgetStackCell(
     var containerFocused by remember(stack.id) { mutableStateOf(false) }
     var hasFocus by remember(stack.id) { mutableStateOf(false) }
     var parkPending by remember(stack.id) { mutableStateOf(false) }
-    var switchAnnouncement by remember(stack.id) { mutableStateOf("") }
+    val stackKeyEarly = "s:" + stack.id
+    val longStack by rememberUpdatedState(onStackLong)
+    val latestStack by rememberUpdatedState(stack)
+    val menuKeys = remember(stack.id) { CenterKey(onTap = {}, onLong = { LongSource.fromKeyboard { longStack(latestStack) } }) }
+    // Recheck 21 slice 5: whether focus was in the stack when the pill was last pressed (a touch can clear focus before the click).
+    val focusAtPillPress = remember(stack.id) { booleanArrayOf(false) }
+    val announceView = androidx.compose.ui.platform.LocalView.current
+    val containerHolder = tab?.holder(stackKeyEarly)
+    // Recheck 21 slice 5: the hosted member's view, to see whether focus (keyboard or TalkBack) is inside it.
+    var memberHost by remember(stack.id) { mutableStateOf<android.view.View?>(null) }
+
+    fun insideView(v: android.view.View?, x: android.view.View?): Boolean {
+        if (v == null || x == null) return false
+        var p: android.view.View? = x
+        while (p != null) { if (p === v) return true; p = p.parent as? android.view.View }
+        return false
+    }
+
+    fun a11yInsideMember(): Boolean {
+        val host = memberHost ?: return false
+        fun walk(v: android.view.View): Boolean {
+            if (v.isAccessibilityFocused) return true
+            val g = v as? android.view.ViewGroup ?: return false
+            return (0 until g.childCount).any { walk(g.getChildAt(it)) }
+        }
+        return walk(host)
+    }
+
+    /** Recheck 21 slice 5 (§6): keyboard or TalkBack focus is on the stack or inside its active member. */
+    fun focusInStack(): Boolean = hasFocus || containerFocused ||
+        insideView(memberHost, memberHost?.findFocus()) || a11yInsideMember()
+
+    /** Park focus on the stack container before the active member leaves (keyboard, and TalkBack when it was inside). */
+    fun parkOnContainer(a11y: Boolean) {
+        parkPending = true
+        runCatching { containerFocus.requestFocus() }
+        if (a11y && containerHolder != null) runCatching { requestAccessibilityFocus(containerHolder) }
+    }
 
     fun switchMember(delta: Int, parkFocus: Boolean) {
         val nextId = WidgetStackUi.stepMemberId(shownIds, stack.active.id, delta) ?: return
@@ -146,12 +193,19 @@ internal fun WidgetStackCell(
         val nextIdx = shownIds.indexOf(nextId).coerceAtLeast(0)
         // #511 focus-parking discipline (§6): before the old member leaves composition, park focus on the stack container
         // so removing/replacing the active member never drops focus to a neighbouring widget or the page label.
-        if (parkFocus || hasFocus) {
-            (stack.active as? WidgetStackUi.ActiveMember.Hosted)?.let { h -> tab?.releaseHostFocus("h:" + h.tile.id) }
-            parkPending = true
-            runCatching { containerFocus.requestFocus() }
+        // Recheck 21 slice 5: focus inside a hosted member's own views (keyboard or TalkBack) counts too, and it is parked
+        // on the container BEFORE the member is released, so the release never hands focus to a neighbour or folder label.
+        val a11y = a11yInsideMember()
+        if (parkFocus || focusInStack()) parkOnContainer(a11y)
+        (stack.active as? WidgetStackUi.ActiveMember.Hosted)?.let { h ->
+            if (insideView(memberHost, memberHost?.findFocus())) tab?.releaseHostFocus("h:" + h.tile.id)
         }
-        switchAnnouncement = res.getString(R.string.stack_switched_a11y, memberLabel(nextId), nextIdx + 1, shownCount)
+        // Recheck 21 slice 5 (§7.3): the polite switch announcement is spoken through the host view. The old zero-size
+        // live region node never changed its content in a way TalkBack spoke on a device.
+        val said = res.getString(R.string.stack_switched_a11y, memberLabel(nextId), nextIdx + 1, shownCount)
+        @Suppress("DEPRECATION")
+        announceView.announceForAccessibility(said)
+        stackSwitchAnnounced?.invoke(said)
         onSelect(stack.id, nextId)
     }
 
@@ -185,7 +239,8 @@ internal fun WidgetStackCell(
 
     val slotW = cellWDp * p.w
     val slotH = cellHDp * p.h
-    val stackKey = "s:" + stack.id
+    val stackKey = stackKeyEarly
+    val memberHasNode = stack.active !is WidgetStackUi.ActiveMember.LiveCard || cards?.view(stack.active.id) != null
 
     Box(
         modifier = Modifier
@@ -197,7 +252,11 @@ internal fun WidgetStackCell(
                 hasFocus = it.hasFocus
             }
             .onKeyEvent { ev ->
-                if (!containerFocused || ev.type != KeyEventType.KeyDown || shownCount <= 1) return@onKeyEvent false
+                if (!containerFocused) return@onKeyEvent false
+                // Recheck 21 slice 5 (§7.5): Menu, and a held Enter / centre, on the stack container open the stack sheet,
+                // as on every other home item (CenterKey). Shift+F10 is left alone. A short Enter does nothing.
+                if (menuKeys.onKey(ev)) return@onKeyEvent true
+                if (ev.type != KeyEventType.KeyDown || shownCount <= 1) return@onKeyEvent false
                 when (ev.key) {
                     Key.DirectionLeft -> { switchMember(WidgetStackUi.keyStepDelta(isLeft = true, rtl = rtl), parkFocus = true); true }
                     Key.DirectionRight -> { switchMember(WidgetStackUi.keyStepDelta(isLeft = false, rtl = rtl), parkFocus = true); true }
@@ -210,20 +269,12 @@ internal fun WidgetStackCell(
             .semantics {
                 isTraversalGroup = true
                 traversalIndex = gridTraversalIndex(p.x, p.y, columns)
-                contentDescription = stackDesc
-                if (stackActions.isNotEmpty()) customActions = stackActions
+                // Recheck 21 slice 5 (§7.3): the active member's own node carries the stack description and actions. A live
+                // card member without a rendered view has no node of its own, so the container keeps them as a fallback.
+                if (!memberHasNode) contentDescription = stackDesc
+                if (!memberHasNode && stackActions.isNotEmpty()) customActions = stackActions
             },
     ) {
-        // Polite switch announcement node (§7.3: "%1$s, %2$d of %3$d" on switch only).
-        if (switchAnnouncement.isNotEmpty()) {
-            Box(
-                Modifier.size(0.dp).semantics {
-                    liveRegion = LiveRegionMode.Polite
-                    contentDescription = switchAnnouncement
-                }
-            )
-        }
-
         // §7.7: 150 ms crossfade (0 ms when reduced motion is on). Read currentActiveId via State so Crossfade's
         // cached outgoing frame recomposes immediately with canFocus = false and hideFromAccessibility().
         val currentActiveId = rememberUpdatedState(stack.active.id)
@@ -234,6 +285,12 @@ internal fun WidgetStackCell(
             modifier = Modifier.fillMaxSize(),
         ) { target ->
             val isCurrent = target.id == currentActiveId.value
+            // Recheck 21 slice 5: each frame describes its own member (the outgoing one keeps its label during the crossfade).
+            val frameDesc = if (isCurrent) stackDesc else {
+                val idx = shownIds.indexOf(target.id).coerceAtLeast(0)
+                val cue = if ((target as? WidgetStackUi.ActiveMember.Hosted)?.tile?.range != null) sizeCueA11y else null
+                stringResource(R.string.stack_a11y, WidgetStackUi.activeLabel(target, stack.id), idx + 1, shownCount) + (cue ?: "")
+            }
             val frameMod = if (isCurrent) Modifier.fillMaxSize()
             else Modifier.fillMaxSize().focusProperties { canFocus = false }.semantics { hideFromAccessibility() }
             Box(frameMod, contentAlignment = Alignment.Center) {
@@ -252,12 +309,13 @@ internal fun WidgetStackCell(
                                 onTap = onHostedTap(t),
                                 modifier = Modifier.size(hostW.dp, hostH.dp),
                                 actions = stackActions,
+                                stackA11y = frameDesc,
                                 entry = if (isCurrent) Modifier.hostedEntry(stops, hostKey) else Modifier,
                                 before = if (isCurrent) Modifier.hostedEdge(stops, hostKey, forward = false) else Modifier,
                                 after = if (isCurrent) Modifier.hostedEdge(stops, hostKey, forward = true) else Modifier,
                                 onTabFocusable = { if (isCurrent) stops?.setCanFocus(hostKey, it) },
                                 onPage = onPage && isCurrent,
-                                onHostView = { v -> if (isCurrent) tab?.setHostView(hostKey, v) },
+                                onHostView = { v -> if (isCurrent) { tab?.setHostView(hostKey, v); memberHost = v } },
                             )
                         }
                     }
@@ -269,6 +327,7 @@ internal fun WidgetStackCell(
                             modifier = Modifier.size(hostW.dp, hostH.dp),
                             onLongPress = { onStackLong(stack) },
                             actions = stackActions,
+                            stackA11y = frameDesc,
                         )
                     }
                     is WidgetStackUi.ActiveMember.LiveCard -> {
@@ -290,6 +349,7 @@ internal fun WidgetStackCell(
                                 onTap = { t, path -> cards.tap(l.id, t, path) },
                                 appIcon = cards::appIcon,
                                 actions = stackActions,
+                                stackA11y = frameDesc,
                             )
                         } else LiveCardTarget(
                             l, onLongPress = { onStackLong(stack) }, onPermissions = { onPermissions(l.id) },
@@ -306,7 +366,8 @@ internal fun WidgetStackCell(
             count = shownCount,
             activeIndex = stack.shownIndex,
             spanH = p.h,
-            onNext = { switchMember(+1, parkFocus = hasFocus) },
+            onPress = { focusAtPillPress[0] = focusInStack() },
+            onNext = { switchMember(+1, parkFocus = hasFocus || focusAtPillPress[0]) },
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }

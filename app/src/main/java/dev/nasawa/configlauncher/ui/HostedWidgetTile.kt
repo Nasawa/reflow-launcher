@@ -80,7 +80,9 @@ fun HostedWidgetCell(tile: HostedWidgets.Tile, runtime: WidgetRuntime?, hostWDp:
                      /** #458: false while the widget's page is not the shown one; TalkBack then skips the widget's views. */
                      onPage: Boolean = true,
                      /** #465: the bound widget's view while it is on screen, null once released (TalkBack focus goes to it). */
-                     onHostView: (android.view.View?) -> Unit = {}) {
+                     onHostView: (android.view.View?) -> Unit = {},
+                     /** Recheck 21 slice 5: inside a widget stack, the stack description the member's TalkBack node carries. */
+                     stackA11y: String? = null) {
     val id = tile.appWidgetId
     if (tile.state == State.BOUND && id != null && makeView != null) {
         val cue = if (tile.range != null) stringResource(R.string.hosted_size_cue_a11y) else null
@@ -105,6 +107,7 @@ fun HostedWidgetCell(tile: HostedWidgets.Tile, runtime: WidgetRuntime?, hostWDp:
                         (v as? LongPressHostView)?.let {
                             it.sizeCue = cue
                             it.a11yActions = actions.map { a -> a.label to { a.action(); Unit } }
+                            it.stackA11y = stackA11y
                             reportSize(it, hostWDp, hostHDp)
                         }
                         watch.attach(v) { reportFocusable(hasKeyboardFocusableDescendant(it)) }
@@ -115,7 +118,7 @@ fun HostedWidgetCell(tile: HostedWidgets.Tile, runtime: WidgetRuntime?, hostWDp:
             Box(Modifier.size(0.dp).then(after))
             if (tile.range != null) SizeCue()
         }
-    } else HostedPlaceholder(tile, onLong, onTap, modifier, actions)
+    } else HostedPlaceholder(tile, onLong, onTap, modifier, actions, stackA11y)
 }
 
 /**
@@ -169,12 +172,12 @@ internal fun reportSize(v: LongPressHostView, w: Float, h: Float) {
  */
 @Composable
 fun HostedPlaceholder(tile: HostedWidgets.Tile, onLong: () -> Unit, onTap: (() -> Unit)?, modifier: Modifier = Modifier,
-                      actions: List<CustomAccessibilityAction> = emptyList()) {
+                      actions: List<CustomAccessibilityAction> = emptyList(), stackA11y: String? = null) {
     val ctx = LocalContext.current
     val label = tile.label ?: tile.id
     val reason = reasonRes(tile)?.let { stringResource(it) } ?: ""
     val cue = if (tile.range != null) stringResource(R.string.hosted_size_cue_a11y) else ""
-    val said = (if (reason.isEmpty()) stringResource(R.string.hosted_a11y_plain, label) else stringResource(R.string.hosted_a11y, label, reason)) + cue
+    val said = stackA11y ?: ((if (reason.isEmpty()) stringResource(R.string.hosted_a11y_plain, label) else stringResource(R.string.hosted_a11y, label, reason)) + cue)
     val icon = remember(tile.pkg) {
         runCatching { ctx.packageManager.getApplicationIcon(tile.pkg).toBitmap(96, 96).asImageBitmap() }.getOrNull()
     }

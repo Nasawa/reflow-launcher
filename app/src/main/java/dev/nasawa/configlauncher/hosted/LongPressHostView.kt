@@ -35,12 +35,19 @@ open class LongPressHostView(context: Context) : AppWidgetHostView(context) {
     /** ux.md §16.5 (#309 review nit 1): appended to what TalkBack reads, e.g. `, size may be wrong`; null = none. */
     var sizeCue: String? = null
 
+    /**
+     * Recheck 21 slice 5 (widget-stacks.md §7.3): inside a widget stack, the active member's node carries the stack
+     * description (`%1$s, widget stack, %2$d of %3$d`, plus the size cue). Null for a standalone widget.
+     */
+    var stackA11y: String? = null
+
     /** #303 ux.md §16.7.3: TalkBack custom actions (`Resize…`, `Move to…`, `Remove from home`), label → action. */
     var a11yActions: List<Pair<String, () -> Unit>> = emptyList()
 
     override fun createAccessibilityNodeInfo(): android.view.accessibility.AccessibilityNodeInfo =
         super.createAccessibilityNodeInfo().also { info ->
             sizeCue?.let { cue -> info.contentDescription = (info.contentDescription ?: contentDescription ?: "").toString() + cue }
+            stackA11y?.let { info.contentDescription = it }
             a11yActions.take(ACTION_IDS.size).forEachIndexed { i, (label, _) ->
                 info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(ACTION_IDS[i], label))
             }
