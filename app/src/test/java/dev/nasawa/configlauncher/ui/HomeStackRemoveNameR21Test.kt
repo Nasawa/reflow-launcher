@@ -75,4 +75,24 @@ class HomeStackRemoveNameR21Test {
     @Test fun removeStackSnackbarFallsBackToTheIdWhenTheActiveMemberIsUntitled() {
         assertEquals("Removed \"m-card\" from home.", removeStackViaSheet())
     }
+
+    /** Archimedes ruling (#474): TalkBack's Remove from home on a stack names it by its active member too. */
+    @Test fun talkBackRemoveFromHomeSnackbarNamesTheActiveMember() {
+        compose.waitForIdle()
+        val label = "Remove from home"
+        val node = compose.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("offers remove") { n ->
+            n.config.getOrElse(androidx.compose.ui.semantics.SemanticsActions.CustomActions) { emptyList() }.any { it.label == label } &&
+                n.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription) { emptyList() }.any { "widget stack" in it }
+        }, useUnmergedTree = true).fetchSemanticsNodes().first()
+        val action = node.config[androidx.compose.ui.semantics.SemanticsActions.CustomActions].first { it.label == label }
+        compose.runOnUiThread { action.action() }
+        var frames = 0
+        while (compose.onAllNodesWithText("Undo").fetchSemanticsNodes().isEmpty() && frames++ < 4000) {
+            compose.mainClock.advanceTimeByFrame(); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(4)
+        }
+        val removed = compose.onAllNodes(hasText("Removed", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
+            .flatMap { it.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() } }.map { it.text }.filter { it.startsWith("Removed") }.distinct()
+        assertEquals(listOf("Removed \"Stack Card\" from home."), removed)
+    }
+
 }
