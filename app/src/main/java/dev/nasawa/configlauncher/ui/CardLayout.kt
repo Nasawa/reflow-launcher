@@ -44,6 +44,12 @@ internal fun CardFlow(vertical: Boolean, gapPx: Int, modifier: Modifier = Modifi
                       content: @Composable () -> Unit) {
     // Recheck 21 slice 4: the paths this container reported last time, so a path that left this container is pruned.
     val reported = remember { HashSet<String>() }
+    // Grace #552 B1: a nested container whose children all resolve to nothing leaves composition; drop the paths it
+    // reported, so they don't keep the note. When the whole card leaves (a page swipe), the card's dropped map leaves with it
+    // or is no longer read, and leaving composition reports nothing, so the #547 note is kept.
+    androidx.compose.runtime.DisposableEffect(dropped) {
+        onDispose { if (dropped != null) reported.forEach(dropped::remove); reported.clear() }
+    }
     Layout(content, modifier) { ms, c ->
         val rtl = layoutDirection == LayoutDirection.Rtl
         val info = ms.map { (it.parentData as? CardChild) ?: CardChild("", 5, null, false) }

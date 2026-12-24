@@ -52,7 +52,6 @@ class HomeDroppedRowsLifecycleTest {
         extraElementsFor = { name ->
             when {
                 name.contains("stackMember") -> listOf(stack(2))
-                false -> listOf(standalone(2, bind = true))
                 else -> listOf(standalone(2))
             }
         },
@@ -84,22 +83,6 @@ class HomeDroppedRowsLifecycleTest {
         check(from in t) { "missing $from" }
         source.writeText(t.replace(from, to))
         runBlocking { app.store.engine.poll(force = true) }
-        settle()
-    }
-
-    private fun data(id: String, n: Int) {
-        val d = File(app.filesDir, "cards"); d.mkdirs()
-        Thread.sleep(1100) // the change check compares the file stamp
-        File(d, "$id.json").writeText("{" + (1..n).joinToString(",") { "\"Row$it\":\"Row $it\"" } + "}")
-        runBlocking { app.store.engine.pollWidgets(force = true) }
-        settle()
-    }
-
-    private fun writeData(id: String, rows: List<Int>) {
-        val d = File(app.filesDir, "cards"); d.mkdirs()
-        Thread.sleep(1100) // the change check compares the file stamp
-        File(d, "$id.json").writeText("{" + rows.joinToString(",") { "\"Row$it\":\"Row $it\"" } + "}")
-        runBlocking { app.store.engine.poll(force = true); app.store.engine.pollWidgets(force = true) }
         settle()
     }
 

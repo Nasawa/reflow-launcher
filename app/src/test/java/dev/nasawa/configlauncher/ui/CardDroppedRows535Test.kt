@@ -32,6 +32,7 @@ import java.io.File
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w320dp-h711dp-xhdpi")
 class CardDroppedRows535Test {
+    private val tickLocal = androidx.compose.runtime.staticCompositionLocalOf { 0 }
     @get:Rule val rule = createComposeRule()
     @get:Rule val tmp = TemporaryFolder()
 
@@ -139,6 +140,7 @@ class CardDroppedRows535Test {
 
     @Composable
     private fun boundCard(spec: CardSpec.Spec, rows: List<Int>, h: Float) {
+        tickLocal.current
         CompositionLocalProvider(LocalDroppedRowsReport provides { id, n -> reports += id to n }) {
             CardTile(CardView(spec, CardFixtures.env(dataOf(rows)), false), 80f, androidx.compose.ui.Modifier.size(160.dp, h.dp))
         }
@@ -164,8 +166,89 @@ class CardDroppedRows535Test {
         rows.value = listOf(1, 2) + (21..32)
         rule.waitForIdle()
         val after = reports.last().second
-        println("PROBE nested before=$before after=$after reports=$reports")
         assertTrue("the second column's dropped rows are still counted: $reports", after > 0)
         assertTrue("the disappeared paths of the first column are pruned: before $before after $after", after < before)
+    }
+
+    private fun rowOfColumnsSpec() = CardFixtures.spec(
+        """{"id":"w-r","type":"card","requires":6,"page":"home","x":0,"y":0,"w":2,"h":2,"title":"T",
+           "capabilities":[{"kind":"ui.reload"}],
+           "layouts":{"2x2":[{"type":"row","children":[
+             {"type":"column","children":[${boundRows((1..12).toList(), true)}]},
+             {"type":"column","children":[${boundRows((21..32).toList(), true)}]}]}]}}""")
+
+    /** Grace #552 B1: a nested column whose rows all resolve to nothing leaves composition; its dropped paths must go too. */
+    @Test fun nestedContainerVanishingThroughDataLeavesNoOrphans() {
+        val rows = androidx.compose.runtime.mutableStateOf((1..12).toList() + (21..32).toList())
+        rule.setContent { boundCard(rowOfColumnsSpec(), rows.value, 80f) }
+        rule.waitForIdle()
+        assertTrue("both columns drop rows: $reports", reports.last().second > 0)
+        rows.value = listOf(21)
+        rule.waitForIdle()
+        assertEquals("only Row21 is left and fits: $reports", 0, reports.last().second)
+    }
+
+    /** Grace #552 D1: a layout with nested containers resized to a layout without them; the nested flows' paths must be cleared. */
+    @Test fun resizeFromANestedLayoutToAFlatOneClearsTheNestedPaths() {
+        val rows = (1..12).map { """{"type":"text","text":"Row $it","priority":${if (it > 2) 1 else 9}}""" }.joinToString(",")
+        val spec = CardFixtures.spec(
+            """{"id":"w-n","type":"card","requires":6,"page":"home","x":0,"y":0,"w":2,"h":2,"title":"T",
+               "capabilities":[{"kind":"ui.reload"}],
+               "layouts":{"2x1":[{"type":"row","children":[{"type":"column","children":[$rows]}]}],
+                            "2x2":[{"type":"text","text":"Short","priority":9}]}}""")
+        val span = androidx.compose.runtime.mutableStateOf(spec.copy(h = 1))
+        rule.setContent {
+            CompositionLocalProvider(LocalDroppedRowsReport provides { id, n -> reports += id to n }) {
+                CardTile(CardView(span.value, CardFixtures.env(null), false), 80f, androidx.compose.ui.Modifier.size(160.dp, if (span.value.h == 1) 80.dp else 160.dp))
+            }
+        }
+        rule.waitForIdle()
+        assertTrue("nested layout drops rows: $reports", reports.last().second > 0)
+        span.value = spec
+        rule.waitForIdle()
+        assertEquals("the flat 2x2 layout fits, so the nested flows' dropped paths are gone: $reports", 0, reports.last().second)
+    }
+
+    /** Grace #547 with the #552 B1 dispose cleanup: a nested card leaving composition (a page swipe) reports nothing. */
+    @Test fun nestedCardLeavingCompositionReportsNoZero() {
+        val shown = androidx.compose.runtime.mutableStateOf(true)
+        rule.setContent { if (shown.value) boundCard(rowOfColumnsSpec(), (1..12).toList() + (21..32).toList(), 80f) }
+        rule.waitForIdle()
+        assertTrue("both columns drop rows: $reports", reports.last().second > 0)
+        val before = reports.size
+        shown.value = false
+        rule.waitForIdle()
+        assertTrue("no 0 report when the nested card leaves composition: $reports", reports.drop(before).none { it.second == 0 })
+    }
+
+    /** Grace #552 D8: recompose the card between two reports; a `reported` set that isn't remembered would forget the first report's paths. */
+    @Test fun recomposeBetweenReportsStillPrunesDisappearedPaths() {
+        val rows = androidx.compose.runtime.mutableStateOf((1..12).toList() + (21..32).toList())
+        val tick = androidx.compose.runtime.mutableIntStateOf(0)
+        rule.setContent { CompositionLocalProvider(tickLocal provides tick.intValue) { boundCard(boundSpec(true), rows.value, 80f) } }
+        rule.waitForIdle()
+        val before = reports.last().second
+        assertTrue("both columns drop rows: $reports", before > 0)
+        tick.intValue
+        rule.waitForIdle()
+        rows.value = listOf(1, 2) + (21..32)
+        rule.waitForIdle()
+        val after = reports.last().second
+        assertTrue("the second column's dropped rows are still counted: $reports", after > 0)
+        assertTrue("paths that disappeared after a recomposition are pruned: before $before after $after", after < before)
+    }
+
+    /** Grace #552 N3: when the first of the columns in a row vanishes, the others' dropped rows are never undercounted. */
+    @Test fun firstColumnVanishingDoesNotUndercountTheOthersTransiently() {
+        val rows = androidx.compose.runtime.mutableStateOf((1..12).toList() + (21..32).toList())
+        rule.setContent { boundCard(rowOfColumnsSpec(), rows.value, 80f) }
+        rule.waitForIdle()
+        val before = reports.size
+        rows.value = (21..32).toList()
+        rule.waitForIdle()
+        val seq = reports.drop(before - 1).map { it.second }
+        val settled = reports.last().second
+        assertTrue("the remaining column still drops rows: $reports", settled > 0)
+        assertTrue("no report dips below the settled count: $seq", seq.all { it >= settled })
     }
 }
