@@ -162,8 +162,10 @@ internal fun CardNodes(nodes: List<CardResolve.R>, modifier: Modifier = Modifier
     val gap = with(LocalDensity.current) { (if (vertical) m.tokens.gap else m.tokens.gap).dp.roundToPx() }
     CardFlow(vertical, gap, modifier) {
         nodes.forEach { r ->
-            Box(Modifier.cardChild(CardChild(r.path, r.priority, if (vertical) null else r.weight ?: if (r is CardResolve.Group || r is CardResolve.ListR || r is CardResolve.Metric) 1 else null,
-                flex = r is CardResolve.ListR && r.maxItems == null))) { CardNode(r) }
+            // Recheck 21 slice 5 (Grace #552 N3): keyed by path, so when an earlier sibling vanishes the later ones keep
+            // their own composition (and their reported dropped paths) instead of being reused by position.
+            androidx.compose.runtime.key(r.path) { Box(Modifier.cardChild(CardChild(r.path, r.priority, if (vertical) null else r.weight ?: if (r is CardResolve.Group || r is CardResolve.ListR || r is CardResolve.Metric) 1 else null,
+                flex = r is CardResolve.ListR && r.maxItems == null))) { CardNode(r) } }
         }
     }
 }

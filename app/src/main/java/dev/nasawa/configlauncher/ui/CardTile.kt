@@ -160,6 +160,8 @@ internal fun CardTile(
     focusTrack: Pair<HomeTab, String>? = null,
     /** #440: Tab order. [tabStop] on the card's own stop, [tabTail] after its last focusable. */
     tabStop: Modifier = Modifier, tabTail: Modifier = Modifier, tabRev: Modifier = Modifier,
+    /** Recheck 21 slice 5: inside a widget stack, the stack description the card's own TalkBack stop carries. */
+    stackA11y: String? = null,
 ) {
     val spec = view.spec
     val dark = currentHomeDark()
@@ -190,7 +192,7 @@ internal fun CardTile(
             ?.let { s -> statusText?.let { "$s, ${it.lowercase(java.util.Locale.getDefault())}" } ?: s }
     }
     val cue = spec.belowMinSpan()
-    val said = stringResource(R.string.card_a11y, name) + (if (cue) stringResource(R.string.hosted_size_cue_a11y) else "")
+    val said = (stackA11y ?: stringResource(R.string.card_a11y, name)) + (if (cue) stringResource(R.string.hosted_size_cue_a11y) else "")
     val layout = CardResolve.chooseLayout(spec.layouts, spec.w, spec.h)
     val resolved = remember(spec, view.env, layout) { layout?.let { CardResolve.nodes(spec, it.nodes, view.env, words(context)) }.orEmpty() }
     val summary = spec.summary?.let { Bindings.expand(it, view.env) }?.takeIf { !it.empty && it.text.isNotBlank() }?.text

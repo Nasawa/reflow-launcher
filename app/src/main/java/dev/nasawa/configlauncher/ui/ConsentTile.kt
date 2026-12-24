@@ -90,12 +90,15 @@ fun ConsentTile(tile: ConsentUi.Tile, onReview: () -> Unit, modifier: Modifier =
                 /** #469: where the touch press / release / cancel goes; the tile's ripple is drawn from it. Tests pass their own to watch it. */
                 pressSource: MutableInteractionSource = remember { MutableInteractionSource() },
                 /** #469: what draws the pressed state ([consentRipple]); tests pass a probe to read where it is clipped. */
-                pressIndication: androidx.compose.foundation.Indication = remember { consentRipple() }) {
+                pressIndication: androidx.compose.foundation.Indication = remember { consentRipple() },
+                /** Recheck 21 slice 5: inside a widget stack, the stack description this tile's TalkBack node carries. */
+                stackA11y: String? = null) {
     val reason = reasonText(tile.reason)
     // title is optional (#160): an untitled card is named by its id, on screen and in TalkBack.
     val title = consentText(tile.title) ?: tile.id
     val lower = reason.replaceFirstChar { it.lowercase() }
-    val said = stringResource(R.string.tile_a11y, title ?: "", lower)
+    // Grace #553 N1: inside a stack the consent placeholder keeps its reason after the stack description.
+    val said = if (stackA11y != null) "$stackA11y, $lower" else stringResource(R.string.tile_a11y, title ?: "", lower)
     val review = stringResource(R.string.widget_action_review)
     val outline = Color(0x66FFFFFF)
     // #460: the same short/long split as every other home item (CenterKey). A short Enter opens Review on
@@ -232,9 +235,11 @@ internal fun Modifier.placeholderFrame(outline: Color = Color(0x66FFFFFF)): Modi
  */
 @Composable
 fun LiveCardTarget(live: ConsentUi.Live, onLongPress: () -> Unit, onPermissions: () -> Unit, modifier: Modifier = Modifier,
-                   onTap: (() -> Unit)? = null, actions: List<CustomAccessibilityAction> = emptyList()) {
+                   onTap: (() -> Unit)? = null, actions: List<CustomAccessibilityAction> = emptyList(),
+                   /** Recheck 21 slice 5: inside a widget stack, the stack description this target's TalkBack node carries. */
+                   stackA11y: String? = null) {
     val name = consentText(live.title) ?: live.id
-    val said = stringResource(R.string.card_a11y, name)
+    val said = stackA11y ?: stringResource(R.string.card_a11y, name)
     val permissions = stringResource(R.string.widget_action_permissions)
     // #171 (Grace #164 R2): focusable, so D-pad, keyboard and Switch Access can reach it. Long-press and Permissions
     // stay as accessibility actions. Arrow focus shows the 2 dp focus ring (§2), two-tone so it reads on any wallpaper.

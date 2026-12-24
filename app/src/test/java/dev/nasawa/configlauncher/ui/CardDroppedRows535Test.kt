@@ -229,7 +229,7 @@ class CardDroppedRows535Test {
         rule.waitForIdle()
         val before = reports.last().second
         assertTrue("both columns drop rows: $reports", before > 0)
-        tick.intValue
+        tick.intValue++
         rule.waitForIdle()
         rows.value = listOf(1, 2) + (21..32)
         rule.waitForIdle()
@@ -249,6 +249,28 @@ class CardDroppedRows535Test {
         val seq = reports.drop(before - 1).map { it.second }
         val settled = reports.last().second
         assertTrue("the remaining column still drops rows: $reports", settled > 0)
+        assertTrue("no report dips below the settled count: $seq", seq.all { it >= settled })
+    }
+
+    private fun rowOfThreeColumnsSpec() = CardFixtures.spec(
+        """{"id":"w-r3","type":"card","requires":6,"page":"home","x":0,"y":0,"w":2,"h":2,"title":"T",
+           "capabilities":[{"kind":"ui.reload"}],
+           "layouts":{"2x2":[{"type":"row","children":[
+             {"type":"column","children":[${boundRows((1..12).toList(), true)}]},
+             {"type":"column","children":[${boundRows((21..32).toList(), true)}]},
+             {"type":"column","children":[${boundRows((41..52).toList(), true)}]}]}]}}""")
+
+    /** Grace #552 N3: emptying the first of three columns never reports fewer dropped rows than settle. */
+    @Test fun firstOfThreeColumnsVanishingDoesNotUndercountTransiently() {
+        val rows = androidx.compose.runtime.mutableStateOf((1..12).toList() + (21..32).toList() + (41..52).toList())
+        rule.setContent { boundCard(rowOfThreeColumnsSpec(), rows.value, 80f) }
+        rule.waitForIdle()
+        val before = reports.size
+        rows.value = (21..32).toList() + (41..52).toList()
+        rule.waitForIdle()
+        val seq = reports.drop(before - 1).map { it.second }
+        val settled = reports.last().second
+        assertTrue("the remaining columns still drop rows: $reports", settled > 0)
         assertTrue("no report dips below the settled count: $seq", seq.all { it >= settled })
     }
 }

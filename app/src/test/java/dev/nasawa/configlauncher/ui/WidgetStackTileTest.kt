@@ -29,6 +29,9 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class WidgetStackTileTest {
     @get:Rule val rule = createComposeRule()
+    private val announced = mutableListOf<String>()
+    @org.junit.Before fun hookAnnouncements() { stackSwitchAnnounced = { announced += it } }
+    @org.junit.After fun unhookAnnouncements() { stackSwitchAnnounced = null }
 
     private val p = Elements.Placement("home", 0, 0, 4, 2)
 
@@ -115,9 +118,8 @@ class WidgetStackTileTest {
         rule.waitForIdle()
         assertEquals("m2", active)
         rule.onNodeWithContentDescription("Calendar, widget stack, 2 of 2").assertExists()
-        rule.onNodeWithContentDescription("Calendar, 2 of 2").assertExists()
-        val politeNode = rule.onNodeWithContentDescription("Calendar, 2 of 2").fetchSemanticsNode()
-        assertEquals(androidx.compose.ui.semantics.LiveRegionMode.Polite, politeNode.config[SemanticsProperties.LiveRegion])
+        // Recheck 21 slice 5: the switch announcement is spoken with announceForAccessibility (seen through the test hook).
+        assertEquals(listOf("Calendar, 2 of 2"), announced)
     }
 
     @OptIn(ExperimentalTestApi::class)
@@ -176,7 +178,7 @@ class WidgetStackTileTest {
             }
         }
         // Focus the inner ConsentTile (inside the stack container, NOT the container itself).
-        val inner = rule.onNode(hasContentDescription("Weather", substring = true) and !hasContentDescription("widget stack", substring = true))
+        val inner = rule.onNode(hasContentDescription("Weather", substring = true) and hasContentDescription("widget stack", substring = true))
         inner.requestFocus()
         inner.assertIsFocused()
 
@@ -184,7 +186,12 @@ class WidgetStackTileTest {
         rule.onNodeWithContentDescription("Next widget, 1 of 2").performClick()
         rule.waitForIdle()
         assertEquals("m2", active)
-        rule.onNodeWithContentDescription("Calendar, widget stack, 2 of 2").assertIsFocused()
+        // Recheck 21 slice 5: focus is parked on the stack container; the member node now carries the stack description.
+        rule.onNode(hasContentDescription("Calendar, widget stack, 2 of 2", substring = true)).assertIsNotFocused()
+        assertEquals(1, rule.onAllNodes(isFocused()).fetchSemanticsNodes().size)
+        // Grace #553 B1: the container is labelled "Widget stack, n of m".
+        rule.onNode(isFocused()).assert(hasContentDescription("Widget stack, 2 of 2"))
+        rule.onNode(isFocused()).assert(hasContentDescription("Neighbour").not())
     }
 
     @OptIn(ExperimentalTestApi::class)
@@ -203,7 +210,7 @@ class WidgetStackTileTest {
             }
         }
         // Focus inner member control (containerFocused == false, hasFocus == true).
-        val inner = rule.onNode(hasContentDescription("Weather", substring = true) and !hasContentDescription("widget stack", substring = true))
+        val inner = rule.onNode(hasContentDescription("Weather", substring = true) and hasContentDescription("widget stack", substring = true))
         inner.requestFocus()
         inner.assertIsFocused()
 
@@ -283,8 +290,8 @@ class WidgetStackTileTest {
         rule.mainClock.advanceTimeBy(50L)
 
         val hidden = SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility)
-        val weather = hasContentDescription("Weather", substring = true) and !hasContentDescription("widget stack", substring = true)
-        val calendar = hasContentDescription("Calendar", substring = true) and !hasContentDescription("widget stack", substring = true)
+        val weather = hasContentDescription("Weather", substring = true) and hasContentDescription("widget stack", substring = true)
+        val calendar = hasContentDescription("Calendar", substring = true) and hasContentDescription("widget stack", substring = true)
         val out = rule.onAllNodes(weather, useUnmergedTree = true)
         assertTrue("mid-crossfade the outgoing member is still composed", out.fetchSemanticsNodes().isNotEmpty())
         assertTrue(

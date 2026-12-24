@@ -62,7 +62,7 @@ class HomeStackCardSizeTest {
     @get:Rule val chain: RuleChain = RuleChain.outerRule(seed).around(compose)
 
     private fun text(t: String) = compose.onAllNodes(androidx.compose.ui.test.hasText(t) or androidx.compose.ui.test.hasContentDescription(t), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
-    private fun cue(name: String) = compose.onAllNodesWithContentDescription("$name, widget, size may be wrong", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    private fun cue(name: String) = compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("$name, widget", substring = true) and androidx.compose.ui.test.hasContentDescription("size may be wrong", substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
     private fun shown(name: String) = compose.onAllNodesWithContentDescription("$name, widget", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun layouts() = listOf("4x1", "4x2", "4x5").filter { text("Layout $it") }
