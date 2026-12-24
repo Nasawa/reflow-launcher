@@ -386,7 +386,9 @@ fun HomeScreen(vm: HomeViewModel) {
     homeTab.toKeyboardMode = { inputMode.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard) }
     val restoreFocusTo: suspend (FocusReturn) -> Unit = { fr ->
         val am = ctx.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager
-        homeTab.restoreFocus(fr, accessibility = am.isEnabled, inputFocus = am.isEnabled || inputMode.inputMode == androidx.compose.ui.input.InputMode.Keyboard)
+        // Recheck 21 slice 2: input focus (and so the focus outline) comes back only for TalkBack touch exploration or a keyboard,
+        // not for any other accessibility service that happens to be on.
+        homeTab.restoreFocus(fr, accessibility = am.isEnabled, inputFocus = am.isTouchExplorationEnabled || inputMode.inputMode == androidx.compose.ui.input.InputMode.Keyboard)
     }
     // #517: focus taken off a widget that a layout write removed goes on by the usual rules (next stop, previous, page label, top).
     homeTab.leavingFocusReturn = { fr -> scope.launch { restoreFocusTo(fr) } }
@@ -696,7 +698,9 @@ fun HomeScreen(vm: HomeViewModel) {
     fun afterConsent(fr: FocusReturn): FocusReturn {
         if (!fr.key.startsWith("t:") || homeTab.holder(fr.key).attached) return fr
         val live = "l:" + fr.key.removePrefix("t:")
-        return if (homeTab.holder(live).attached || homeTab.has(live)) FocusReturn(live, fr.neighbours, arriving = true) else fr
+        // Recheck 21 slice 2: the live card may not be composed (or registered as a stop) yet when the prompt closes, so go to
+        // it whenever the tile is gone; restoreFocus waits for it (bounded) and falls back to the neighbours if it never comes.
+        return FocusReturn(live, fr.neighbours, arriving = true, awaitSelf = true)
     }
     // #439/#443: a sheet, detail page, prompt, or Move/Resize dialog closing returns focus to the stop that opened it.
     val focusOpen = focusReturn != null && (widgetSheet != null || hostedSheet != null || stackSheet != null || detailFor != null || consentOpen != null ||

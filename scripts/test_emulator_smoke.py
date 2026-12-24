@@ -42,7 +42,11 @@ if [ -n "${FAIL_ON:-}" ] && [[ "$args" == *"$FAIL_ON"* ]] && [[ "$args" != *"-t 
 fi
 case "$args" in
   "get-state") echo "${GET_STATE:-device}" ;;
+  # Recheck 21 slice 2: dumpsys window. TOUCH_MODE=false reports keyboard mode; default touch mode.
+  *"dumpsys window"*)
+    echo "  mInTouchMode=${TOUCH_MODE:-true}" ;;
   # Recheck 21 slice 1: the cert focus dumps. CERT_FOCUS=<button> is the button reported focused (default: the safe one).
+  # CERT_FOCUS_OPEN=<button> is the button focused in the dump taken right after opening (default: CERT_FOCUS).
   *"exec-out cat /data/local/tmp/cert-"*)
     f=${args##*cert-}; f=${f%.xml}
     case "$f" in
@@ -51,6 +55,7 @@ case "$args" in
       *) t="Trust this certificate?"; safe="Don't trust"; other="Trust certificate" ;;
     esac
     foc="${CERT_FOCUS:-$safe}"
+    case "$f" in *-open) foc="${CERT_FOCUS_OPEN:-$foc}" ;; esac
     fs=false; fo=false; [ "$foc" = "$safe" ] && fs=true; [ "$foc" = "$other" ] && fo=true
     printf '<?xml version="1.0"?><hierarchy rotation="0"><node text="%s" focused="false" bounds="[10,10][300,60]"/>' "$t"
     printf '<node text="%s" focused="%s" bounds="[10,100][100,140]"/><node text="%s" focused="%s" bounds="[110,100][200,140]"/></hierarchy>' "$safe" "$fs" "$other" "$fo" ;;
@@ -291,12 +296,28 @@ class EmulatorSmoke(unittest.TestCase):
     def test_cert_focus_on_the_wrong_button_is_a_test_failure(self):
         r = self.run_smoke(CERT_FOCUS="Forget")
         self.assertEqual(1, r.returncode, r.stdout + r.stderr)
-        self.assertIn("TEST FAILURE: first prompt in touch mode: 'Don't trust' is not focused", r.stderr)
+        self.assertIn("TEST FAILURE: first prompt opened in touch mode: 'Don't trust' is not focused", r.stderr)
 
     def test_cert_focus_with_nothing_focused_is_a_test_failure(self):
         r = self.run_smoke(CERT_FOCUS="none")
         self.assertEqual(1, r.returncode, r.stdout + r.stderr)
-        self.assertIn("TEST FAILURE: first prompt in touch mode: 'Don't trust' is not focused", r.stderr)
+        self.assertIn("TEST FAILURE: first prompt opened in touch mode: 'Don't trust' is not focused", r.stderr)
+
+    def test_cert_focus_not_in_touch_mode_is_a_test_failure(self):
+        r = self.run_smoke(TOUCH_MODE="false")
+        self.assertEqual(1, r.returncode, r.stdout + r.stderr)
+        self.assertIn("TEST FAILURE: first prompt: the device is not in touch mode when the prompt opens", r.stderr)
+
+    def test_cert_focus_missing_at_open_is_a_test_failure(self):
+        # The dump right after opening counts: a build that focuses nothing in touch mode fails even if a later tap focused it.
+        r = self.run_smoke(CERT_FOCUS_OPEN="none")
+        self.assertEqual(1, r.returncode, r.stdout + r.stderr)
+        self.assertIn("TEST FAILURE: first prompt opened in touch mode: 'Don't trust' is not focused", r.stderr)
+
+    def test_cert_focus_checks_touch_mode_through_dumpsys(self):
+        r = self.run_smoke()
+        self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+        self.assertGreaterEqual(sum("dumpsys window" in c for c in self.calls()), 6)
 
     def test_cert_focus_check_can_be_skipped(self):
         r = self.run_smoke(SMOKE_CERT_FOCUS="0", CERT_FOCUS="none")

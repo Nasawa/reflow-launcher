@@ -132,16 +132,23 @@ grep -q "$PKG" smoke/ps.txt || fail "process not running"
 # The on-device file must still be the card seed (a {data:…} token), so this start decoded Card.
 grep -q '{data:monitors.summary}' smoke/seeded-on-device.json || fail "seeded card config missing on device"
 
-# Recheck 21 slice 1: the TOFU prompts put focus on the safe button (`Don't trust` on the first-pin and changed-certificate
-# sheets, `Cancel` in the Forget certificate dialog) even when the window opens in touch mode. A debug-only activity (app/src/debug, CertFocusProbeActivity) shows each prompt, so no
-# self-signed HTTPS server is needed. Each prompt is opened fresh by `am start` (no touch yet), then a tap on the prompt's
-# title text (not a button) puts the window in touch mode as a finger touch on a phone does; the uiautomator dump must then
-# show the safe button focused (scripts/cert_focus_check.py). The Forget dialog's Tab order is covered by the JVM tests.
-# Set SMOKE_CERT_FOCUS=0 to skip this check.
+# Recheck 21 slice 1: the TOFU prompts put focus on the safe button (Don't trust on the first-pin and changed-certificate
+# sheets, Cancel in the Forget certificate dialog) even when the window opens in touch mode. A debug-only activity
+# (app/src/debug, CertFocusProbeActivity) shows each prompt, so no self-signed HTTPS server is needed.
+# Recheck 21 slice 2: the device is first put in touch mode by a tap (before the probe opens), so each prompt window OPENS in
+# touch mode, as on a phone. dumpsys window must report mInTouchMode=true before and after the prompt is checked; otherwise
+# the check fails. The dump taken right after opening (before any tap on the prompt) is the one checked. A tap on the prompt's
+# title afterwards must not change that, and is checked too. On the build before slice 1 (5116581) nothing is focused in touch
+# mode, so this fails there. The Forget dialog's Tab order is covered by the JVM tests. Set SMOKE_CERT_FOCUS=0 to skip.
 cert_focus_dump() {  # cert_focus_dump <name>
   timeout 30 adb shell uiautomator dump /data/local/tmp/cert-$1.xml > /dev/null || return $?
   timeout 30 adb exec-out cat /data/local/tmp/cert-$1.xml > "smoke/cert-$1.xml" || return $?
   tr -d '\r' < "smoke/cert-$1.xml" > "smoke/cert-$1.xml.tmp" && mv "smoke/cert-$1.xml.tmp" "smoke/cert-$1.xml"
+}
+cert_focus_touch_mode() {  # cert_focus_touch_mode <name>: save dumpsys window and require touch mode
+  timeout 30 adb shell dumpsys window > "smoke/cert-$1-window.txt" || return $?
+  tr -d '\r' < "smoke/cert-$1-window.txt" > "smoke/cert-$1-window.txt.tmp" && mv "smoke/cert-$1-window.txt.tmp" "smoke/cert-$1-window.txt"
+  python3 "$SCRIPT_DIR/cert_focus_check.py" --touch-mode "smoke/cert-$1-window.txt"
 }
 cert_focus_open() {  # cert_focus_open <screen>
   adb shell am force-stop "$PKG" || return $?
@@ -163,13 +170,19 @@ cert_focus_check() {
   local screen title safe xy
   for spec in "first|Trust this certificate?|Don't trust" "changed|Certificate changed|Don't trust" "forget|Forget certificate for|Cancel"; do
     IFS='|' read -r screen title safe <<< "$spec"
+    # Touch mode first: a tap, then the probe opens in touch mode.
+    adb_retry adb shell am force-stop "$PKG" || { echo "INFRA: could not stop the app ($screen)" >&2; return 1; }
+    adb_retry adb shell input tap 5 5 || { echo "INFRA: tap failed ($screen)" >&2; return 1; }
     adb_retry cert_focus_open "$screen" || { echo "INFRA: could not open the $screen probe" >&2; return 1; }
+    cert_focus_touch_mode "$screen-open" || fail "$screen prompt: the device is not in touch mode when the prompt opens"
     adb_retry cert_focus_dump "$screen-open" || { echo "INFRA: uiautomator dump failed ($screen)" >&2; return 1; }
     xy=$(cert_focus_title_xy "smoke/cert-$screen-open.xml" "$title") || fail "could not read the $screen prompt dump"
     [ -n "$xy" ] || fail "$screen prompt did not open (title '$title' not on screen)"
+    python3 "$SCRIPT_DIR/cert_focus_check.py" "smoke/cert-$screen-open.xml" "$safe" "Trust" "Don't trust" "Cancel" "Forget" || fail "$screen prompt opened in touch mode: '$safe' is not focused"
     adb_retry adb shell input tap $xy || { echo "INFRA: tap failed ($screen)" >&2; return 1; }
     sleep 1
     adb_retry cert_focus_dump "$screen" || { echo "INFRA: uiautomator dump failed ($screen)" >&2; return 1; }
+    cert_focus_touch_mode "$screen" || fail "$screen prompt: the device left touch mode after the tap"
     python3 "$SCRIPT_DIR/cert_focus_check.py" "smoke/cert-$screen.xml" "$safe" "Trust" "Don't trust" "Cancel" "Forget" || fail "$screen prompt in touch mode: '$safe' is not focused"
     echo "cert focus $screen: '$safe' focused in touch mode"
   done

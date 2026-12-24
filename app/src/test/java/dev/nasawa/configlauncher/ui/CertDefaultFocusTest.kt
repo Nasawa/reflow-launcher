@@ -14,6 +14,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.nasawa.configlauncher.fetch.CertPinPrompts
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -176,5 +177,119 @@ class CertDefaultFocusTest {
         assertEquals(listOf("Don't trust"), focusedTexts())
         pressOnFocused(Key.Enter)
         assertEquals(listOf(0, 1), listOf(trusted, dontTrusted))
+    }
+
+    /** Sends one key action straight to the prompt window's view, as the device delivers hardware keys. */
+    private fun sendKey(keyCode: Int, down: Boolean, repeat: Int = 0) {
+        rule.runOnUiThread {
+            val cv = findCompose(roots().last())!!
+            val action = if (down) android.view.KeyEvent.ACTION_DOWN else android.view.KeyEvent.ACTION_UP
+            cv.dispatchKeyEvent(android.view.KeyEvent(0L, 0L, action, keyCode, repeat))
+        }
+        rule.waitForIdle()
+    }
+
+    /**
+     * A device's first key press after touch: the down arrives in touch mode, the down takes the window out of touch
+     * mode, and the up arrives after that.
+     */
+    private fun pressAcrossTouchExit(keyCode: Int, repeats: Int = 0, release: Boolean = true) {
+        sendKey(keyCode, down = true)
+        leaveTouchMode()
+        repeat(repeats) { sendKey(keyCode, down = true, repeat = it + 1) }
+        if (release) sendKey(keyCode, down = false)
+    }
+
+    @Test fun firstEnterAfterTouchActivatesDontTrustOnce() {
+        showSheet(CertPinPrompts.Mode.FirstPin)
+        pressAcrossTouchExit(android.view.KeyEvent.KEYCODE_ENTER)
+        assertEquals(listOf(0, 1), listOf(trusted, dontTrusted))
+        assertEquals(listOf("Don't trust"), focusedTexts())
+    }
+
+    @Test fun firstEnterAfterTouchActivatesCancelOnce() {
+        showForget()
+        pressAcrossTouchExit(android.view.KeyEvent.KEYCODE_ENTER)
+        assertEquals(listOf(0, 1), listOf(forgotten, cancelled))
+        assertEquals("focus ends on Cancel itself", listOf("Cancel"), focusedTexts())
+    }
+
+    @Test fun heldFirstEnterAfterTouchFiresOnce() {
+        showSheet(CertPinPrompts.Mode.RePin)
+        pressAcrossTouchExit(android.view.KeyEvent.KEYCODE_ENTER, repeats = 3)
+        assertEquals(listOf(0, 1), listOf(trusted, dontTrusted))
+    }
+
+    @Test fun heldEnterInTouchModeFiresOnce() {
+        showForget()
+        sendKey(android.view.KeyEvent.KEYCODE_ENTER, down = true)
+        repeat(3) { sendKey(android.view.KeyEvent.KEYCODE_ENTER, down = true, repeat = it + 1) }
+        sendKey(android.view.KeyEvent.KEYCODE_ENTER, down = false)
+        assertEquals(listOf(0, 1), listOf(forgotten, cancelled))
+    }
+
+    @Test fun enterDownOnlyDoesNotFire() {
+        showSheet(CertPinPrompts.Mode.FirstPin)
+        pressAcrossTouchExit(android.view.KeyEvent.KEYCODE_ENTER, release = false)
+        assertEquals(listOf(0, 0), listOf(trusted, dontTrusted))
+        sendKey(android.view.KeyEvent.KEYCODE_ENTER, down = false)
+        assertEquals(listOf(0, 1), listOf(trusted, dontTrusted))
+    }
+
+    @Test fun spaceAfterTouchFiresDontTrustOnce() {
+        showSheet(CertPinPrompts.Mode.FirstPin)
+        pressAcrossTouchExit(android.view.KeyEvent.KEYCODE_SPACE)
+        assertEquals(listOf(0, 1), listOf(trusted, dontTrusted))
+    }
+
+    @Test fun dpadCentreAfterTouchFiresDontTrustOnce() {
+        showSheet(CertPinPrompts.Mode.FirstPin)
+        pressAcrossTouchExit(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf(0, 1), listOf(trusted, dontTrusted))
+    }
+
+    @Test fun numpadEnterAfterTouchFiresDontTrustOnce() {
+        showSheet(CertPinPrompts.Mode.FirstPin)
+        pressAcrossTouchExit(android.view.KeyEvent.KEYCODE_NUMPAD_ENTER)
+        assertEquals(listOf(0, 1), listOf(trusted, dontTrusted))
+    }
+
+    @Test fun strayKeyUpWithoutDownFiresNothing() {
+        showForget()
+        sendKey(android.view.KeyEvent.KEYCODE_ENTER, down = false)
+        assertEquals(listOf(0, 0), listOf(forgotten, cancelled))
+    }
+
+    /** The retry loop runs once per frame, so step frames by hand instead of letting the clock run ahead. */
+    private fun stepFrames(n: Int) {
+        repeat(n) { rule.mainClock.advanceTimeByFrame(); org.robolectric.shadows.ShadowLooper.idleMainLooper() }
+    }
+
+    @Test fun retryLoopStopsOnceFocusHasLanded() {
+        safeInitialFocusRequests = 0
+        showForget()
+        stepFrames(3)
+        assertEquals(listOf("Cancel"), focusedTexts())
+        val landed = safeInitialFocusRequests
+        stepFrames(80)
+        assertEquals("no further focus requests after landing", landed, safeInitialFocusRequests)
+        // The loop stops at the first successful request, so only a handful of requests happen in all.
+        assertTrue("only a few requests in all, got $landed", landed <= 5)
+    }
+
+    @Test fun retryLoopStopsOnceFocusHasLandedEvenAfterMovingOn() {
+        safeInitialFocusRequests = 0
+        showForget()
+        leaveTouchMode()
+        assertEquals(listOf("Cancel"), focusedTexts())
+        val landed = safeInitialFocusRequests
+        // Move focus to Forget by keyboard while the retries (up to 60 frames) could still be running.
+        dispatchKey(android.view.KeyEvent.KEYCODE_TAB)
+        assertEquals(listOf("Forget"), focusedTexts())
+        stepFrames(80)
+        assertEquals("focus is not pulled back to Cancel", listOf("Forget"), focusedTexts())
+        assertEquals("no further focus requests after landing", landed, safeInitialFocusRequests)
+        // The loop stops at the first successful request, so only a handful of requests happen in all.
+        assertTrue("only a few requests in all, got $landed", landed <= 5)
     }
 }
