@@ -158,7 +158,7 @@ input, never about state.
 - A hosted member outside its provider's min/max shows the existing §16.5 cue (amber outline, ▲ badge, TalkBack
   `, size may be wrong`) **when it is the active member**, and its warning is in `status.json` whether or not it is
   active. The warning path is `elements[i].members[j]`, and the size named is the stack's.
-- A card member uses its normal span rules (`minSpan`, layouts) against the stack's span.
+- A card member uses its normal span rules (`minSpan`, layouts) against the stack's span. As built (#551), a card member is laid out at the stack's shared `w`×`h`: its `layouts` breakpoints are matched against the stack's size, so a card member in a 4×2 stack picks its `4x2` layout, the same as the card outside a stack. A card member in a 1-row stack shows no `as of` header, the same as a standalone 1-row card.
 - Resizing the stack re-runs the size check for each member at the new span (#444 / #466 rules, unchanged).
 - No auto-resize, no per-member size.
 
@@ -170,6 +170,7 @@ input, never about state.
 - An edit that would leave zero members deletes the stack (and frees its cells). A file with an empty `members`
   is rejected (§2.2).
 - Removing the stack removes all members. Both removals offer the 10 s Undo snackbar (§7.5).
+- The `Remove stack` snackbar from the stack sheet (#554) names the active member by the sheet header rule: the active member's title, else its member id, else the stack id. A stack has no title of its own, so before #554 it showed the raw stack id.
 - Adding a member, reordering, and drag-to-stack are file edits in v1.
 
 ## 6. The shown member and rendering
@@ -213,13 +214,19 @@ per-dot hit targets (too small for touch and accessibility).
   (e.g. `Weather, widget stack, 2 of 3`). Any size cue or placeholder reason is appended in the existing order.
 - Custom actions when the count is more than 1, before `Move to…` / `Remove from home`: **`Next widget`** and
   **`Previous widget`** (wrapping).
-- Switch announcement, `LiveRegionMode.Polite`: **`%1$s, %2$d of %3$d`**.
+- Switch announcement: **`%1$s, %2$d of %3$d`**. As built (#553), it is spoken with `View.announceForAccessibility`, not through a `LiveRegionMode.Polite` node, because the live region never spoke on a device. `announceForAccessibility` is deprecated on API 36.
+- Where the description sits (#553): the member label **`<member>, widget stack, n of m`** is on the **active member's own** TalkBack node. The container carries it only as a fallback, when a live card member has no view of its own.
+- The container has its own label, **`Widget stack, n of m`**. It is a keyboard Tab stop and the place TalkBack focus parks.
+- After a switch, TalkBack focus stays on the **container** (`Widget stack, n of m`), not on the new member: a `Next widget` / `Previous widget` action always parks it there, and a pill tap or arrow-key switch parks it there when TalkBack focus was inside the stack. The user swipes on to the member to hear `<member>, widget stack, n of m`.
+- Hosted placeholder members (for example unbound) and consent placeholder members inside a stack keep their reason text after the stack description: `<member>, widget stack, n of m, <reason>`.
 
 ### 7.4 Keyboard
 - When focus is on the stack container itself, **Left / Right** switches members (RTL-aware: Left is Next in RTL,
   Right is Previous) and keeps focus on the stack.
 - When focus is inside a bound `appWidget`'s own controls, the widget handles Left/Right normally.
   **`Next widget`** / **`Previous widget`** in the long-press/menu sheet is the guaranteed keyboard fallback.
+- Left / Right that leaves a member's inner controls for a neighbouring widget behaves the same as on a plain widget: focus moves to the neighbour and the stack doesn't switch (#6b ruling, recheck 21).
+- **Menu** and a held **Enter** (or D-pad centre) on the stack container open the stack sheet, as on every other home item (#553). **Shift+F10** does not, the same as on other surfaces. A short Enter does nothing.
 - Tab moves through the stack container and the active member's controls only.
 
 ### 7.5 Long-press sheet
