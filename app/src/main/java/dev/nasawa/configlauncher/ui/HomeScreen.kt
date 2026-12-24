@@ -709,8 +709,7 @@ fun HomeScreen(vm: HomeViewModel) {
      * any other way leaves the tile there, and a removed widget has neither stop, so both keep the usual rules.
      */
     fun afterConsent(fr: FocusReturn): FocusReturn {
-        // Recheck 22 slice 1: the store's own state, which `Allow` updates before the prompt closes, not the report the
-        // screen has drawn so far (that can still show the approved card's tile).
+        // Recheck 22 slice 1: read from the consent store, which `Allow` updates before the prompt closes.
         val allowed = fr.key.startsWith("t:") && consent?.report(ui.load.config)?.any {
             it.id == fr.key.removePrefix("t:") && it.state == dev.nasawa.configlauncher.consent.Consent.State.Allowed
         } == true

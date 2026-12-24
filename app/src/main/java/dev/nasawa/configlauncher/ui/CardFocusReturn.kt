@@ -36,10 +36,10 @@ internal fun HomeTab.focusReturnFor(key: String) = FocusReturn(key, neighbours(k
  * the tile into the live card l:<id>, so focus goes to it and waits for it (awaitSelf), even if it is not registered or
  * attached yet.
  *
- * Recheck 22 slice 1: the store marks the card allowed at once, but the screen reads that change a little later, so when
- * the prompt closes the approved tile can still be attached (seen with another card still waiting for OK, with the
- * needs-OK banner dismissed or shown). The tile then left a frame later and focus went on to a neighbouring tile. So an
- * allowed card goes to its live card even while its tile is still attached.
+ * Recheck 22 slice 1: when the prompt closes, the consent state can already say the card is allowed while its tile
+ * t:<id> is still attached (seen with another card still waiting for OK, with the needs-OK banner dismissed or shown).
+ * The tile then left a frame later and focus went on to a neighbouring tile. So an allowed card goes to its live card
+ * even while its tile is still attached.
  */
 internal fun afterConsentReturn(fr: FocusReturn, tileAttached: Boolean, allowed: Boolean = false): FocusReturn {
     if (fr.removed) return fr
