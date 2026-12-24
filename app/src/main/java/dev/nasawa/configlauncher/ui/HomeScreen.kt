@@ -747,7 +747,8 @@ fun HomeScreen(vm: HomeViewModel) {
     // #369 RW-9: what the fetch scheduler needs to know. Home started is the lifecycle; the page is the one that has settled; covered is the drawer or any sheet.
     androidx.lifecycle.compose.LifecycleStartEffect(vm) {
         vm.refreshGates.start(); vm.refreshSources()
-        onStopOrDispose { vm.refreshGates.stop() }
+        // Grace #554 N1: leaving the app ends the post-Allow first-pin expectation, so no sheet pops on a later refresh.
+        onStopOrDispose { vm.refreshGates.stop(); vm.certPinPrompts.onLeftApp() }
     }
     LaunchedEffect(pager.settledPage, pages) { vm.refreshGates.setPage(pages.getOrNull(pager.settledPage)?.id) }
     val httpPromptShowing = vm.httpSecretPrompts.current.collectAsStateWithLifecycle().value != null

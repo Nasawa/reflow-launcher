@@ -270,6 +270,34 @@ class CertDetailAndCardTest {
         rule.onNodeWithContentDescription("Forget certificate for https://ha.example.com:8123. Can't be undone.").assertExists()
     }
 
+    /** Grace #554 N2 (U2): an origin that is approved but no longer declared keeps its pinned block under "Approved on this phone". */
+    @Test fun pinnedBlockStaysForAnApprovedOriginTheCardNoLongerDeclares() {
+        val approvedCfg = cfg()
+        val consent = allowedConsent(approvedCfg)
+        val edited = cfg(doc("""["https://other.example.com"]"""))
+        consent.settle(edited)
+        val pins = CertPins(tmp.newFolder(), clock = { 10L })
+        pins.trust(origin, fp1)
+        val d = ConsentUi.detail(
+            edited, consent.report(edited).single(), consent.entry("w-1"),
+            featureLevel = Elements.FL_FETCH,
+            certPin = { o -> pins.pin(o) },
+        )!!
+        assertTrue("still approved", d.approved.isNotEmpty())
+        assertEquals(fp1, d.certPins[origin])
+        rule.setContent {
+            MaterialTheme {
+                DetailScreen(
+                    d, { it }, onTurnOff = { null }, onAllow = {}, onForget = {}, onRemoveSite = { null }, onDismiss = {},
+                    snack = null, onSnack = {}, onUndo = {},
+                )
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("SHA-256: ${CertFingerprint.spoken(fp1)!!}").assertExists()
+        rule.onNodeWithContentDescription("Forget certificate for https://ha.example.com:8123. Can't be undone.").assertExists()
+    }
+
     private fun cardSpec(w: Int, h: Int): CardSpec.Spec {
         val raw = """{"id":"w-1","type":"card","requires":7,"page":"home","x":0,"y":0,"w":$w,"h":$h,"title":"Example Co",
             "layouts":{"1x1":[{"type":"text","text":"42"}]}}"""

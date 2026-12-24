@@ -21,6 +21,8 @@ class CertPinPrompts(
     private val pins: CertPins,
     private val waits: CertWaits,
     private val actions: CertPinActions,
+    /** Monotonic milliseconds (the app passes SystemClock.elapsedRealtime); measures the post-Allow expectation window. */
+    private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
 ) {
     enum class Mode { FirstPin, RePin }
 
@@ -40,7 +42,21 @@ class CertPinPrompts(
     val current: StateFlow<Prompt?> = _current
     private val queue = LinkedHashSet<Prompt>()
     /** Origins expected after `Allow` → the newest fetch attempt number when the expectation was made. */
-    private val pendingAfterAllow = LinkedHashMap<String, Long>()
+    /** Origins expected after Allow: the newest fetch attempt number when the expectation was made, and the clock at Allow. */
+    private val pendingAfterAllow = LinkedHashMap<String, Pair<Long, Long>>()
+
+    /**
+     * Grace #554 N1 (tofu-https §6: first trust never comes from a background refresh or a load, only from the follow-on right
+     * after Allow): a post-Allow expectation lasts at most [ALLOW_EXPECT_MS] from Allow, and ends when the user leaves the
+     * app ([onLeftApp]). 60 s covers the 10 s fetch budget, a handshake cancelled by another sheet covering home, and the retry
+     * once home is uncovered, while staying far short of a later background refresh.
+     */
+    private fun expired(at: Long) = clock() - at > ALLOW_EXPECT_MS
+
+    /** Grace #554 N1: the user left the app (home stopped): no post-Allow follow-on sheet may open afterwards. */
+    @Synchronized fun onLeftApp() {
+        pendingAfterAllow.clear()
+    }
 
     /** Queues [p] in FIFO order unless an entry for the same origin is already queued. */
     @Synchronized fun ask(p: Prompt) {
@@ -78,14 +94,15 @@ class CertPinPrompts(
                 ask(Prompt(o, seen.fingerprint, Mode.FirstPin))
             } else {
                 // Attempts numbered up to here started before `Allow`; only a later attempt can end this expectation.
-                pendingAfterAllow[o] = waits.lastFetchAttempt()
+                pendingAfterAllow[o] = waits.lastFetchAttempt() to clock()
             }
         }
     }
 
     /** Hook for [CertWaits.onRecorded]: opens the first-pin follow-on only for origins expected after `Allow`. */
     @Synchronized fun onWaitRecorded(seen: CertWaits.Seen) {
-        if (seen.why == CertWaits.Why.NeedsPin && pendingAfterAllow.remove(seen.origin) != null) {
+        val expected = pendingAfterAllow.remove(seen.origin)
+        if (seen.why == CertWaits.Why.NeedsPin && expected != null && !expired(expected.second)) {
             ask(Prompt(seen.origin, seen.fingerprint, Mode.FirstPin))
         }
     }
@@ -107,7 +124,8 @@ class CertPinPrompts(
      * `Allow` is still running for that origin, leaves the expectation alone (Grace, #546 review).
      */
     @Synchronized fun onFetchFinished(origin: String, attempt: Long, contacted: Boolean) {
-        val since = pendingAfterAllow[origin] ?: return
+        val (since, at) = pendingAfterAllow[origin] ?: return
+        if (expired(at)) { pendingAfterAllow.remove(origin); return }
         if (!contacted || attempt <= since) return
         if (waits.laterAttemptRunning(origin, since, attempt)) return
         pendingAfterAllow.remove(origin)
@@ -126,6 +144,11 @@ class CertPinPrompts(
         val p = _current.value ?: return
         queue.removeAll { it.origin == p.origin }
         advance()
+    }
+
+    companion object {
+        /** Grace #554 N1: how long a post-Allow expectation may wait for its fetch. */
+        const val ALLOW_EXPECT_MS = 60_000L
     }
 
     private fun advance() { _current.value = queue.firstOrNull() }

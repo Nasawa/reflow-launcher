@@ -30,7 +30,13 @@ import org.robolectric.annotation.Config
 class WidgetStackTileTest {
     @get:Rule val rule = createComposeRule()
     private val announced = mutableListOf<String>()
-    @org.junit.Before fun hookAnnouncements() { stackSwitchAnnounced = { announced += it } }
+    @org.junit.Before fun hookAnnouncements() {
+        stackSwitchAnnounced = { announced += it }
+        val am = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+            .getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager
+        org.robolectric.Shadows.shadowOf(am).setEnabled(true)
+        org.robolectric.Shadows.shadowOf(am).setTouchExplorationEnabled(true)
+    }
     @org.junit.After fun unhookAnnouncements() { stackSwitchAnnounced = null }
 
     private val p = Elements.Placement("home", 0, 0, 4, 2)
@@ -332,4 +338,72 @@ class WidgetStackTileTest {
         rule.runOnUiThread { actions.single().action() }
         assertEquals(1, undone)
     }
+
+    // ---- Grace #554 N3 (W1/W2): the stackCoords bounds fallback, used when there is no HomeTab holder ----
+
+    private fun a11yNodesNoTab(): Pair<android.view.accessibility.AccessibilityNodeProvider?, List<Pair<Int, android.view.accessibility.AccessibilityNodeInfo>>> {
+        val root = rule.onAllNodes(isRoot()).onFirst().fetchSemanticsNode().root as android.view.View
+        val p = root.accessibilityNodeProvider
+        val out = rule.onAllNodes(SemanticsMatcher("all") { true }, useUnmergedTree = true).fetchSemanticsNodes()
+            .mapNotNull { n -> p?.createAccessibilityNodeInfo(n.id)?.let { n.id to it } }
+        return p to out
+    }
+    private fun a11yLabel(i: android.view.accessibility.AccessibilityNodeInfo) = (i.contentDescription ?: i.text)?.toString().orEmpty()
+
+    private fun fallbackSetup(active: MutableState<String>, outside: MutableState<Boolean>) {
+        rule.setContent {
+            androidx.compose.material3.MaterialTheme {
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.size(80.dp).align(androidx.compose.ui.Alignment.BottomEnd).focusable()
+                        .semantics { contentDescription = "Outside target" })
+                    WidgetStackCell(
+                        stack = stackFor(active.value),
+                        cellWDp = 80.dp, cellHDp = 80.dp, baseXDp = 0.dp, baseYDp = 0.dp, columns = 4,
+                        reducedMotion = true, runtime = null, cards = null, stops = null, tab = null, onPage = true,
+                        onSelect = { _, mid -> active.value = mid }, onStackLong = {}, onTileTap = {}, onHostedTap = { null },
+                        onPermissions = {}, elementActions = { _, _ -> emptyList() },
+                        memberLabel = { if (it == "m1") "Weather" else "Calendar" },
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+    }
+
+    private fun focusA11y(label: String) {
+        val (p, nodes) = a11yNodesNoTab()
+        val hit = nodes.firstOrNull { a11yLabel(it.second) == label }
+        assertNotNull("no node " + label + "; have " + nodes.map { a11yLabel(it.second) }, hit)
+        rule.runOnUiThread { p!!.performAction(hit!!.first, android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }
+        rule.waitForIdle()
+        val f = p!!.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
+        assertEquals(label, f?.let(::a11yLabel))
+    }
+
+    private fun focusedLabels() = rule.onAllNodes(isFocused(), useUnmergedTree = true).fetchSemanticsNodes().map {
+        (if (it.config.contains(SemanticsProperties.ContentDescription)) it.config[SemanticsProperties.ContentDescription] else emptyList()).joinToString(",")
+    }
+
+    @Test fun fallbackBoundsSeeTalkBackFocusOnTheStackSoAPillTapParksFocusThere() {
+        val active = mutableStateOf("m1")
+        fallbackSetup(active, mutableStateOf(false))
+        focusA11y("Weather, widget stack, 1 of 2")
+        rule.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true).performClick()
+        rule.waitForIdle()
+        assertEquals("m2", active.value)
+        assertTrue("focus parked on the stack: " + focusedLabels(), focusedLabels().any { "widget stack" in it })
+    }
+
+    @Test fun fallbackBoundsSeeTalkBackFocusOutsideTheStackSoAPillTapLeavesFocusAlone() {
+        val active = mutableStateOf("m1")
+        fallbackSetup(active, mutableStateOf(true))
+        rule.onNodeWithContentDescription("Outside target").requestFocus()
+        rule.waitForIdle()
+        focusA11y("Outside target")
+        rule.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true).performClick()
+        rule.waitForIdle()
+        assertEquals("m2", active.value)
+        assertEquals("focus stayed outside: " + focusedLabels(), listOf("Outside target"), focusedLabels())
+    }
+
 }
