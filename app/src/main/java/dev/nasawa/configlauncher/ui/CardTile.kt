@@ -194,7 +194,9 @@ internal fun CardTile(
     val layout = CardResolve.chooseLayout(spec.layouts, spec.w, spec.h)
     val resolved = remember(spec, view.env, layout) { layout?.let { CardResolve.nodes(spec, it.nodes, view.env, words(context)) }.orEmpty() }
     val summary = spec.summary?.let { Bindings.expand(it, view.env) }?.takeIf { !it.empty && it.text.isNotBlank() }?.text
-    val dropped = remember { mutableStateMapOf<String, Boolean>() }
+    // Recheck 21 slice 4: keyed on the spec and the chosen layout, so a resize (another layout) or a content change starts
+    // from an empty map and the layout pass fills it again; an unkeyed map kept paths of the old layout that no longer drop.
+    val dropped = remember(spec, layout) { mutableStateMapOf<String, Boolean>() }
     // #535 item 5: tell status.json when this card leaves nodes out for space. Leaving composition (a page swipe) reports
     // nothing: the engine keeps the last count while the card is in the config.
     val dropReport = LocalDroppedRowsReport.current

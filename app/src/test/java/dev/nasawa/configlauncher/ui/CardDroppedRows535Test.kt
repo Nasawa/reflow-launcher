@@ -124,4 +124,48 @@ class CardDroppedRows535Test {
         e.poll(force = true)
         assertFalse(warningsOf(dir).toString(), warningsOf(dir).any { "left out" in it })
     }
+
+    private fun boundRows(rows: List<Int>, group: Boolean) : String {
+        val items = rows.joinToString(",") { """{"type":"text","text":"{data:Row$it|default:}","priority":${if (it > 2) 1 else 9}}""" }
+        return items
+    }
+
+    private fun boundSpec(group: Boolean) = CardFixtures.spec(
+        """{"id":"w-b","type":"card","requires":6,"page":"home","x":0,"y":0,"w":2,"h":2,"title":"T",
+           "capabilities":[{"kind":"ui.reload"}],
+           "layouts":{"2x2":[${if (group) """{"type":"column","children":[${boundRows((1..12).toList(), true)}]},{"type":"column","children":[${boundRows((21..32).toList(), true)}]}""" else boundRows((1..12).toList(), false)}]}}""")
+
+    private fun dataOf(rows: List<Int>) = "{" + rows.joinToString(",") { "\"Row$it\":\"Row $it\"" } + "}"
+
+    @Composable
+    private fun boundCard(spec: CardSpec.Spec, rows: List<Int>, h: Float) {
+        CompositionLocalProvider(LocalDroppedRowsReport provides { id, n -> reports += id to n }) {
+            CardTile(CardView(spec, CardFixtures.env(dataOf(rows)), false), 80f, androidx.compose.ui.Modifier.size(160.dp, h.dp))
+        }
+    }
+
+    @Test fun contentShrinksThroughDataSoEverythingFitsClearsTheReport() {
+        val rows = androidx.compose.runtime.mutableStateOf((1..12).toList() + (21..32).toList())
+        rule.setContent { boundCard(boundSpec(false), rows.value, 80f) }
+        rule.waitForIdle()
+        assertTrue("12 rows leave some out: $reports", reports.last().second > 0)
+        rows.value = listOf(1)
+        rule.waitForIdle()
+        assertEquals("3 rows fit: $reports", 0, reports.last().second)
+    }
+
+    @Test fun aPathThatDisappearedWithinTheSameCardIsPrunedAndOtherContainersKeepTheirs() {
+        val rows = androidx.compose.runtime.mutableStateOf((1..12).toList() + (21..32).toList())
+        rule.setContent { boundCard(boundSpec(true), rows.value, 80f) }
+        rule.waitForIdle()
+        val before = reports.last().second
+        assertTrue("both columns drop rows: $reports", before > 0)
+        // The first column loses rows 3..12, so its dropped paths disappear; the second column still drops rows.
+        rows.value = listOf(1, 2) + (21..32)
+        rule.waitForIdle()
+        val after = reports.last().second
+        println("PROBE nested before=$before after=$after reports=$reports")
+        assertTrue("the second column's dropped rows are still counted: $reports", after > 0)
+        assertTrue("the disappeared paths of the first column are pruned: before $before after $after", after < before)
+    }
 }
