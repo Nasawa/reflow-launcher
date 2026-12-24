@@ -63,7 +63,7 @@ Responsive: up to 3 `layouts` keyed by `"WxH"` with a **lowercase** `x` (e.g. `"
 ### Templating and binding
 
 - Reuse title-bar token grammar where useful (`{time:…}`, `{date:…}`, `{page}`, …).
-- **Relative time (cards):** token name `{relative}` (optional path `{relative:data.updatedAt}`; default = data file root `updatedAt`). Renders **`5 minutes ago` / `just now`** only — **no pattern** argument. Closed formatter, no scripts. Title bar stays absolute-only in v1.
+- **Relative time (cards):** token name `{relative}` (optional path `{relative:data.updatedAt}`; default = data file root `updatedAt`). Renders **`5 minutes ago` / `just now`** only — **no pattern** argument. Closed formatter, no scripts. Title bar stays absolute-only in v1. **`{relative}` (and `{relative:path}`) reads only the card's data file**, so **on a card with no data file, such as a fetch-only card, it shows `—`**; the card header's `as of` line still shows the fetch time (or `data.asOf`).
 - Data: `{data:path}` with a **strict JSON-path subset** (dot keys + `[index]`). Nothing is evaluated.
 - Missing path → `—` (never throw). Lists require arrays.
 
@@ -211,7 +211,9 @@ Consent map shape (per element id). **Never** store the approval secret / ceilin
 }
 ```
 
-Normative warning **name keys** (English sentences built in code; Pragma §17.13): `warn_consent_pending`, `warn_consent_again`, `warn_consent_off`, `warn_data_missing` (missing/unreadable `widgets-data/<id>.json` — **not** a consent state). Capability-skip and tap failures reuse the same status channel as elsewhere (`warn_capability_kind`; tap `warn_tap_host` / `warn_tap_scheme` already named above).
+Normative warning **name keys** (English sentences built in code; Pragma §17.13): `warn_consent_pending`, `warn_consent_again`, `warn_consent_off`, `warn_data_missing` (missing/unreadable `widgets-data/<id>.json` — **not** a consent state). **Dropped-rows note** (#535; in `warnings`, one line per card): a card whose layout leaves rows or items out for space adds `elements[N]: widget "<id>" doesn't have room for all of its content at this size, so 1 row or item is left out. Make the widget larger to show everything.` (`so N rows or items are left out` for more than one). It is cleared when the card reports that everything fits, or when the card leaves the config. See reflow-widgets.md §2.
+
+Capability-skip and tap failures reuse the same status channel as elsewhere (`warn_capability_kind`; tap `warn_tap_host` / `warn_tap_scheme` already named above).
 
 Enforcement: runtime can only perform APIs listed in the **approved** manifest for that id. Unknown `capabilities[].kind` on this launcher → **skip that element** with a warning (consent tile / "Update Reflow Launcher" or "Can't show", cells kept; `warn_capability_kind`) — **not** a whole-file B2 reject. Writers of a new kind MUST bump the feature level and set `requires` on every element that uses it so older phones hit the requires-skip path cleanly. `validate.py` / CI at the current feature level may still treat unknown kinds as errors so agents fail fast on typos. Undeclared use at runtime is impossible by construction.
 
