@@ -591,10 +591,14 @@ Manual (emulator and a phone against a self-signed LAN server, for example `http
 - `Forget certificate` asks first, then fetching pauses until the certificate is trusted again. `Forget approval` keeps the pin.
 - After a backup or device transfer, pins are not carried over.
 
+**Recheck 21:** the device recheck ran on `main` `ebad89a`: 36 pass, 11 partial, 1 fail. Its findings were fixed in #549–#554 (default focus on the certificate sheets and the `Forget certificate` dialog, focus after `Allow`, stack card size, the dropped-rows note, stack keyboard and TalkBack, and polish). A device re-check of those fixes is pending.
+
 ## 25. Widget stacks (#474) — shipped (S1–S5, #536–#540); device QA pending
 
 **Shipped: S1–S5 are built and merged on `main` `72d3c4f` (#536–#540).** The JVM, Robolectric and Compose checks landed with those PRs. The hardware and device QA rows (phone, TalkBack, keyboard focus, RTL, edit mode) are still pending device verification.
 Design: [design/widget-stacks.md](design/widget-stacks.md) §9–§10. UX: [ux.md](ux.md) §18. Debug and minified (r8) builds must agree.
+
+**Recheck 21:** the device recheck ran on `main` `ebad89a`: 36 pass, 11 partial, 1 fail. Its findings were fixed in #549–#554 (default focus on the certificate sheets and the `Forget certificate` dialog, focus after `Allow`, stack card size, the dropped-rows note, stack keyboard and TalkBack, and polish). A device re-check of those fixes is pending.
 
 | ID | Step | Check | Expected |
 |---|---|---|---|

@@ -32,6 +32,7 @@ object AgentDocs {
         "c57c542d65a484e69fcff76e290aa13c1e0575e6c362ad49a50790bfc35b4f63",   // #370 level 7: net.fetch, data.sources, auth, limits, trusted https and the import file are explained (the template no longer says it can't fetch)
         "3b3e2b8dd11c495a3f7f4f8018ae774d918bf49dbb3f6896c40fce14b0c422b1",   // #474 S1: element & widgetStack member limits
         "d3431c9e9d389118af6b718fcedd2a6401c92605ea9fa8b7bfb3f4e5e115a43e",   // #535: `{relative}` reads only the data file; SKILL.md linked by repo URL
+        "21ea059cba78cfc3c9bed861c5ac5842db844a75a68e20d5c817b7f41258d405",   // recheck 21 docs sync: self-signed hosts get a Trust certificate prompt
     )
 
     enum class Outcome { WROTE, UPDATED, UP_TO_DATE, USER_CHANGED, USER_DELETED, OFF, FAILED }

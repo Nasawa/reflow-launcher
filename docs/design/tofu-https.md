@@ -219,9 +219,11 @@ New \`fetch/CertPins.kt\`, modelled on \`HttpSecretAcks\`. File: \`filesDir/cons
   1. A follow-on sheet right after \`Allow\` on the approval sheet, when the fetch that follows \`Allow\` returns
      \`NeedsPin\` (same pattern as the \`http_secret_*\` follow-on).
   2. The \`Trust certificate…\` button on that origin's row in widget detail, whenever \`NeedsPin\` is waiting.
+- As built (#554): a fetch attempt cancelled while it runs (for example when another card's consent sheet covers home) counts as **not contacted**, so it doesn't end the post-\`Allow\` expectation, and the origin's first-pin sheet still opens when its handshake finishes.
 - **Changed certificate:** the \`Review certificate…\` button on that origin's row in widget detail.
 - **Several origins waiting:** one sheet at a time, in a FIFO queue, as \`HttpSecretPrompts\` does. \`Don't trust\` on
   one moves on to the next.
+- As built (#554): a follow-on sheet is queued when its handshake finishes, so when two cards are approved while both handshakes are still waiting, the sheets appear in the order the handshakes finish, not the order of the \`Allow\` taps. The queue is still first-in first-out by arrival.
 - The sheet pins exactly the fingerprint it displayed. If the server's certificate changed again after the sheet
   opened, the next fetch compares against the stored pin and, on a mismatch, waits as \`CertChanged\` again.
 
@@ -250,7 +252,7 @@ New \`warn_cert_needs_pin\`:
 
 ### 8.3 Reopening after \`Don't trust\` (widget detail page)
 
-On that origin's capability row under \`Approved on this phone:\`, mirroring the secret rows:
+On that origin's capability row under \`Approved on this phone:\`, mirroring the secret rows. As built (#554), when nothing is approved (after \`Forget approval\`, or on a card that was never approved) there is no \`Approved on this phone:\` section, so the waiting state and its button show instead under the \`https://\` origin the card declares in \`This widget can:\`:
 
 - **First-trust waiting:** state line \`Waiting for your OK to trust its certificate\`; button \`Trust certificate…\`
   (TalkBack: \`Trust certificate for %1$s\`). Card \`as of\` status line: \`Certificate not trusted\`
@@ -274,7 +276,7 @@ Confirm dialog (initial focus on \`Cancel\`, no Undo, no History row):
 - Buttons: \`Forget\` / \`Cancel\`
 - Snackbar: \`Certificate forgotten.\` (4 s, no Undo)
 
-\`Forget approval\` leaves pins alone, because pins are shared per origin across widgets.
+\`Forget approval\` leaves pins alone, because pins are shared per origin across widgets. As built (#554), after \`Forget approval\` the pinned SHA-256 block stays on the detail page under its origin, now under \`This widget can:\`, with \`Copy fingerprint\` and \`Forget certificate\`, so a pin shared with other widgets can still be seen and forgotten. When nothing is approved, the waiting state and the pinned block also show under \`This widget can:\`, even on a card that was never approved.
 
 ### 8.6 Fingerprint display
 
@@ -290,7 +292,7 @@ Confirm dialog (initial focus on \`Cancel\`, no Undo, no History row):
 
 ### 8.7 Several origins waiting
 
-One sheet at a time, FIFO, matching \`HttpSecretPrompts\`.
+One sheet at a time, FIFO, matching \`HttpSecretPrompts\`. Follow-on sheets after \`Allow\` arrive when their handshakes finish, so with two cards approved while both handshakes wait, the sheets open in handshake-finish order, not \`Allow\`-tap order (#554).
 
 ## 9. Test matrix
 
