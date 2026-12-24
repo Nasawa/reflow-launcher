@@ -29,6 +29,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -66,24 +67,29 @@ internal fun StackDotsPill(
     spanH: Int,
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
-    /** Recheck 21 slice 5: called on the finger-down, before the click. */
+    /** Recheck 21 slice 5: called on the finger-down (Initial pass), before the touch can drop focus and before the click. */
     onPress: () -> Unit = {},
 ) {
     val geom = WidgetStackUi.pillGeometry(count, spanH)
     if (!geom.visible) return
     val pillDesc = stringResource(R.string.stack_pill_a11y, activeIndex + 1, count)
-    val pillSource = remember { MutableInteractionSource() }
     val press by rememberUpdatedState(onPress)
-    LaunchedEffect(pillSource) {
-        pillSource.interactions.collect { if (it is androidx.compose.foundation.interaction.PressInteraction.Press) press() }
-    }
     Box(
         modifier = modifier
             .padding(bottom = geom.bottomOffsetDp.dp)
             .size(geom.hitWidthDp.dp, geom.hitHeightDp.dp)
             .focusProperties { canFocus = false }
+            // Recheck 21 slice 5: note where focus is on the finger-down (Initial pass), before the touch can drop it.
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        if (e.changes.any { it.pressed && !it.previousPressed }) press()
+                    }
+                }
+            }
             .clickable(
-                interactionSource = pillSource,
+                interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onNext,
             )

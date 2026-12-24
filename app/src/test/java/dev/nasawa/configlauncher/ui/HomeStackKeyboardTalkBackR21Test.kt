@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
@@ -71,7 +72,15 @@ class HomeStackKeyboardTalkBackR21Test {
     @get:Rule val chain: RuleChain = RuleChain.outerRule(seed).around(compose)
 
     private val announced = mutableListOf<String>()
-    @Before fun hook() { stackSwitchAnnounced = { announced += it } }
+    private lateinit var amShadow: org.robolectric.shadows.ShadowAccessibilityManager
+    @Before fun hook() {
+        stackSwitchAnnounced = { announced += it }
+        val am = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+            .getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager
+        amShadow = org.robolectric.Shadows.shadowOf(am)
+        amShadow.setEnabled(true)
+        amShadow.setTouchExplorationEnabled(true)
+    }
     @After fun unhook() { stackSwitchAnnounced = null }
 
     private fun said(n: SemanticsNode): String =
@@ -156,6 +165,9 @@ class HomeStackKeyboardTalkBackR21Test {
         compose.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true).performClick()
         compose.waitForIdle()
         assertEquals(listOf("Stack Card, 2 of 2"), announced)
+        val events = amShadow.getSentAccessibilityEvents()
+        assertTrue("the view sent a TYPE_ANNOUNCEMENT with the switch text: " + events.map { it.eventType.toString() + ":" + it.text },
+            events.any { e -> e.eventType == AccessibilityEvent.TYPE_ANNOUNCEMENT && e.text.any { it.toString() == "Stack Card, 2 of 2" } })
         // The hook sits right after the view's announceForAccessibility call, so it records what was spoken.
         assertTrue("no live-region node carries the announcement", compose.onAllNodesWithContentDescription("Stack Card, 2 of 2", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
     }
@@ -195,7 +207,16 @@ class HomeStackKeyboardTalkBackR21Test {
         compose.runOnUiThread { h.getChildAt(1).requestFocus() }
         compose.waitForIdle()
         assertEquals("B2", focused())
-        compose.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true).performClick()
+        // A finger-down on the pill can take the window into touch mode, which drops the member control's focus before
+        // the click runs. Record the press, drop that focus, then click.
+        val pill = compose.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true)
+        pill.performTouchInput { down(center) }
+        compose.waitForIdle()
+        println("PILL after down: " + focused())
+        compose.runOnUiThread { h.getChildAt(1).clearFocus() }
+        compose.waitForIdle()
+        println("PILL after clear: " + focused())
+        pill.performTouchInput { up() }
         compose.waitForIdle()
         val f = focused()
         assertTrue("focus stayed on the stack after the pill tap, was " + f + "; " + dump(), f.contains("widget stack") || f == "HOST" || f.endsWith("790x588}"))
