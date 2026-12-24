@@ -193,7 +193,28 @@ internal fun WidgetStackCell(
         if (a11y && containerHolder != null) runCatching { requestAccessibilityFocus(containerHolder) }
     }
 
-    fun switchMember(delta: Int, parkFocus: Boolean) {
+    /** Grace #553 B1: TalkBack focus is somewhere inside this stack (the container, the member, or a control inside it). */
+    fun a11yFocusInStack(): Boolean {
+        if (a11yInsideMember()) return true
+        val root = announceView
+        val focused = root.accessibilityNodeProvider?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
+            ?: return false
+        val b = android.graphics.Rect().also { focused.getBoundsInScreen(it) }
+        val loc = IntArray(2).also { root.getLocationOnScreen(it) }
+        val stackBounds = containerHolder?.let { h ->
+            // The container's own bounds, from its semantics holder when it is laid out.
+            runCatching { h.node?.boundsInWindow() }.getOrNull()
+        }
+        if (stackBounds != null && !stackBounds.isEmpty) {
+            val l = stackBounds.left + loc[0]; val t = stackBounds.top + loc[1]
+            return b.centerX() >= l && b.centerX() <= l + stackBounds.width && b.centerY() >= t && b.centerY() <= t + stackBounds.height
+        }
+        // No holder (tests without a HomeTab): fall back to the label the member node carries.
+        val d = (focused.contentDescription ?: focused.text)?.toString().orEmpty()
+        return "widget stack" in d || d.startsWith("Widget stack")
+    }
+
+    fun switchMember(delta: Int, parkFocus: Boolean, fromA11yAction: Boolean = false) {
         val nextId = WidgetStackUi.stepMemberId(shownIds, stack.active.id, delta) ?: return
         if (nextId == stack.active.id) return
         val nextIdx = shownIds.indexOf(nextId).coerceAtLeast(0)
@@ -201,8 +222,10 @@ internal fun WidgetStackCell(
         // so removing/replacing the active member never drops focus to a neighbouring widget or the page label.
         // Recheck 21 slice 5: focus inside a hosted member's own views (keyboard or TalkBack) counts too, and it is parked
         // on the container BEFORE the member is released, so the release never hands focus to a neighbour or folder label.
-        val a11y = a11yInsideMember()
-        if (parkFocus || focusInStack()) parkOnContainer(a11y)
+        // Grace #553 B1: a TalkBack action always parks TalkBack focus, for every member type; otherwise park it when
+        // TalkBack focus is inside the stack (a card member's node is Compose, not a hosted View).
+        val a11y = fromA11yAction || a11yFocusInStack()
+        if (parkFocus || focusInStack() || a11y) parkOnContainer(a11y)
         (stack.active as? WidgetStackUi.ActiveMember.Hosted)?.let { h ->
             if (insideView(memberHost, memberHost?.findFocus())) tab?.releaseHostFocus("h:" + h.tile.id)
         }
@@ -231,8 +254,8 @@ internal fun WidgetStackCell(
     }
     val stackActions = buildList {
         if (shownCount > 1) {
-            add(CustomAccessibilityAction(nextActionLabel) { switchMember(+1, parkFocus = true); true })
-            add(CustomAccessibilityAction(prevActionLabel) { switchMember(-1, parkFocus = true); true })
+            add(CustomAccessibilityAction(nextActionLabel) { switchMember(+1, parkFocus = true, fromA11yAction = true); true })
+            add(CustomAccessibilityAction(prevActionLabel) { switchMember(-1, parkFocus = true, fromA11yAction = true); true })
         }
         addAll(elementActions(stack.id, activeKind))
     }
@@ -242,6 +265,7 @@ internal fun WidgetStackCell(
         stringResource(R.string.hosted_size_cue_a11y)
     } else null
     val stackDesc = if (sizeCueA11y != null) "$baseDesc$sizeCueA11y" else baseDesc
+    val containerDesc = stringResource(R.string.stack_container_a11y, stack.shownIndex + 1, shownCount)
 
     val slotW = cellWDp * p.w
     val slotH = cellHDp * p.h
@@ -278,6 +302,9 @@ internal fun WidgetStackCell(
                 // Recheck 21 slice 5 (§7.3): the active member's own node carries the stack description and actions. A live
                 // card member without a rendered view has no node of its own, so the container keeps them as a fallback.
                 if (!memberHasNode) contentDescription = stackDesc
+                // Grace #553 B1: the container is a keyboard Tab stop and the TalkBack park target, so it always has a
+                // label of its own: "Widget stack, n of m". The member keeps the full "<member>, widget stack, n of m".
+                else contentDescription = containerDesc
                 if (!memberHasNode && stackActions.isNotEmpty()) customActions = stackActions
             },
     ) {

@@ -177,7 +177,10 @@ fun HostedPlaceholder(tile: HostedWidgets.Tile, onLong: () -> Unit, onTap: (() -
     val label = tile.label ?: tile.id
     val reason = reasonRes(tile)?.let { stringResource(it) } ?: ""
     val cue = if (tile.range != null) stringResource(R.string.hosted_size_cue_a11y) else ""
-    val said = stackA11y ?: ((if (reason.isEmpty()) stringResource(R.string.hosted_a11y_plain, label) else stringResource(R.string.hosted_a11y, label, reason)) + cue)
+    // Grace #553 N1: inside a stack the placeholder keeps its reason (and size cue) after the stack description.
+    val said = if (stackA11y != null)
+        stackA11y + (if (reason.isEmpty()) "" else ", " + reason.replaceFirstChar { it.lowercase() }) + (if (stackA11y.endsWith(cue)) "" else cue)
+    else ((if (reason.isEmpty()) stringResource(R.string.hosted_a11y_plain, label) else stringResource(R.string.hosted_a11y, label, reason)) + cue)
     val icon = remember(tile.pkg) {
         runCatching { ctx.packageManager.getApplicationIcon(tile.pkg).toBitmap(96, 96).asImageBitmap() }.getOrNull()
     }

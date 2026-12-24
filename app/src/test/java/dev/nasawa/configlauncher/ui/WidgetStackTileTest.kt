@@ -187,8 +187,10 @@ class WidgetStackTileTest {
         rule.waitForIdle()
         assertEquals("m2", active)
         // Recheck 21 slice 5: focus is parked on the stack container; the member node now carries the stack description.
-        rule.onNodeWithContentDescription("Calendar, widget stack, 2 of 2").assertIsNotFocused()
+        rule.onNode(hasContentDescription("Calendar, widget stack, 2 of 2", substring = true)).assertIsNotFocused()
         assertEquals(1, rule.onAllNodes(isFocused()).fetchSemanticsNodes().size)
+        // Grace #553 B1: the container is labelled "Widget stack, n of m".
+        rule.onNode(isFocused()).assert(hasContentDescription("Widget stack, 2 of 2"))
         rule.onNode(isFocused()).assert(hasContentDescription("Neighbour").not())
     }
 

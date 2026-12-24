@@ -98,7 +98,7 @@ class HomeStackKeyboardTalkBackR21Test {
         for (h in hosts()) {
             val f = h.findFocus()
             if (f is Button) return f.text.toString()
-            if (f != null && f === h) return "HOST"
+            if (f != null && f === h) return "HOST:" + (h.createAccessibilityNodeInfo().contentDescription ?: "")
         }
         return compose.onAllNodes(isFocused(), useUnmergedTree = true).fetchSemanticsNodes().joinToString("|") { n ->
             said(n).ifEmpty { "{" + n.id + " " + n.boundsInRoot.let { b -> b.left.toInt().toString() + "," + b.top.toInt().toString() + " " + b.width.toInt() + "x" + b.height.toInt() } + "}" }
@@ -185,8 +185,7 @@ class HomeStackKeyboardTalkBackR21Test {
         compose.waitForIdle()
         compose.waitForIdle()
         val f = focused()
-        println("AFTER NEXT " + f + " hosts=" + hosts().size)
-        assertTrue("focus stayed on the stack after Next widget, was " + f + "; nodes " + dump(), f.contains("widget stack") || f == "HOST" || f.endsWith("790x588}"))
+        assertTrue("focus stayed on the stack after Next widget, was " + f + "; nodes " + dump(), f == "Widget stack, 2 of 2")
     }
 
     /** 4: Tab reaches a hosted member's own controls after the stack container. */
@@ -194,7 +193,6 @@ class HomeStackKeyboardTalkBackR21Test {
         addControls(host())
         val seen = mutableListOf(focused())
         repeat(16) { key(Key.Tab); seen += focused() }
-        println("SEQ " + seen)
         assertTrue("Tab reached B1..B3: " + seen, seen.containsAll(listOf("B1", "B2", "B3")))
         val i = seen.indexOf("B1")
         assertEquals(seen.toString(), listOf("B1", "B2", "B3"), seen.subList(i, i + 3))
@@ -212,18 +210,16 @@ class HomeStackKeyboardTalkBackR21Test {
         val pill = compose.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true)
         pill.performTouchInput { down(center) }
         compose.waitForIdle()
-        println("PILL after down: " + focused())
         compose.runOnUiThread { h.getChildAt(1).clearFocus() }
         compose.waitForIdle()
-        println("PILL after clear: " + focused())
         pill.performTouchInput { up() }
         compose.waitForIdle()
         val f = focused()
-        assertTrue("focus stayed on the stack after the pill tap, was " + f + "; " + dump(), f.contains("widget stack") || f == "HOST" || f.endsWith("790x588}"))
+        assertTrue("focus stayed on the stack after the pill tap, was " + f + "; " + dump(), f == "Widget stack, 2 of 2")
     }
 
-    /** The stack container is the unlabelled 790x588 stop just before the member's controls (see the Tab sequence). */
-    private fun focusContainer() = tabTo({ focused().endsWith("790x588}") }, "the stack container")
+    /** The stack container's labelled stop, "Widget stack, n of m" (Grace #553 B1). */
+    private fun focusContainer() = tabTo({ focused().startsWith("Widget stack, ") }, "the stack container")
 
     /** 6: Menu and held Enter on the stack container open the stack sheet; Shift+F10 does not. */
     @Test fun menuOnTheStackContainerOpensTheStackSheet() {
@@ -264,5 +260,107 @@ class HomeStackKeyboardTalkBackR21Test {
         assertTrue("Left from inside the member did not switch the stack", announced.isEmpty())
         assertFalse("Left from inside the member moved focus out of the member's controls, was " + f, f == "B1")
     }
-}
 
+    // ---- Grace #553 B1 and survivor tests ----
+
+    private fun rootProviderView(): View {
+        fun find(v: View): View? {
+            if (v.accessibilityNodeProvider != null && v.javaClass.name.contains("AndroidComposeView")) return v
+            if (v is ViewGroup) for (i in 0 until v.childCount) find(v.getChildAt(i))?.let { return it }
+            return null
+        }
+        return find(compose.activity.window.decorView) ?: compose.activity.window.decorView
+    }
+
+    private fun provider() = rootProviderView().accessibilityNodeProvider
+
+    /** Every accessibility node: Compose semantics nodes (unmerged tree) plus hosted widget views. */
+    private fun a11yNodes(): List<Pair<Int, android.view.accessibility.AccessibilityNodeInfo>> {
+        val p = provider() ?: return emptyList()
+        val out = ArrayList<Pair<Int, android.view.accessibility.AccessibilityNodeInfo>>()
+        for (n in compose.onAllNodes(SemanticsMatcher("all") { true }, useUnmergedTree = true).fetchSemanticsNodes())
+            p.createAccessibilityNodeInfo(n.id)?.let { out += n.id to it }
+        return out
+    }
+
+    private fun label(info: android.view.accessibility.AccessibilityNodeInfo) = (info.contentDescription ?: info.text)?.toString().orEmpty()
+
+    private fun a11yFocused(): android.view.accessibility.AccessibilityNodeInfo? =
+        provider()?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
+
+    private fun setHostA11yFocus(h: LongPressHostView) {
+        compose.runOnUiThread { h.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }
+        compose.waitForIdle()
+    }
+
+    private fun setA11yFocus(match: (String) -> Boolean): String {
+        val hit = a11yNodes().firstOrNull { match(label(it.second)) }
+        assertNotNull("no accessibility node matches; have " + a11yNodes().map { label(it.second) }, hit)
+        val ok = provider()!!.performAction(hit!!.first, android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+        compose.waitForIdle()
+        assertTrue("could not put TalkBack focus on " + label(hit.second) + " (ok=" + ok + ")", a11yFocused()?.let { match(label(it)) } == true)
+        return label(hit.second)
+    }
+
+    private fun runStackAction(name: String) {
+        val hit = a11yNodes().firstOrNull { (_, i) -> i.actionList.any { it.label?.toString() == name } }
+        assertNotNull("no node offers " + name + "; have " + a11yNodes().map { label(it.second) }, hit)
+        val a = hit!!.second.actionList.first { it.label?.toString() == name }
+        compose.runOnUiThread { provider()!!.performAction(hit.first, a.id, null) }
+        compose.waitForIdle()
+        compose.waitForIdle()
+    }
+
+    /** Grace #553 B1: TalkBack focus on a card member, then Next widget: a labelled node has TalkBack focus. */
+    @Test fun cardMemberTalkBackNextWidgetLeavesTalkBackFocusOnALabelledNode() {
+        host()
+        compose.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+        setA11yFocus { it.startsWith("Stack Card, widget stack, 2 of 2") }
+        runStackAction("Next widget")
+        val f = a11yFocused()
+        assertNotNull("TalkBack focus was lost after Next widget on a card member", f)
+        assertTrue("TalkBack focus is on an unlabelled node after Next widget", label(f!!).isNotEmpty())
+        assertTrue("TalkBack focus stayed on the stack, was " + label(f), label(f).contains("widget stack", ignoreCase = true))
+    }
+
+    /** Grace #553 B1: TalkBack focus on a hosted member, then Next widget: a labelled node has TalkBack focus. */
+    @Test fun hostedMemberTalkBackNextWidgetLeavesTalkBackFocusOnALabelledNode() {
+        val h = host()
+        setHostA11yFocus(h)
+        assertTrue("TalkBack focus is on the hosted member", h.isAccessibilityFocused)
+        val next = h.createAccessibilityNodeInfo().actionList.first { it.label?.toString() == "Next widget" }
+        compose.runOnUiThread { h.performAccessibilityAction(next.id, null) }
+        compose.waitForIdle()
+        compose.waitForIdle()
+        val f = a11yFocused()
+        assertNotNull("TalkBack focus was lost after Next widget on a hosted member", f)
+        assertTrue("TalkBack focus is on an unlabelled node after Next widget", label(f!!).isNotEmpty())
+        assertTrue("TalkBack focus stayed on the stack, was " + label(f), label(f).contains("widget stack", ignoreCase = true))
+    }
+
+    /** Grace #553 B1: the container's Tab stop is labelled, and every keyboard-focusable Compose node has a label or text. */
+    @Test fun stackContainerTabStopIsLabelled() {
+        host()
+        focusContainer()
+        val f = compose.onAllNodes(isFocused(), useUnmergedTree = true).fetchSemanticsNodes()
+        assertEquals(1, f.size)
+        assertEquals("Widget stack, 1 of 2", said(f[0]))
+    }
+
+    /** Grace #553 M12: a pill tap while focus is outside the stack leaves focus where it was. */
+    @Test fun pillTapWithFocusOutsideTheStackLeavesFocusAlone() {
+        host()
+        compose.onNode(hasText("AppA") or hasContentDescription("AppA")).performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.waitForIdle()
+        val before = focused()
+        val focusedBefore = compose.onAllNodes(isFocused(), useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()?.id
+        compose.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true).performTouchInput { down(center); up() }
+        compose.waitForIdle()
+        assertEquals(listOf("Stack Card, 2 of 2"), announced)
+        val appA = compose.onNode(hasText("AppA") or hasContentDescription("AppA")).fetchSemanticsNode().id
+        val focusedIds = compose.onAllNodes(isFocused(), useUnmergedTree = true).fetchSemanticsNodes().map { it.id }
+        assertTrue("AppA had focus before the pill tap: before=" + before, before == "AppA" || focusedBefore == appA)
+        assertTrue("focus stayed on AppA, now " + focused() + " ids " + focusedIds, focused() == "AppA" || appA in focusedIds)
+    }
+}

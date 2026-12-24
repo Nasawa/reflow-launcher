@@ -514,6 +514,8 @@
     <!-- #474 S4: Widget stack TalkBack, dots pill, long-press sheet, and Undo copy (docs/design/widget-stacks.md §7). -->
     <!-- %1$s = active member name, %2$d = 1-based position, %3$d = total shown members -->
     <string name="stack_a11y">%1$s, widget stack, %2$d of %3$d</string>
+    <!-- Grace #553 B1: the stack container's own label (a keyboard Tab stop and the TalkBack park target). -->
+    <string name="stack_container_a11y">Widget stack, %1$d of %2$d</string>
     <string name="stack_switched_a11y">%1$s, %2$d of %3$d</string>
     <string name="stack_action_next">Next widget</string>
     <string name="stack_action_prev">Previous widget</string>

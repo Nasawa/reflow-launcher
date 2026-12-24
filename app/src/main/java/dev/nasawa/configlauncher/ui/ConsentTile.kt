@@ -97,7 +97,8 @@ fun ConsentTile(tile: ConsentUi.Tile, onReview: () -> Unit, modifier: Modifier =
     // title is optional (#160): an untitled card is named by its id, on screen and in TalkBack.
     val title = consentText(tile.title) ?: tile.id
     val lower = reason.replaceFirstChar { it.lowercase() }
-    val said = stackA11y ?: stringResource(R.string.tile_a11y, title ?: "", lower)
+    // Grace #553 N1: inside a stack the consent placeholder keeps its reason after the stack description.
+    val said = if (stackA11y != null) "$stackA11y, $lower" else stringResource(R.string.tile_a11y, title ?: "", lower)
     val review = stringResource(R.string.widget_action_review)
     val outline = Color(0x66FFFFFF)
     // #460: the same short/long split as every other home item (CenterKey). A short Enter opens Review on

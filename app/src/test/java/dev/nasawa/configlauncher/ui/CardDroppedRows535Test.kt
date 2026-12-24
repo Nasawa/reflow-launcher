@@ -269,7 +269,6 @@ class CardDroppedRows535Test {
         rows.value = (21..32).toList() + (41..52).toList()
         rule.waitForIdle()
         val seq = reports.drop(before - 1).map { it.second }
-        println("N3SEQ " + seq)
         val settled = reports.last().second
         assertTrue("the remaining columns still drop rows: $reports", settled > 0)
         assertTrue("no report dips below the settled count: $seq", seq.all { it >= settled })
