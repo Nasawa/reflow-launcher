@@ -257,6 +257,20 @@ class CertDefaultFocusTest {
         assertEquals(listOf(0, 1), listOf(trusted, dontTrusted))
     }
 
+    @Test fun enterHeldFromBeforeThePromptOpenedFiresNothingWhenReleased() {
+        // Grace #550 X3: a key held down before the prompt opened reaches it only as repeats (repeatCount > 0) and the up.
+        // Repeats must not arm the press, so the release fires nothing.
+        showSheet(CertPinPrompts.Mode.FirstPin)
+        repeat(3) { sendKey(android.view.KeyEvent.KEYCODE_ENTER, down = true, repeat = it + 1) }
+        sendKey(android.view.KeyEvent.KEYCODE_ENTER, down = false)
+        assertEquals(listOf(0, 0), listOf(trusted, dontTrusted))
+        assertEquals(listOf("Don't trust"), focusedTexts())
+        // A real press afterwards still works.
+        sendKey(android.view.KeyEvent.KEYCODE_ENTER, down = true)
+        sendKey(android.view.KeyEvent.KEYCODE_ENTER, down = false)
+        assertEquals(listOf(0, 1), listOf(trusted, dontTrusted))
+    }
+
     @Test fun strayKeyUpWithoutDownFiresNothing() {
         showForget()
         sendKey(android.view.KeyEvent.KEYCODE_ENTER, down = false)

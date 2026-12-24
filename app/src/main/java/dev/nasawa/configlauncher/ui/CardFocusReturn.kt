@@ -28,6 +28,27 @@ internal class FocusReturn(val key: String, val neighbours: List<String>, val re
 internal fun HomeTab.focusReturnFor(key: String) = FocusReturn(key, neighbours(key))
 
 /**
+ * Recheck 21 slice 3 (Grace #550 W3): the focus return after a consent prompt closes, as a pure function.
+ * [fr] is the return recorded when the prompt (or the tile's sheet) opened, [tileAttached] whether the tile t:<id> is
+ * still attached. A removed return (Remove from home, or Move to… another page) is kept as it is, so focus goes to a
+ * neighbour at once. A tile that is still there, or a return that is not a tile, keeps the usual rules. Otherwise Allow
+ * turned the tile into the live card l:<id>, so focus goes to it and waits for it (awaitSelf), even if it is not
+ * registered or attached yet.
+ */
+internal fun afterConsentReturn(
+    fr: FocusReturn,
+    tileAttached: Boolean,
+    /** Whether the live card l:<id> is attached / registered as a stop. Not used: the live card may not be composed yet when Allow closes the prompt. */
+    liveAttached: Boolean = false,
+    liveRegistered: Boolean = false,
+): FocusReturn {
+    if (fr.removed) return fr
+    if (!fr.key.startsWith("t:") || tileAttached) return fr
+    val live = "l:" + fr.key.removePrefix("t:")
+    return FocusReturn(live, fr.neighbours, arriving = true, awaitSelf = true)
+}
+
+/**
  * Where focus goes back to (#439, #443). One rule for every way a stop leaves or is left: the stop itself while it is
  * there (a closed sheet, a cancelled Move or Resize); once it is gone, the next stop on its page, else the one before
  * it, else the page itself (its label, then its dots), else the top bar (its first button). Next-first matches the Tab and TalkBack order.
