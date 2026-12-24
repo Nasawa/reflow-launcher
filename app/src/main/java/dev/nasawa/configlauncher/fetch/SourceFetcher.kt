@@ -106,10 +106,13 @@ class SourceFetcher(
         // True once the request reached the client; an attempt that returned early (unapproved, secret missing, …) never
         // contacted the origin, so it says nothing about a certificate wait there.
         var contacted = false
+        var cancelled = false
         try {
-            return fetchAttempt(r, attempt, origins) { contacted = true }
+            return fetchAttempt(r, attempt, origins) { contacted = true }.also { cancelled = it == Outcome.Cancelled }
         } finally {
-            certWaits.endFetchAttempt(attempt, origins, contacted)
+            // Recheck 21 slice 6 (#371): a cancelled attempt (a gate closed, e.g. the next card's consent sheet covered home)
+            // says nothing about the certificate, so it must not end the post-`Allow` expectation.
+            certWaits.endFetchAttempt(attempt, origins, contacted && !cancelled)
         }
     }
 
