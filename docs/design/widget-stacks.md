@@ -170,7 +170,7 @@ input, never about state.
 - An edit that would leave zero members deletes the stack (and frees its cells). A file with an empty `members`
   is rejected (§2.2).
 - Removing the stack removes all members. Both removals offer the 10 s Undo snackbar (§7.5).
-- The `Remove stack` snackbar from the stack sheet (#554) names the active member by the sheet header rule: the active member's title, else its member id, else the stack id. A stack has no title of its own, so before #554 it showed the raw stack id.
+- The removal snackbar for a stack names the active member by the sheet header rule: the active member's title, else its member id, else the stack id. A stack has no title of its own, so before #554 it showed the raw stack id. Since #556 this holds on every removal path, not only `Remove stack` in the stack sheet: TalkBack's `Remove from home` custom action on the stack goes through the same `removeElement`, which names a stack with `WidgetStackUi.activeLabel` (#556).
 - Adding a member, reordering, and drag-to-stack are file edits in v1.
 
 ## 6. The shown member and rendering

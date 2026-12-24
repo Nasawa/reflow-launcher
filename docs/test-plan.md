@@ -587,6 +587,7 @@ Automated (JVM, `TestNet.kt` / `TestTls`, not MockWebServer):
 
 Manual (emulator and a phone against a self-signed LAN server, for example `https://ha.lan:8123`):
 - Approving a widget whose server is self-signed opens the `Trust this certificate?` sheet after `Allow`. `Don't trust` leaves fetching from that origin paused; `Trust certificate…` on the detail page reopens it; `Trust certificate` makes the card update.
+- Since #556, the `Trust this certificate?` sheet after `Allow` opens only while home stays started and within 60 s of `Allow` (monotonic clock; exactly 60 s still counts). Leaving the app, or a recreate on rotate, fold or multi-window resize, ends that expectation, and so does more than 60 s. Afterwards a later refresh opens no sheet; `Trust certificate…` on the detail page still does.
 - Replacing the server certificate shows `Certificate changed` behaviour: stale data, `Paused: certificate changed`, and only `Trust new certificate` resumes fetching.
 - `Forget certificate` asks first, then fetching pauses until the certificate is trusted again. `Forget approval` keeps the pin.
 - After a backup or device transfer, pins are not carried over.
