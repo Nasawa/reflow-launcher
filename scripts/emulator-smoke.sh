@@ -131,4 +131,49 @@ OUT=smoke/ps.txt adb_retry adb shell "ps -A 2>/dev/null || ps"
 grep -q "$PKG" smoke/ps.txt || fail "process not running"
 # The on-device file must still be the card seed (a {data:…} token), so this start decoded Card.
 grep -q '{data:monitors.summary}' smoke/seeded-on-device.json || fail "seeded card config missing on device"
+
+# Recheck 21 slice 1: the TOFU prompts put focus on the safe button (`Don't trust` on the first-pin and changed-certificate
+# sheets, `Cancel` in the Forget certificate dialog) even when the window opens in touch mode. A debug-only activity (app/src/debug, CertFocusProbeActivity) shows each prompt, so no
+# self-signed HTTPS server is needed. Each prompt is opened fresh by `am start` (no touch yet), then a tap on the prompt's
+# title text (not a button) puts the window in touch mode as a finger touch on a phone does; the uiautomator dump must then
+# show the safe button focused (scripts/cert_focus_check.py). The Forget dialog's Tab order is covered by the JVM tests.
+# Set SMOKE_CERT_FOCUS=0 to skip this check.
+cert_focus_dump() {  # cert_focus_dump <name>
+  timeout 30 adb shell uiautomator dump /data/local/tmp/cert-$1.xml > /dev/null || return $?
+  timeout 30 adb exec-out cat /data/local/tmp/cert-$1.xml > "smoke/cert-$1.xml" || return $?
+  tr -d '\r' < "smoke/cert-$1.xml" > "smoke/cert-$1.xml.tmp" && mv "smoke/cert-$1.xml.tmp" "smoke/cert-$1.xml"
+}
+cert_focus_open() {  # cert_focus_open <screen>
+  adb shell am force-stop "$PKG" || return $?
+  adb shell am start -W -n "$PKG/$NS.CertFocusProbeActivity" --es screen "$1" || return $?
+  sleep 3
+}
+cert_focus_title_xy() {  # cert_focus_title_xy <dump> <title prefix>: centre of the title text node
+  python3 - "$1" "$2" <<'PY'
+import sys, xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+for n in root.iter("node"):
+    if (n.get("text") or "").startswith(sys.argv[2]):
+        x1, y1, x2, y2 = [int(v) for v in n.get("bounds").replace("][", ",").strip("[]").split(",")]
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+PY
+}
+cert_focus_check() {
+  local screen title safe xy
+  for spec in "first|Trust this certificate?|Don't trust" "changed|Certificate changed|Don't trust" "forget|Forget certificate for|Cancel"; do
+    IFS='|' read -r screen title safe <<< "$spec"
+    adb_retry cert_focus_open "$screen" || { echo "INFRA: could not open the $screen probe" >&2; return 1; }
+    adb_retry cert_focus_dump "$screen-open" || { echo "INFRA: uiautomator dump failed ($screen)" >&2; return 1; }
+    xy=$(cert_focus_title_xy "smoke/cert-$screen-open.xml" "$title") || fail "could not read the $screen prompt dump"
+    [ -n "$xy" ] || fail "$screen prompt did not open (title '$title' not on screen)"
+    adb_retry adb shell input tap $xy || { echo "INFRA: tap failed ($screen)" >&2; return 1; }
+    sleep 1
+    adb_retry cert_focus_dump "$screen" || { echo "INFRA: uiautomator dump failed ($screen)" >&2; return 1; }
+    python3 "$SCRIPT_DIR/cert_focus_check.py" "smoke/cert-$screen.xml" "$safe" "Trust" "Don't trust" "Cancel" "Forget" || fail "$screen prompt in touch mode: '$safe' is not focused"
+    echo "cert focus $screen: '$safe' focused in touch mode"
+  done
+  adb shell am force-stop "$PKG" || true
+}
+if [ "${SMOKE_CERT_FOCUS:-1}" != 0 ]; then cert_focus_check; fi
 echo "smoke OK"

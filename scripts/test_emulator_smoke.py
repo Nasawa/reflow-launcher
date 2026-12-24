@@ -42,6 +42,18 @@ if [ -n "${FAIL_ON:-}" ] && [[ "$args" == *"$FAIL_ON"* ]] && [[ "$args" != *"-t 
 fi
 case "$args" in
   "get-state") echo "${GET_STATE:-device}" ;;
+  # Recheck 21 slice 1: the cert focus dumps. CERT_FOCUS=<button> is the button reported focused (default: the safe one).
+  *"exec-out cat /data/local/tmp/cert-"*)
+    f=${args##*cert-}; f=${f%.xml}
+    case "$f" in
+      changed*) t="Certificate changed for https://ha.example.com:8123"; safe="Don't trust"; other="Trust new certificate" ;;
+      forget*) t="Forget certificate for https://ha.example.com:8123?"; safe="Cancel"; other="Forget" ;;
+      *) t="Trust this certificate?"; safe="Don't trust"; other="Trust certificate" ;;
+    esac
+    foc="${CERT_FOCUS:-$safe}"
+    fs=false; fo=false; [ "$foc" = "$safe" ] && fs=true; [ "$foc" = "$other" ] && fo=true
+    printf '<?xml version="1.0"?><hierarchy rotation="0"><node text="%s" focused="false" bounds="[10,10][300,60]"/>' "$t"
+    printf '<node text="%s" focused="%s" bounds="[10,100][100,140]"/><node text="%s" focused="%s" bounds="[110,100][200,140]"/></hierarchy>' "$safe" "$fs" "$other" "$fo" ;;
   "wait-for-device") ;;
   install*) bump installs.txt > /dev/null; echo "Performing Streamed Install"; echo "Success" ;;
   *"getprop sys.boot_completed"*)
@@ -65,7 +77,7 @@ class EmulatorSmoke(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
         (self.tmp / "scripts").mkdir()
-        for n in ("emulator-smoke.sh", "pkg.env"):
+        for n in ("emulator-smoke.sh", "pkg.env", "cert_focus_check.py"):
             shutil.copy(SCRIPTS / n, self.tmp / "scripts" / n)
         apk = self.tmp / "app/build/outputs/apk/debug"
         apk.mkdir(parents=True)
@@ -268,6 +280,28 @@ class EmulatorSmoke(unittest.TestCase):
         r = self.run_smoke()
         self.assertEqual(1, r.returncode, r.stdout + r.stderr)
         self.assertIn("TEST FAILURE: seeded card config missing on device", r.stderr)
+
+    def test_cert_focus_check_runs_for_all_three_prompts(self):
+        r = self.run_smoke()
+        self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+        for s in ("first", "changed", "forget"):
+            self.assertIn(f"cert focus {s}:", r.stdout)
+        self.assertTrue(any("input tap" in c for c in self.calls()), self.calls())
+
+    def test_cert_focus_on_the_wrong_button_is_a_test_failure(self):
+        r = self.run_smoke(CERT_FOCUS="Forget")
+        self.assertEqual(1, r.returncode, r.stdout + r.stderr)
+        self.assertIn("TEST FAILURE: first prompt in touch mode: 'Don't trust' is not focused", r.stderr)
+
+    def test_cert_focus_with_nothing_focused_is_a_test_failure(self):
+        r = self.run_smoke(CERT_FOCUS="none")
+        self.assertEqual(1, r.returncode, r.stdout + r.stderr)
+        self.assertIn("TEST FAILURE: first prompt in touch mode: 'Don't trust' is not focused", r.stderr)
+
+    def test_cert_focus_check_can_be_skipped(self):
+        r = self.run_smoke(SMOKE_CERT_FOCUS="0", CERT_FOCUS="none")
+        self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+        self.assertFalse(any("CertFocusProbeActivity" in c for c in self.calls()))
 
 
 if __name__ == "__main__":

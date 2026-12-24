@@ -112,7 +112,7 @@ internal fun FocusNotNow(f: FocusRequester) {
 }
 
 /** One button: [primary] is the filled one, [destructive] has the error colour, [focus] the one that starts focused. */
-class ImportButton(val label: String, val onClick: () -> Unit, val primary: Boolean = false, val destructive: Boolean = false, val focus: FocusRequester? = null)
+class ImportButton(val label: String, val onClick: () -> Unit, val primary: Boolean = false, val destructive: Boolean = false, val focus: FocusRequester? = null, val safe: SafeInitialFocusState? = null)
 
 /**
  * The buttons, given in row order (`Not now` first). They never wrap a label: each is one line. If they all fit on one
@@ -134,7 +134,7 @@ fun ImportButtons(buttons: List<ImportButton>, modifier: Modifier = Modifier) {
     }
     Layout(content = {
         for (b in buttons) {
-            val m = if (b.focus != null) Modifier.focusRequester(b.focus) else Modifier
+            val m = if (b.safe != null) Modifier.safeInitialFocus(b.safe, b.onClick) else if (b.focus != null) Modifier.focusRequester(b.focus) else Modifier
             val label: @Composable () -> Unit = { Text(b.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
             when {
                 b.primary -> Button(b.onClick, m, content = { label() })
