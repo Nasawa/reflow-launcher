@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug-only probe activity for the emulator smoke check (scripts/emulator-smoke.sh). Not in release or r8debug. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name=".CertFocusProbeActivity"
+            android:exported="true"
+            android:theme="@style/Theme.ConfigLauncher" />
+    </application>
+</manifest>

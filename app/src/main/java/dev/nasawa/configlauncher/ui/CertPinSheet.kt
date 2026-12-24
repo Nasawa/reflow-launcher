@@ -24,12 +24,21 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -73,9 +82,11 @@ fun CertPinSheet(
         CertPinPrompts.Mode.FirstPin -> stringResource(R.string.pin_a11y, shown, spokenFp)
         CertPinPrompts.Mode.RePin -> title
     }
-    val dontTrustFocus = remember { FocusRequester() }
+    val dontTrustFocus = rememberSafeInitialFocus()
     ModalBottomSheet(onDismissRequest = onDontTrust, sheetState = sheet, modifier = Modifier.semantics { paneTitle = pane }) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
+            // Inside the sheet's own window, so it sees that window's input mode (touch mode on a phone).
+            SafeInitialFocusEffect(dontTrustFocus)
             Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
             Spacer(Modifier.height(8.dp))
             Text(
@@ -121,12 +132,11 @@ fun CertPinSheet(
                 CertPinPrompts.Mode.RePin -> stringResource(R.string.tofu_dont_trust)
             }
             ImportButtons(listOf(
-                ImportButton(dontTrustLabel, onDontTrust, focus = dontTrustFocus),
+                ImportButton(dontTrustLabel, onDontTrust, safe = dontTrustFocus),
                 ImportButton(trustLabel, onTrust, primary = true),
             ))
         }
     }
-    FocusNotNow(dontTrustFocus)
 }
 
 /**
@@ -181,20 +191,34 @@ fun FingerprintBlock(
  */
 @Composable
 fun ForgetCertDialog(origin: String, onForget: () -> Unit, onCancel: () -> Unit) {
-    val cancelFocus = remember { FocusRequester() }
+    val cancelFocus = rememberSafeInitialFocus()
+    val forgetFocus = remember { FocusRequester() }
+    var cancelFocused by remember { mutableStateOf(false) }
+    var forgetFocused by remember { mutableStateOf(false) }
     val shown = SecretEntry.displayOrigin(origin)
     AlertDialog(
         onDismissRequest = onCancel,
-        title = { Text(stringResource(R.string.cert_forget_title, shown)) },
+        // `Cancel` first in Tab order even when the buttons stack (Material stacks `Forget` above `Cancel`): with nothing
+        // focused, the first Tab would otherwise land on `Forget`, and Enter would forget the pin.
+        modifier = Modifier.onPreviewKeyEvent { e ->
+            if (e.key == Key.Tab && !(cancelFocused || forgetFocused)) {
+                if (e.type == KeyEventType.KeyDown) runCatching { cancelFocus.requester.requestFocus() }
+                true
+            } else false
+        },
+        // Inside the dialog's own window, so it sees that window's input mode (touch mode on a phone).
+        title = { SafeInitialFocusEffect(cancelFocus); Text(stringResource(R.string.cert_forget_title, shown)) },
         text = { Text(stringResource(R.string.cert_forget_body, shown)) },
-        dismissButton = { TextButton(onCancel, Modifier.focusRequester(cancelFocus)) { Text(stringResource(R.string.forget_cancel)) } },
-        confirmButton = { TextButton(onForget) { Text(stringResource(R.string.forget_confirm), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = {
+            TextButton(onCancel, Modifier.safeInitialFocus(cancelFocus, onCancel).onFocusChanged { cancelFocused = it.hasFocus }
+                    .focusProperties { next = forgetFocus }) {
+                Text(stringResource(R.string.forget_cancel))
+            }
+        },
+        confirmButton = {
+            TextButton(onForget, Modifier.focusRequester(forgetFocus).onFocusChanged { forgetFocused = it.hasFocus }.focusProperties { previous = cancelFocus.requester }) {
+                Text(stringResource(R.string.forget_confirm), color = MaterialTheme.colorScheme.error)
+            }
+        },
     )
-    LaunchedEffect(Unit) {
-        repeat(60) {
-            kotlinx.coroutines.delay(16)
-            androidx.compose.runtime.withFrameNanos { }
-            if (runCatching { cancelFocus.requestFocus() }.getOrDefault(false)) { return@LaunchedEffect }
-        }
-    }
 }
