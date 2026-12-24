@@ -53,6 +53,24 @@ class CertFocusCheck(unittest.TestCase):
         r = self.run_check(dump(node("Don't trust", "false", inner=node("", "true")) + node("Trust certificate")), "Don't trust")
         self.assertEqual(0, r.returncode, r.stdout + r.stderr)
 
+    def touch(self, text):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "window.txt"
+            p.write_text(text)
+            return subprocess.run([sys.executable, str(SCRIPT), "--touch-mode", str(p)], capture_output=True, text=True).returncode
+
+    def test_touch_mode_true_passes(self):
+        self.assertEqual(0, self.touch("  mInTouchMode=true mLastTouchMode=true\n"))
+
+    def test_touch_mode_false_fails(self):
+        self.assertEqual(1, self.touch("  mInTouchMode=false\n"))
+
+    def test_touch_mode_missing_fails(self):
+        self.assertEqual(1, self.touch("WINDOW MANAGER\n"))
+
+    def test_touch_mode_mixed_fails(self):
+        self.assertEqual(1, self.touch("mInTouchMode=true\nmInTouchMode=false\n"))
+
     def test_usage_error(self):
         r = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)
         self.assertEqual(2, r.returncode)

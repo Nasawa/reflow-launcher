@@ -19,7 +19,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 internal class FocusReturn(val key: String, val neighbours: List<String>, val removed: Boolean = false,
                            /** #469: [key] (or one of [neighbours], its other possible kinds) is not on screen yet: wait for it to arrive (an Undo that puts a card back). */
-                           val arriving: Boolean = false) {
+                           val arriving: Boolean = false,
+                           /** Recheck 21 slice 2: with [arriving], wait for [key] itself (not a neighbour that is already there), e.g. the approved card after `Allow`. */
+                           val awaitSelf: Boolean = false) {
     fun removing() = FocusReturn(key, neighbours, removed = true)
 }
 
@@ -41,10 +43,19 @@ internal fun FocusReturn.order(): List<String> =
 /** Test hook: the [FocusReturn] a sheet-close or Remove is about to restore with. */
 internal var restoreFocusSeen: ((FocusReturn) -> Unit)? = null
 
+/** Test hook: the stops attached, nearest first, when a restore asks for input focus, and the stop that took it (null if none). */
+internal var restoreFocusTried: ((List<String>, String?) -> Unit)? = null
+
 internal suspend fun HomeTab.restoreFocus(fr: FocusReturn, accessibility: Boolean, inputFocus: Boolean, frames: Int = FOCUS_RESTORE_FRAMES) {
     restoreFocusSeen?.invoke(fr)
     if (fr.removed) { var n = 0; while (holder(fr.key).attached && n++ < GONE_WAIT_FRAMES) withFrameNanos { } }
-    if (fr.arriving) { var n = 0; while ((listOf(fr.key) + fr.neighbours).none { holder(it).attached } && n++ < GONE_WAIT_FRAMES) withFrameNanos { } }
+    if (fr.arriving) {
+        var n = 0
+        // Recheck 21 slice 2: after `Allow` a neighbour is attached from the start, so waiting for any stop ended at once and
+        // focus went to that neighbour while the approved card was still on its way. Wait for the card itself instead.
+        val arrived = { if (fr.awaitSelf) holder(fr.key).attached else (listOf(fr.key) + fr.neighbours).any { holder(it).attached } }
+        while (!arrived() && n++ < GONE_WAIT_FRAMES) withFrameNanos { }
+    }
     repeat(frames) {
         withFrameNanos { }
         val order = fr.order()
@@ -53,14 +64,18 @@ internal suspend fun HomeTab.restoreFocus(fr: FocusReturn, accessibility: Boolea
             // Try each still-attached stop that can take input focus; a bound widget with no control fails
             // `requestFocus` and must not be the only attempt. The dots are not keyboard-focusable and the
             // label only with two pages: the top bar is the last resort.
+            var took: String? = null
             val ok = order.any { k ->
                 if (!holder(k).attached) return@any false
+                took = k
                 // #507 / #515: a bound hosted widget takes focus on its own view, not on a view inside it (its search field),
                 // with TalkBack on or off.
                 val widget = hostView(k)
-                if (widget != null && focusHostItself(widget)) return@any true
-                inputEntry(k)?.let { r -> runCatching { r.requestFocus() }.getOrDefault(false) } == true
+                val got = (widget != null && focusHostItself(widget)) || inputEntry(k)?.let { r -> runCatching { r.requestFocus() }.getOrDefault(false) } == true
+                if (!got) took = null
+                got
             }
+            restoreFocusTried?.invoke(order.filter { holder(it).attached }, took)
             if (!ok) runCatching { top.requestFocus() }
         }
         val h = target?.let { holder(it) }

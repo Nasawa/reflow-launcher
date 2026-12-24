@@ -99,6 +99,8 @@ class HomeConsentAllowFocus535Test {
             val fr = seen.last()
             assertEquals("l:w-ok", fr.key)
             assertTrue("waits for the live card", fr.arriving)
+            // Recheck 21 slice 2: and waits for the live card itself, even while a neighbour is attached.
+            assertTrue("waits for the approved card itself", fr.awaitSelf)
             val f = focused()
             assertEquals("focus is on the approved card, not $f", listOf("Needs OK, widget"), f)
         } finally { restoreFocusSeen = null; compose.mainClock.autoAdvance = true }
