@@ -171,7 +171,7 @@ New \`fetch/CertPins.kt\`, modelled on \`HttpSecretAcks\`. File: \`filesDir/cons
     was loaded.
 - API: `pin(origin): String?`, `trust(origin, sha256): Boolean` (first pin or re-pin; `false`, and nothing stored,
   when the origin isn't an `https` origin or the digest isn't 64 hex digits), `forget(origin): Boolean`,
-  `all(): List<Pin>` (every stored pin, sorted by origin; used by the detail page, §8.5), and a
+  `all(): List<Pin>` (every stored pin, sorted by origin; available, but no UI code calls it: the detail page, §8.5, reads each origin's pin with `pin(origin)`, `HomeScreen.kt` `certPin = { o -> … vm.certPins.pin(o) }`), and a
   `version: StateFlow<Int>` that bumps on every change, like `HttpSecretAcks`.
 - \`trust\` is called **only** from a sheet button the user tapped (\`Trust certificate\` / \`Trust new certificate\`),
   with the fingerprint that sheet showed.
