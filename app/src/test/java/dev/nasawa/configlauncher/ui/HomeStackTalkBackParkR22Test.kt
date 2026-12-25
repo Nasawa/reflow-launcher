@@ -58,8 +58,18 @@ class HomeStackTalkBackParkR22Test {
             HomeScreenSeed.app("a-a", "AppA", 0, 1),
             HomeScreenSeed.app("a-b", "AppB", 1, 1),
         ),
-        hostedProvider = true, boundWidget = "m-host" to 7, moreBound = listOf("m-host2" to 8),
+        hostedProvider = true, boundWidget = "m-host" to 7, moreBound = listOf("m-host2" to 8, "m-host3" to 9, "m-host4" to 10),
         extraElementsFor = { name ->
+            if ("TwoStacks" in name) listOf(
+                Json.parseToJsonElement(
+                    """{"id":"stack-1","type":"widgetStack","requires":8,"page":"usage","x":0,"y":3,"w":4,"h":1,"members":[
+                      {"id":"m-host","type":"appWidget","content":{"provider":{"package":"com.example.gallery","class":".GalleryWidget"}}},
+                      {"id":"m-host2","type":"appWidget","content":{"provider":{"package":"com.example.gallery","class":".GalleryWidget"}}}]} """) as JsonObject,
+                Json.parseToJsonElement(
+                    """{"id":"stack-2","type":"widgetStack","requires":8,"page":"usage","x":0,"y":4,"w":4,"h":1,"members":[
+                      {"id":"m-card2","type":"card","requires":6,"title":"Other Card","layouts":{"4x2":[{"type":"text","text":"Other body"}]}},
+                      {"id":"m-card3","type":"card","requires":6,"title":"Other Card 2","layouts":{"4x2":[{"type":"text","text":"Other body 2"}]}}]} """) as JsonObject,
+            ) else {
             val second = if ("TwoHosted" in name)
                 """{"id":"m-host2","type":"appWidget","content":{"provider":{"package":"com.example.gallery","class":".GalleryWidget"}}}"""
             else """{"id":"m-card","type":"card","requires":6,"title":"Stack Card","layouts":{"4x2":[{"type":"text","text":"Card body"}]}}"""
@@ -67,6 +77,7 @@ class HomeStackTalkBackParkR22Test {
                 """{"id":"stack-1","type":"widgetStack","requires":8,"page":"usage","x":0,"y":3,"w":4,"h":2,"members":[
                   {"id":"m-host","type":"appWidget","content":{"provider":{"package":"com.example.gallery","class":".GalleryWidget"}}},
                   $second]}""") as JsonObject)
+            }
         },
     )
     @get:Rule val chain: RuleChain = RuleChain.outerRule(seed).around(compose)
@@ -268,14 +279,11 @@ class HomeStackTalkBackParkR22Test {
         val h = host()
         val stop = swipeStopNode()
         assertNotNull("container swipe stop exists", stop)
-        val after = h.createAccessibilityNodeInfo().traversalAfter
-        assertNotNull("hosted member is traversed after the container swipe stop", after)
-        val r = android.graphics.Rect().also { after!!.getBoundsInScreen(it) }
-        val leaf = stop!!.boundsInRoot
-        // Robolectric may not resolve the virtual target's bounds; the link itself is the public traversal edge.
-        assertTrue("traversalAfter is set on the hosted member", after != null)
-        val info = provider()!!.createAccessibilityNodeInfo(stop.id)
-        assertNotNull(info)
+        // Grace #561: assert the link itself. The hosted member's traversalAfter target is the leaf's virtual id.
+        val link = h.traversalAfterNode?.invoke()
+        assertNotNull("hosted member has a traversalAfter link", link)
+        assertEquals("traversalAfter points at the container swipe stop leaf", stop!!.id, link!!.second)
+        assertTrue("traversalAfter is on the Compose view that owns the leaf", link.first === rootProviderView())
     }
 
     /** Card member: the swipe stop's traversal index places it before the member inside the stack. */
@@ -288,7 +296,93 @@ class HomeStackTalkBackParkR22Test {
         assertEquals(-1f, stop!!.config.getOrNull(SemanticsProperties.TraversalIndex))
         val member = compose.onAllNodes(hasContentDescription("widget stack", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
             .first { said(it).startsWith("Stack Card, widget stack") }
-        val memberIndex = member.config.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
-        assertTrue("swipe stop comes before the card member", -1f < memberIndex)
+        // Grace #561: compare the actual ordering inside the stack, not -1 against a default of 0.
+        val parent = stop.parent ?: member.parent
+        assertNotNull("stack container parent", parent)
+        fun order(n: androidx.compose.ui.semantics.SemanticsNode): Float =
+            n.config.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
+        val kids = parent!!.children.sortedBy { order(it) }
+        fun indexOf(id: Int): Int {
+            val direct = kids.indexOfFirst { it.id == id }
+            if (direct >= 0) return direct
+            return kids.indexOfFirst { k ->
+                fun has(n: androidx.compose.ui.semantics.SemanticsNode): Boolean = n.id == id || n.children.any { has(it) }
+                has(k)
+            }
+        }
+        val stopAt = indexOf(stop.id)
+        val memberAt = indexOf(member.id)
+        assertTrue("swipe stop is a child of the stack, at " + stopAt, stopAt >= 0)
+        assertTrue("card member is inside the stack, at " + memberAt, memberAt >= 0)
+        assertTrue("swipe stop (" + stopAt + ", index " + order(stop) + ") comes before the card member (" + memberAt + ", index " + order(member) + ")", stopAt < memberAt)
+        assertTrue("swipe stop traversal index " + order(stop) + " is before the card member's " + order(member), order(stop) < order(member))
+    }
+
+    /** Grace #561 P9: once the swipe stop has landed, the park retries stop instead of running all four passes. */
+    @Test fun parkRetriesStopOnceTheSwipeStopHasLandedTwoHosted() {
+        var requests = 0
+        stackSwipeStopParkRequests = { requests++ }
+        try {
+            val h = host()
+            setHostA11yFocus(h)
+            val next = h.createAccessibilityNodeInfo().actionList.first { it.label?.toString() == "Next widget" }
+            compose.runOnUiThread { h.performAccessibilityAction(next.id, null) }
+            settleFrames()
+            assertTrue("parked on the swipe stop, was " + a11yLabelNow(), onSwipeStop())
+            assertTrue("retries stop once the leaf landed, requests=" + requests, requests in 1..2)
+        } finally {
+            stackSwipeStopParkRequests = null
+        }
+    }
+
+    /**
+     * Grace #561: the container park fails, and during the 200 ms wait the user moves TalkBack focus to the folder.
+     * The fallback must not pull focus back to the member.
+     */
+    @Test fun fallbackDoesNotPullFocusBackAfterTheUserMovedItTwoHosted() {
+        val h = host()
+        setHostA11yFocus(h)
+        stackContainerA11yParkFails = true
+        val next = h.createAccessibilityNodeInfo().actionList.first { it.label?.toString() == "Next widget" }
+        compose.runOnUiThread { h.performAccessibilityAction(next.id, null) }
+        // Run queued work without letting the clock cross the 200 ms fallback delay.
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val moved = setA11yFocus { it == "Folder" || it.startsWith("Folder") }
+        settleFrames()
+        assertEquals("TalkBack focus stays on the folder the user moved to (" + moved + ")", "Folder", a11yLabelNow())
+        assertFalse("fallback did not put accessibility focus on the member host", hosts().any { it.isAccessibilityFocused })
+    }
+
+    /** Grace #561 P9: if the swipe-stop request succeeds but the leaf has not landed, keep retrying and then fall back to the member. */
+    @Test fun parkThatDoesNotLandFallsBackToTheMemberTwoHosted() {
+        val h = host()
+        setHostA11yFocus(h)
+        stackSwipeStopLandedFails = true
+        var requests = 0
+        stackSwipeStopParkRequests = { requests++ }
+        try {
+            val next = h.createAccessibilityNodeInfo().actionList.first { it.label?.toString() == "Next widget" }
+            compose.runOnUiThread { h.performAccessibilityAction(next.id, null) }
+            settleFrames()
+            assertEquals("retries continue while the leaf has not landed", 4, requests)
+            assertTrue("fallback landed on the member, was " + a11yLabelNow() + " hosts=" + hosts().map { it.isAccessibilityFocused }, hosts().any { it.isAccessibilityFocused } || onMember())
+        } finally {
+            stackSwipeStopLandedFails = false
+            stackSwipeStopParkRequests = null
+        }
+    }
+
+    /** Grace #562 N6: TalkBack focus moved to another stack's member during the fallback wait is not pulled back. */
+    @Test fun fallbackDoesNotPullFocusBackFromAnotherStackTwoStacks() {
+        val h = host()
+        setHostA11yFocus(h)
+        stackContainerA11yParkFails = true
+        val next = h.createAccessibilityNodeInfo().actionList.first { it.label?.toString() == "Next widget" }
+        compose.runOnUiThread { h.performAccessibilityAction(next.id, null) }
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val moved = setA11yFocus { it.startsWith("Other Card") }
+        settleFrames()
+        assertEquals("TalkBack focus stays on the other stack's member (" + moved + ")", moved, a11yLabelNow())
+        assertFalse("the first stack's member did not take accessibility focus back", hosts().any { it.isAccessibilityFocused })
     }
 }

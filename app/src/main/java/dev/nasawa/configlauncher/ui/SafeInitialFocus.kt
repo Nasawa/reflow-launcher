@@ -56,6 +56,10 @@ internal fun Modifier.safeInitialFocus(state: SafeInitialFocusState, onActivate:
                 }
                 .onKeyEvent { e ->
                     val activate = e.key == Key.Enter || e.key == Key.NumPadEnter || e.key == Key.DirectionCenter || e.key == Key.Spacebar
+                    // A press that began before this prompt had focus: ignore its down (a device delivers the hold to the
+                    // new window as a fresh down, repeatCount 0), its repeats, and its up. The up ends that hold, so a
+                    // later fresh press of the same key works.
+                    if (activate && HeldActivationKeys.beganBefore(state.composedAtUptime, e.nativeKeyEvent)) return@onKeyEvent true
                     if (activate && (state.wrapperFocused || state.pressed == e.key)) {
                         if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) state.pressed = e.key
                         if (e.type == KeyEventType.KeyUp && state.pressed == e.key) {
@@ -81,10 +85,18 @@ class SafeInitialFocusState {
     var pressed: Key? by mutableStateOf(null)
     /** True once the safe button (or its wrapper) has taken focus. */
     var landed by mutableStateOf(false)
+    /**
+     * Uptime when this prompt was composed. An activation event whose downTime is earlier began before the prompt,
+     * so its down, repeats and up are ignored.
+     */
+    internal val composedAtUptime: Long = android.os.SystemClock.uptimeMillis()
 }
 
 @Composable
-fun rememberSafeInitialFocus(): SafeInitialFocusState = remember { SafeInitialFocusState() }
+fun rememberSafeInitialFocus(): SafeInitialFocusState = remember {
+    // Recheck 22 slice 5: the state records the uptime at composition, before the prompt has focus.
+    SafeInitialFocusState()
+}
 
 /**
  * Asks for focus on the safe button a frame at a time until it lands (the dialog window's content joins the tree a
@@ -93,6 +105,7 @@ fun rememberSafeInitialFocus(): SafeInitialFocusState = remember { SafeInitialFo
  */
 @Composable
 internal fun SafeInitialFocusEffect(state: SafeInitialFocusState) {
+    GuardPromptHeldKeys(state)
     val touch = LocalInputModeManager.current.inputMode == InputMode.Touch
     // Also re-run once a press held across leaving touch mode is released: the wrapper then leaves composition.
     val held = state.pressed != null
@@ -108,5 +121,84 @@ internal fun SafeInitialFocusEffect(state: SafeInitialFocusState) {
             val ok = runCatching { state.requester.requestFocus() }.getOrDefault(false)
             if (ok || state.landed) return@LaunchedEffect
         }
+    }
+}
+
+
+/**
+ * Recheck 22 slice 5: an activation key (Enter, numpad Enter, D-pad centre, Space) whose press began before a prompt
+ * was composed.
+ *
+ * A hold that started before a prompt opened reaches the prompt's window as a fresh down (repeatCount 0) on a device,
+ * so filtering repeats is not enough. There is no global held-key set: a hold whose up lands in another window, or
+ * across a background trip, used to stay recorded and then swallow the next prompt's first real press (Grace #562 B1).
+ *
+ * Instead each prompt records SystemClock.uptimeMillis() when it is composed, and ignores an activation event whose
+ * KeyEvent.downTime is earlier. Platform behaviour (AOSP):
+ * - KeyboardInputMapper sets downTime to the event time on the initial down, and reuses that downTime for repeats
+ *   and for the matching up.
+ * - AOSP InputDispatcher does not synthesize a new key-down into the window that gains focus. It cancels the key on
+ *   the window that lost focus (ACTION_UP with FLAG_CANCELED, original downTime). Later repeats and the up go to the
+ *   newly focused window with the original downTime.
+ * - KeyEvent.getDownTime() is the time of the key down that started this press, in the uptime time base.
+ * So a hold that continues into the prompt keeps a downTime earlier than the prompt's composition, even when that
+ * event is delivered as a down with repeatCount 0. A press that starts after the prompt has a downTime at or after
+ * composition, so it is not ignored. Nothing is remembered across windows, so a missed up cannot stick.
+ */
+internal object HeldActivationKeys {
+    fun isActivation(keyCode: Int): Boolean =
+        keyCode == android.view.KeyEvent.KEYCODE_ENTER || keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER ||
+            keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || keyCode == android.view.KeyEvent.KEYCODE_SPACE
+
+    /** True when [event] is an activation key whose press began before [composedAtUptime]. */
+    fun beganBefore(composedAtUptime: Long, event: android.view.KeyEvent): Boolean {
+        return isActivation(event.keyCode) && event.downTime < composedAtUptime
+    }
+}
+
+/**
+ * Wraps a prompt's dialog window callback so the down, repeats and up of a key pressed before the prompt are consumed
+ * before any view (including a button that Tab moved focus to) sees them.
+ *
+ * Kotlin's by delegation does not forward Java default methods, so onProvideKeyboardShortcuts and
+ * onPointerCaptureChanged are forwarded explicitly (Grace #562 N2, the #522 class).
+ */
+internal fun trackHeldActivationKeys(window: android.view.Window, composedAtUptime: Long): () -> Unit {
+    val original = window.callback ?: return {}
+    val wrapper = object : android.view.Window.Callback by original {
+        override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+            if (HeldActivationKeys.beganBefore(composedAtUptime, event)) return true
+            return original.dispatchKeyEvent(event)
+        }
+        override fun onProvideKeyboardShortcuts(data: MutableList<android.view.KeyboardShortcutGroup>?, menu: android.view.Menu?, deviceId: Int) {
+            original.onProvideKeyboardShortcuts(data, menu, deviceId)
+        }
+        override fun onPointerCaptureChanged(hasCapture: Boolean) {
+            original.onPointerCaptureChanged(hasCapture)
+        }
+    }
+    window.callback = wrapper
+    return {
+        if (window.callback === wrapper) window.callback = original
+    }
+}
+
+/**
+ * Inside a prompt window: consumes the down, repeats and up of keys pressed before the prompt, before they reach a
+ * focused button. Only a dialog or sheet window is wrapped. If none is found, nothing is wrapped, so the activity
+ * callback is never replaced; the prompt's onPreviewKeyEvent still applies the same rule.
+ */
+@Composable
+internal fun GuardPromptHeldKeys(state: SafeInitialFocusState) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(view, state) {
+        var parent: Any? = view.parent
+        var dialog: android.view.Window? = null
+        while (parent != null && dialog == null) {
+            if (parent is androidx.compose.ui.window.DialogWindowProvider) dialog = parent.window
+            parent = (parent as? android.view.View)?.parent
+        }
+        val restore = if (dialog != null) trackHeldActivationKeys(dialog, state.composedAtUptime) else ({})
+        onDispose { restore() }
     }
 }

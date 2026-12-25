@@ -435,5 +435,41 @@ class HomeHostedMemberKeyboardR22Test {
         assertEquals("programmatic focus on the container stays there", "Widget stack, 1 of 2", focused())
     }
 
-    /** Grace #560: touch mode entered while home does not have window focus must not make the next pill tap honour remembered focus. */
+
+    /** Test-only: flips home's window focus through ViewRootImpl.windowFocusChanged (Grace #561 w2). */
+    private fun windowFocus(on: Boolean) {
+        val decor = compose.activity.window.decorView
+        val root: Any = android.view.View::class.java.getDeclaredMethod("getViewRootImpl").apply { isAccessible = true }.invoke(decor)!!
+        compose.runOnUiThread { root.javaClass.getDeclaredMethod("windowFocusChanged", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(root, on) }
+        compose.waitForIdle()
+    }
+
+    /**
+     * Grace #561 w2: touch mode is entered while home does not have window focus (a sheet on top), the sheet closes,
+     * then the first home touch is the pill. The remembered member focus must not be honoured: stay in touch mode.
+     */
+    @Test fun touchModeEnteredElsewhereThenPillStaysInTouchModeTwoHosted() = windowGate(elsewhere = true)
+
+    /** Grace #561 w3 control (row 409): same steps, but home has window focus, so the pill tap parks on the stack. */
+    @Test fun touchModeEnteredOnHomeThenPillParksOnTheStackTwoHosted() = windowGate(elsewhere = false)
+
+    private fun windowGate(elsewhere: Boolean) {
+        val h = host(); row(h)
+        touch(false); compose.runOnUiThread { b(h, 1).requestFocus() }; compose.waitForIdle()
+        if (elsewhere) windowFocus(false)
+        val had = compose.activity.window.decorView.hasWindowFocus()
+        touch(true); compose.runOnUiThread { if (b(h, 1).isFocused) b(h, 1).clearFocus() }; compose.waitForIdle()
+        if (elsewhere) windowFocus(true)
+        if (elsewhere) assertFalse("home had no window focus when touch mode was entered", had)
+        else assertTrue("home had window focus when touch mode was entered", had)
+        pill(1).performTouchInput { down(center); up() }
+        settle()
+        if (elsewhere) {
+            assertTrue("touch mode entered elsewhere: the pill tap stays in touch mode", tm())
+            assertFalse("touch mode entered elsewhere: focus is not pulled into the stack, was " + focused(), focused().startsWith("Widget stack"))
+        } else {
+            assertFalse("row 409: the pill tap leaves touch mode", tm())
+            assertTrue("row 409: parks on the stack, was " + focused(), focused().startsWith("Widget stack, 2 of 2"))
+        }
+    }
 }
