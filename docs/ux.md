@@ -397,6 +397,7 @@ half stands up, with the crease running side to side.
 - **A drag in progress is cancelled**: the item goes back to its cell and nothing is written. Writes already queued
   (debounced, §4.3) still go out; they're in file coordinates, which don't change.
 - TalkBack and keyboard focus stay on the same item when it's still on screen, otherwise on the first grid item.
+  - Not met yet for keyboard focus: on `main`, rotating recreates the activity and drops keyboard focus for every item, plain cards and stacks alike. This is a known gap; a follow-up would restore keyboard focus to the same item after recreation.
 - No animation beyond the system's re-layout. Nothing on screen moves except by the re-layout.
 
 **Placement uses the file's grid.** `Move to…` (§12, §16.7.2: `Row` 1…rows, `Column` 1…columns, `No room`), Undo's
@@ -2563,7 +2564,7 @@ Tapping anywhere on the pill/strip goes to the **next member, wrapping**, as one
 - Focus inside a bound `appWidget`'s own controls: the widget handles Left/Right normally. **`Next widget`** / **`Previous widget`** in the long-press/menu sheet is the guaranteed keyboard fallback.
 - A member switch follows the #511 focus-parking discipline: focus never jumps to a neighbouring widget or the page label.
 - As built (#560), an arrow that leaves a hosted member's own controls carries on past the stack container to the neighbour in that direction, as from a plain widget, and does not switch the stack.
-- A rotation recreates the activity and drops keyboard focus, on a stack and on a plain card alike.
+- Known gap against §1.5: a rotation recreates the activity and drops keyboard focus, on a stack and on a plain card alike. §1.5 stays the target: a follow-up would restore keyboard focus to the same item after recreation.
 
 ### 18.5 Long-press sheet
 - Header: the active member's title (or the stack id). Subtitle: **`Widget stack · %1$d of %2$d · from launcher.json`**.

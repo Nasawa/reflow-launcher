@@ -235,7 +235,7 @@ was outside the stack, the tap does not pull focus in and leaves the input mode 
 - Left / Right that leaves a member's inner controls for a neighbouring widget behaves the same as on a plain widget: focus moves to the neighbour and the stack doesn't switch (#6b ruling, recheck 21). As built (#560), this holds for a hosted member too: an arrow pressed while focus is inside the hosted member's own controls is noted, and if the container then takes focus, it carries focus on in the same direction, so Left, and Up, leave the stack instead of stopping on the container. The note applies only to that arrow's own key event and is cleared one frame after its key-up. The container stays a Tab stop, and Left / Right on the container itself still switch members.
 - **Menu** and a held **Enter** (or D-pad centre) on the stack container open the stack sheet, as on every other home item (#553). **Shift+F10** does not, the same as on other surfaces. A short Enter does nothing.
 - Tab moves through the stack container and the active member's controls only.
-- A rotation recreates the activity (the manifest sets no `android:configChanges`) and drops keyboard focus. On a device this happens on a stack and on a plain card alike, so it is not stack-specific.
+- Known gap against ux.md §1.5: a rotation recreates the activity (the manifest sets no `android:configChanges`) and drops keyboard focus, on a stack and on a plain card alike. §1.5 stays the target: a follow-up would restore keyboard focus to the same item after recreation.
 
 ### 7.5 Long-press sheet
 - Header: the active member's title (or the stack id). Subtitle: **`Widget stack · %1$d of %2$d · from launcher.json`**.
