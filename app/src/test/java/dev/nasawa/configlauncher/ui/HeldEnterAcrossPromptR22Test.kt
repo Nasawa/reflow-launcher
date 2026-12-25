@@ -33,7 +33,7 @@ import org.robolectric.annotation.Config
  * tests send that fresh down to the prompt window after it opens.
  *
  * Keys are sent through each window's Window.Callback, which is where the device delivers them and where held keys
- * are recorded. The home content installs the activity-window tracker, as HomeScreen does.
+ * are recorded. MainActivity records keys on its window callback.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h740dp-xhdpi")
@@ -174,9 +174,10 @@ class HeldEnterAcrossPromptR22Test {
 
     @Test fun freshEnterAfterOpeningFiresOnce() {
         startHome()
-        openPrompt()
+        heldBeforePromptThenRelease(KeyEvent.KEYCODE_ENTER)
+        assertEquals("the hold from before the sheet fires nothing", listOf(0, 0), listOf(trusted, dontTrusted))
         freshPress(KeyEvent.KEYCODE_ENTER)
-        assertEquals(listOf(0, 1), listOf(trusted, dontTrusted))
+        assertEquals("a fresh press after opening fires once", listOf(0, 1), listOf(trusted, dontTrusted))
     }
 
     @Test fun enterHeldBeforeForgetDialogThenTabThenReleaseFiresNothing() {
@@ -197,8 +198,13 @@ class HeldEnterAcrossPromptR22Test {
     @Test fun freshEnterAfterForgetDialogOpenedFiresOnce() {
         forget = true
         startHome()
+        send(activityWindow(), KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN)
         openPrompt()
+        val prompt = promptWindow()
+        send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, repeat = 0)
+        send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP)
+        assertEquals("the hold from before the dialog fires nothing", listOf(0, 0), listOf(forgotten, cancelled))
         freshPress(KeyEvent.KEYCODE_ENTER)
-        assertEquals(listOf(0, 1), listOf(forgotten, cancelled))
+        assertEquals("a fresh press after the dialog opened fires once", listOf(0, 1), listOf(forgotten, cancelled))
     }
 }
