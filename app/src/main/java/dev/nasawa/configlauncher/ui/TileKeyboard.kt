@@ -391,12 +391,21 @@ internal class HomeTab {
      */
     private var touchesSinceTouchMode = 0
     /** Grace #560 B2: true when the finger-down being handled now is the one that put the window in touch mode. */
-    fun touchModeEnteredByThisDown(): Boolean = touchModeAt >= 0 && touchesSinceTouchMode == 0
+    fun touchModeEnteredByThisDown(): Boolean = touchModeAt >= 0 && touchesSinceTouchMode == 0 && !touchModeEnteredElsewhere
     private var touchModeAt = -1
+    /** Grace #560: the window entered touch mode while home did not have window focus. */
+    private var touchModeEnteredElsewhere = false
     private var touchModeHeld: HeldFocus? = null
     fun touchModeChanged(inTouch: Boolean) {
         UserInput.pulse("touchmode")
-        if (inTouch) { touchModeAt = downs; touchModeHeld = focusedNow(); touchesSinceTouchMode = 0 } else { touchModeAt = -1; touchModeHeld = null }
+        if (inTouch) {
+            touchModeAt = downs
+            touchModeHeld = focusedNow()
+            touchesSinceTouchMode = 0
+            // Grace #560: a touch-mode change while home does not have window focus came from another window
+            // (a sheet, the IME or the shade). The next home finger-down is not the one that entered touch mode.
+            touchModeEnteredElsewhere = rootView?.hasWindowFocus() == false
+        } else { touchModeAt = -1; touchModeHeld = null; touchModeEnteredElsewhere = false }
     }
     /** A hosted widget's view that holds real (view-system) focus right now, if any. */
     private fun widgetViewFocusedNow(): HeldFocus? {
