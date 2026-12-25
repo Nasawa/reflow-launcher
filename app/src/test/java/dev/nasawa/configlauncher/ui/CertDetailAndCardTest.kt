@@ -193,7 +193,13 @@ class CertDetailAndCardTest {
         rule.onNodeWithText("Cancel").assertIsFocused()
         rule.onNodeWithText("Forget").assertIsNotFocused()
         // Enter activates whichever button holds focus: it must be Cancel, so the pin stays and nothing is unblocked.
-        rule.onNode(isFocused()).performKeyInput { pressKey(Key.Enter) }
+        rule.runOnUiThread {
+            val now = android.os.SystemClock.uptimeMillis()
+            val root = rule.onNode(isFocused()).fetchSemanticsNode().root!!
+            val view = root.javaClass.methods.first { it.name == "getView" && it.parameterCount == 0 }.invoke(root) as android.view.View
+            view.dispatchKeyEvent(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_ENTER, 0))
+            view.dispatchKeyEvent(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_ENTER, 0))
+        }
         rule.waitForIdle()
         assertEquals("Enter on the initially focused button is Cancel", fp1, pins.pin(origin))
         assertEquals(0, unblocks)

@@ -151,8 +151,9 @@ internal object HeldActivationKeys {
             keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || keyCode == android.view.KeyEvent.KEYCODE_SPACE
 
     /** True when [event] is an activation key whose press began before [composedAtUptime]. */
-    fun beganBefore(composedAtUptime: Long, event: android.view.KeyEvent): Boolean =
-        isActivation(event.keyCode) && event.downTime < composedAtUptime
+    fun beganBefore(composedAtUptime: Long, event: android.view.KeyEvent): Boolean {
+        return isActivation(event.keyCode) && event.downTime < composedAtUptime
+    }
 }
 
 /**
