@@ -42,28 +42,28 @@ class CardDroppedRowsCountR22Test {
            "layouts":{"2x2":[{"type":"column","priority":9,"children":[${rows(1, inner, 5)}]}]}}""")
 
     @Composable
-    private fun card(spec: CardSpec.Spec, h: Float) {
+    private fun CardUnderTest(spec: CardSpec.Spec, h: Float) {
         CompositionLocalProvider(LocalDroppedRowsReport provides { id, n -> reports += id to n }) {
             CardTile(CardView(spec, CardFixtures.env(null), false), 80f, Modifier.size(160.dp, h.dp))
         }
     }
 
     @Test fun aNestedColumnDroppedWholeCountsItsRows() {
-        rule.setContent { card(nestedWhole(6), 40f) }
+        rule.setContent { CardUnderTest(nestedWhole(6), 40f) }
         rule.waitForIdle()
         assertEquals("a nested column of 6 dropped whole counts 6: " + reports, 6, reports.last().second)
     }
 
     @Test fun aPartlyShownNestedColumnCountsOnlyTheHiddenRows() {
         val h = mutableStateOf(40f)
-        rule.setContent { card(nested(6), h.value) }
+        rule.setContent { CardUnderTest(nested(6), h.value) }
         h.value = 120f
         rule.waitForIdle()
         assertEquals("a partly shown nested column of 6 counts only the hidden rows: " + reports, 3, reports.last().second)
     }
     @Test fun recomposingTheCardAgainDoesNotReportZeroBeforeLayout() {
         val shown = mutableStateOf(true)
-        rule.setContent { if (shown.value) card(nestedWhole(6), 40f) }
+        rule.setContent { if (shown.value) CardUnderTest(nestedWhole(6), 40f) }
         rule.waitForIdle()
         assertEquals(6, reports.last().second)
         shown.value = false
@@ -77,7 +77,7 @@ class CardDroppedRowsCountR22Test {
 
     @Test fun aRealFitStillClearsTheNote() {
         val h = mutableStateOf(40f)
-        rule.setContent { card(nestedWhole(6), h.value) }
+        rule.setContent { CardUnderTest(nestedWhole(6), h.value) }
         rule.waitForIdle()
         assertEquals(6, reports.last().second)
         h.value = 400f
@@ -89,7 +89,7 @@ class CardDroppedRowsCountR22Test {
     @Test fun aNestedColumnDroppedWholeAfterBeingPartlyShownIsNotCountedTwice() {
         val h = mutableStateOf(120f)
         val outer = mutableStateOf(false)
-        rule.setContent { card(if (outer.value) nestedWhole(6) else nested(6), h.value) }
+        rule.setContent { CardUnderTest(if (outer.value) nestedWhole(6) else nested(6), h.value) }
         rule.waitForIdle()
         assertEquals("partly shown: " + reports, 3, reports.last().second)
         outer.value = true
