@@ -320,9 +320,21 @@ internal fun WidgetStackCell(
     /** Grace #561: accessibility focus is unset, or is on this stack (its swipe stop, container, or active member). */
     fun a11yFocusUnsetOrOnStack(): Boolean {
         if (a11yInsideMember()) return true
-        val label = a11yFocusLabel() ?: return true
-        if (label == containerDesc) return true
-        return label.contains("widget stack", ignoreCase = true)
+        val focused = announceView.accessibilityNodeProvider?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
+        // Unset: nothing in the Compose tree has accessibility focus, and nothing inside this member's views does.
+        if (focused == null) {
+            if (a11yFocusLabel() != null) return false
+            // A hosted widget carries accessibility focus on its own view, which the Compose provider does not report.
+            // If such a view outside this stack has it, focus is not unset.
+            fun anyFocused(v: android.view.View): Boolean {
+                if (v.isAccessibilityFocused && !insideView(memberHost, v)) return true
+                val g = v as? android.view.ViewGroup ?: return false
+                return (0 until g.childCount).any { anyFocused(g.getChildAt(it)) }
+            }
+            return !anyFocused(announceView.rootView)
+        }
+        // Grace #562 N6: scope on this stack by bounds, not by a label that any stack's member contains.
+        return a11yFocusInStack()
     }
 
     fun swipeStopHasA11yFocus(): Boolean {

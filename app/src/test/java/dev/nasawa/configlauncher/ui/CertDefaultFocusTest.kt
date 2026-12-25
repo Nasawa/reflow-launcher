@@ -110,8 +110,8 @@ class CertDefaultFocusTest {
         rule.runOnUiThread {
             val cv = findCompose(roots().last())!!
             val meta = if (shift) android.view.KeyEvent.META_SHIFT_ON or android.view.KeyEvent.META_SHIFT_LEFT_ON else 0
-            cv.dispatchKeyEvent(android.view.KeyEvent(0L, 0L, android.view.KeyEvent.ACTION_DOWN, keyCode, 0, meta))
-            cv.dispatchKeyEvent(android.view.KeyEvent(0L, 0L, android.view.KeyEvent.ACTION_UP, keyCode, 0, meta))
+            cv.dispatchKeyEvent(android.view.KeyEvent(android.os.SystemClock.uptimeMillis(), android.os.SystemClock.uptimeMillis(), android.view.KeyEvent.ACTION_DOWN, keyCode, 0, meta))
+            cv.dispatchKeyEvent(android.view.KeyEvent(android.os.SystemClock.uptimeMillis(), android.os.SystemClock.uptimeMillis(), android.view.KeyEvent.ACTION_UP, keyCode, 0, meta))
         }
         rule.waitForIdle()
     }
@@ -162,7 +162,9 @@ class CertDefaultFocusTest {
 
     @Test fun enterOnTheTouchModeFocusedCancelCancels() {
         showForget()
-        pressOnFocused(Key.Enter)
+        // Compose key input stamps downTime from the test clock, which is not SystemClock.uptimeMillis.
+        sendKey(android.view.KeyEvent.KEYCODE_ENTER, down = true)
+        sendKey(android.view.KeyEvent.KEYCODE_ENTER, down = false)
         assertEquals(listOf(0, 1), listOf(forgotten, cancelled))
     }
 
@@ -170,7 +172,8 @@ class CertDefaultFocusTest {
         showForget()
         leaveTouchMode()
         assertEquals(listOf("Cancel"), focusedTexts())
-        pressOnFocused(Key.Enter)
+        sendKey(android.view.KeyEvent.KEYCODE_ENTER, down = true)
+        sendKey(android.view.KeyEvent.KEYCODE_ENTER, down = false)
         assertEquals(listOf(0, 1), listOf(forgotten, cancelled))
     }
 
@@ -183,11 +186,13 @@ class CertDefaultFocusTest {
     }
 
     /** Sends one key action straight to the prompt window's view, as the device delivers hardware keys. */
+    private var sendDownTime: Long? = null
+
     private fun sendKey(keyCode: Int, down: Boolean, repeat: Int = 0) {
         rule.runOnUiThread {
             val cv = findCompose(roots().last())!!
             val action = if (down) android.view.KeyEvent.ACTION_DOWN else android.view.KeyEvent.ACTION_UP
-            cv.dispatchKeyEvent(android.view.KeyEvent(0L, 0L, action, keyCode, repeat))
+            cv.dispatchKeyEvent(android.view.KeyEvent(sendDownTime ?: android.os.SystemClock.uptimeMillis(), android.os.SystemClock.uptimeMillis(), action, keyCode, repeat))
         }
         rule.waitForIdle()
     }
@@ -261,8 +266,11 @@ class CertDefaultFocusTest {
         // Grace #550 X3: a key held down before the prompt opened reaches it only as repeats (repeatCount > 0) and the up.
         // Repeats must not arm the press, so the release fires nothing.
         showSheet(CertPinPrompts.Mode.FirstPin)
+        // Repeats and the up of a hold that began before the prompt keep that press's downTime, which is earlier.
+        sendDownTime = 0L
         repeat(3) { sendKey(android.view.KeyEvent.KEYCODE_ENTER, down = true, repeat = it + 1) }
         sendKey(android.view.KeyEvent.KEYCODE_ENTER, down = false)
+        sendDownTime = null
         assertEquals(listOf(0, 0), listOf(trusted, dontTrusted))
         assertEquals(listOf("Don't trust"), focusedTexts())
         // A real press afterwards still works.

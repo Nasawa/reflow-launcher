@@ -58,8 +58,18 @@ class HomeStackTalkBackParkR22Test {
             HomeScreenSeed.app("a-a", "AppA", 0, 1),
             HomeScreenSeed.app("a-b", "AppB", 1, 1),
         ),
-        hostedProvider = true, boundWidget = "m-host" to 7, moreBound = listOf("m-host2" to 8),
+        hostedProvider = true, boundWidget = "m-host" to 7, moreBound = listOf("m-host2" to 8, "m-host3" to 9, "m-host4" to 10),
         extraElementsFor = { name ->
+            if ("TwoStacks" in name) listOf(
+                Json.parseToJsonElement(
+                    """{"id":"stack-1","type":"widgetStack","requires":8,"page":"usage","x":0,"y":3,"w":4,"h":1,"members":[
+                      {"id":"m-host","type":"appWidget","content":{"provider":{"package":"com.example.gallery","class":".GalleryWidget"}}},
+                      {"id":"m-host2","type":"appWidget","content":{"provider":{"package":"com.example.gallery","class":".GalleryWidget"}}}]} """) as JsonObject,
+                Json.parseToJsonElement(
+                    """{"id":"stack-2","type":"widgetStack","requires":8,"page":"usage","x":0,"y":4,"w":4,"h":1,"members":[
+                      {"id":"m-card2","type":"card","requires":6,"title":"Other Card","layouts":{"4x2":[{"type":"text","text":"Other body"}]}},
+                      {"id":"m-card3","type":"card","requires":6,"title":"Other Card 2","layouts":{"4x2":[{"type":"text","text":"Other body 2"}]}}]} """) as JsonObject,
+            ) else {
             val second = if ("TwoHosted" in name)
                 """{"id":"m-host2","type":"appWidget","content":{"provider":{"package":"com.example.gallery","class":".GalleryWidget"}}}"""
             else """{"id":"m-card","type":"card","requires":6,"title":"Stack Card","layouts":{"4x2":[{"type":"text","text":"Card body"}]}}"""
@@ -67,6 +77,7 @@ class HomeStackTalkBackParkR22Test {
                 """{"id":"stack-1","type":"widgetStack","requires":8,"page":"usage","x":0,"y":3,"w":4,"h":2,"members":[
                   {"id":"m-host","type":"appWidget","content":{"provider":{"package":"com.example.gallery","class":".GalleryWidget"}}},
                   $second]}""") as JsonObject)
+            }
         },
     )
     @get:Rule val chain: RuleChain = RuleChain.outerRule(seed).around(compose)
@@ -359,5 +370,19 @@ class HomeStackTalkBackParkR22Test {
             stackSwipeStopLandedFails = false
             stackSwipeStopParkRequests = null
         }
+    }
+
+    /** Grace #562 N6: TalkBack focus moved to another stack's member during the fallback wait is not pulled back. */
+    @Test fun fallbackDoesNotPullFocusBackFromAnotherStackTwoStacks() {
+        val h = host()
+        setHostA11yFocus(h)
+        stackContainerA11yParkFails = true
+        val next = h.createAccessibilityNodeInfo().actionList.first { it.label?.toString() == "Next widget" }
+        compose.runOnUiThread { h.performAccessibilityAction(next.id, null) }
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val moved = setA11yFocus { it.startsWith("Other Card") }
+        settleFrames()
+        assertEquals("TalkBack focus stays on the other stack's member (" + moved + ")", moved, a11yLabelNow())
+        assertFalse("the first stack's member did not take accessibility focus back", h.isAccessibilityFocused)
     }
 }

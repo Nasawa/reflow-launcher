@@ -32,9 +32,6 @@ class MainActivity : ComponentActivity() {
         window.callback = object : android.view.Window.Callback by activityCallback {
             override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
                 if (event.action == android.view.KeyEvent.ACTION_DOWN) dev.nasawa.configlauncher.ui.UserInput.pulse("key")
-                // Recheck 22 slice 5: remember which activation keys are held, so a prompt that opens during the hold
-                // can ignore that press's repeats and up.
-                dev.nasawa.configlauncher.ui.HeldActivationKeys.note(event)
                 return activityCallback.dispatchKeyEvent(event)
             }
             override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {

@@ -51,6 +51,7 @@ class HeldEnterAcrossPromptR22Test {
     private var showPrompt by mutableStateOf(false)
     private var mode = CertPinPrompts.Mode.FirstPin
     private var forget = false
+    private var showSheet by mutableStateOf(false)
 
     private fun viewOf(root: Any): View =
         root.javaClass.methods.first { it.name == "getView" && it.parameterCount == 0 }.invoke(root) as View
@@ -75,9 +76,14 @@ class HeldEnterAcrossPromptR22Test {
         error("prompt is not in a dialog window")
     }
 
-    private fun send(window: android.view.Window, keyCode: Int, action: Int, repeat: Int = 0) {
+    /** downTime of the hold that starts on home, kept by the repeats and the up that continue it. */
+    private var heldDownTime = 0L
+
+    private fun send(window: android.view.Window, keyCode: Int, action: Int, repeat: Int = 0, downTime: Long? = null) {
         rule.runOnUiThread {
-            window.callback.dispatchKeyEvent(KeyEvent(0L, 0L, action, keyCode, repeat))
+            val now = android.os.SystemClock.uptimeMillis()
+            val dt = downTime ?: now
+            window.callback.dispatchKeyEvent(KeyEvent(dt, now, action, keyCode, repeat))
         }
         rule.waitForIdle()
     }
@@ -90,8 +96,10 @@ class HeldEnterAcrossPromptR22Test {
     private fun startHome() {
         InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
         rule.setContent {
-            TrackHeldActivationKeys()
             Box(Modifier.fillMaxSize())
+            if (showSheet) MaterialTheme {
+                androidx.compose.material3.AlertDialog(onDismissRequest = { showSheet = false }, confirmButton = {}, text = { androidx.compose.material3.Text("Item sheet") })
+            }
             if (showPrompt) MaterialTheme {
                 if (forget) ForgetCertDialog(origin, onForget = { forgotten++ }, onCancel = { cancelled++ })
                 else {
@@ -112,12 +120,14 @@ class HeldEnterAcrossPromptR22Test {
 
     /** Hold [keyCode] on home, open the prompt, then the device delivers the hold to the new window as a fresh down. */
     private fun heldBeforePromptThenRelease(keyCode: Int, repeatsInPrompt: Int = 1) {
-        send(activityWindow(), keyCode, KeyEvent.ACTION_DOWN)
+        heldDownTime = android.os.SystemClock.uptimeMillis()
+        send(activityWindow(), keyCode, KeyEvent.ACTION_DOWN, downTime = heldDownTime)
         openPrompt()
         val prompt = promptWindow()
-        send(prompt, keyCode, KeyEvent.ACTION_DOWN, repeat = 0)
-        repeat(repeatsInPrompt) { send(prompt, keyCode, KeyEvent.ACTION_DOWN, repeat = it + 1) }
-        send(prompt, keyCode, KeyEvent.ACTION_UP)
+        // The continuing hold keeps its original downTime, even when delivered as a down with repeatCount 0.
+        send(prompt, keyCode, KeyEvent.ACTION_DOWN, repeat = 0, downTime = heldDownTime)
+        repeat(repeatsInPrompt) { send(prompt, keyCode, KeyEvent.ACTION_DOWN, repeat = it + 1, downTime = heldDownTime) }
+        send(prompt, keyCode, KeyEvent.ACTION_UP, downTime = heldDownTime)
     }
 
     private fun freshPress(keyCode: Int) {
@@ -183,14 +193,15 @@ class HeldEnterAcrossPromptR22Test {
     @Test fun enterHeldBeforeForgetDialogThenTabThenReleaseFiresNothing() {
         forget = true
         startHome()
-        send(activityWindow(), KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN)
+        heldDownTime = android.os.SystemClock.uptimeMillis()
+        send(activityWindow(), KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, downTime = heldDownTime)
         openPrompt()
         val prompt = promptWindow()
-        // The hold arrives in the dialog window as a fresh down.
-        send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, repeat = 0)
+        // The hold arrives in the dialog window as a fresh down, keeping its original downTime.
+        send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, repeat = 0, downTime = heldDownTime)
         send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_DOWN)
         send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_UP)
-        send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP)
+        send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP, downTime = heldDownTime)
         assertEquals("Tab while Enter is held, then release, presses nothing", listOf(0, 0), listOf(forgotten, cancelled))
         assertTrue("the dialog stays open", promptShowing())
     }
@@ -198,13 +209,71 @@ class HeldEnterAcrossPromptR22Test {
     @Test fun freshEnterAfterForgetDialogOpenedFiresOnce() {
         forget = true
         startHome()
-        send(activityWindow(), KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN)
+        heldDownTime = android.os.SystemClock.uptimeMillis()
+        send(activityWindow(), KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, downTime = heldDownTime)
         openPrompt()
         val prompt = promptWindow()
-        send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, repeat = 0)
-        send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP)
+        send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, repeat = 0, downTime = heldDownTime)
+        send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP, downTime = heldDownTime)
         assertEquals("the hold from before the dialog fires nothing", listOf(0, 0), listOf(forgotten, cancelled))
         freshPress(KeyEvent.KEYCODE_ENTER)
         assertEquals("a fresh press after the dialog opened fires once", listOf(0, 1), listOf(forgotten, cancelled))
+    }
+
+    /**
+     * Grace #562 B1 h1: Enter goes down on home, the hold opens another window, and the up lands there.
+     * A cert prompt opened later must still act on its first real Enter.
+     */
+    @Test fun upInAnotherWindowDoesNotSwallowTheNextPromptsFirstEnter() {
+        startHome()
+        val down = android.os.SystemClock.uptimeMillis()
+        send(activityWindow(), KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, downTime = down)
+        // The up is delivered to a different window, not back through home. Model that by not sending it to home.
+        showSheet = true
+        rule.waitForIdle()
+        val other = promptWindow()
+        send(other, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP, downTime = down)
+        showSheet = false
+        rule.waitForIdle()
+        openPrompt()
+        freshPress(KeyEvent.KEYCODE_ENTER)
+        assertEquals("the first Enter on the later prompt fires Don't trust once", listOf(0, 1), listOf(trusted, dontTrusted))
+    }
+
+    /** Grace #562 B1 h2: Space held across a background round trip and window-focus loss, then a later prompt. */
+    @Test fun spaceHeldAcrossBackgroundDoesNotSwallowTheNextPromptsFirstSpace() {
+        startHome()
+        val down = android.os.SystemClock.uptimeMillis()
+        send(activityWindow(), KeyEvent.KEYCODE_SPACE, KeyEvent.ACTION_DOWN, downTime = down)
+        rule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        rule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        rule.waitForIdle()
+        rule.runOnUiThread {
+            activityWindow().decorView.dispatchWindowFocusChanged(false)
+            activityWindow().decorView.dispatchWindowFocusChanged(true)
+        }
+        rule.waitForIdle()
+        openPrompt()
+        freshPress(KeyEvent.KEYCODE_SPACE)
+        assertEquals("the first Space on the later prompt fires Don't trust once", listOf(0, 1), listOf(trusted, dontTrusted))
+    }
+
+    /**
+     * Grace #562 N3: Tab moves focus off Cancel, then the held Enter up arrives through the dialog window callback.
+     * The window wrapper must consume that up before the focused button sees it.
+     */
+    @Test fun heldEnterUpAfterTabIsConsumedByTheDialogWindowCallback() {
+        forget = true
+        startHome()
+        heldDownTime = android.os.SystemClock.uptimeMillis()
+        send(activityWindow(), KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, downTime = heldDownTime)
+        openPrompt()
+        val prompt = promptWindow()
+        send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, repeat = 0, downTime = heldDownTime)
+        send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_DOWN)
+        send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_UP)
+        send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP, downTime = heldDownTime)
+        assertEquals("the held up after Tab presses neither button", listOf(0, 0), listOf(forgotten, cancelled))
+        assertTrue("the dialog stays open", promptShowing())
     }
 }

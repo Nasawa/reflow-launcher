@@ -88,7 +88,7 @@ fun CertPinSheet(
             Modifier
                 // Recheck 22 slice 5: a key held before this sheet opened is ignored even if it reaches the sheet's views
                 // without passing the window callback, and after focus has moved off the safe button.
-                .onPreviewKeyEvent { e -> HeldActivationKeys.ignoreForPrompt(dontTrustFocus.heldBeforePrompt, e.nativeKeyEvent) }
+                .onPreviewKeyEvent { e -> HeldActivationKeys.beganBefore(dontTrustFocus.composedAtUptime, e.nativeKeyEvent) }
                 .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp),
         ) {
             // Inside the sheet's own window, so it sees that window's input mode (touch mode on a phone).
@@ -209,7 +209,7 @@ fun ForgetCertDialog(origin: String, onForget: () -> Unit, onCancel: () -> Unit)
         modifier = Modifier.onPreviewKeyEvent { e ->
             // Recheck 22 slice 5: Enter held before the dialog opened, then Tab, then release: the up must not press
             // whichever button Tab moved focus to.
-            if (HeldActivationKeys.ignoreForPrompt(cancelFocus.heldBeforePrompt, e.nativeKeyEvent)) return@onPreviewKeyEvent true
+            if (HeldActivationKeys.beganBefore(cancelFocus.composedAtUptime, e.nativeKeyEvent)) return@onPreviewKeyEvent true
             if (e.key == Key.Tab && !(cancelFocused || forgetFocused)) {
                 if (e.type == KeyEventType.KeyDown) runCatching { cancelFocus.requester.requestFocus() }
                 true
