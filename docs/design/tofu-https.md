@@ -192,7 +192,14 @@ New \`fetch/CertPins.kt\`, modelled on \`HttpSecretAcks\`. File: \`filesDir/cons
 - While waiting, the fetcher keeps the captured fingerprint **in memory**, keyed by canonical origin, for the sheet.
   It is not written anywhere. As built, this is `fetch/CertWaits.kt` (origin, fingerprint and reason `NeedsPin` or
   `CertChanged`). The trust sheets and detail rows read it, and `HomeViewModel.refreshSources()` drops entries for
-  origins no active source uses any more.
+  origins no card uses any more. As built (#559, #560), "uses" is not limited to approved cards:
+  `refreshSources()` calls `certWaits.retain()` with the canonical `https://` origins that any card in the
+  config declares (`SourcePlan.declaredHttpsOrigins`, approved or not, stack members included), plus the
+  approved origins of active (allowed) sources, which keep an origin an allowed card is still approved for
+  but no longer declares, such as a redirect hop. So `Forget approval`, which empties a card's approved
+  origins, no longer drops its wait entry, and an entry is pruned only when no card declares its origin and
+  no allowed card is still approved for it. Every caller (config reload, source removal, approval changes
+  including `Forget approval`) goes through `refreshSources()`.
 - As built, `fetch/CertPinActions.kt` joins the sheet and detail buttons to the store: `trust` stores the shown
   fingerprint, clears that origin's wait entry and calls `refresh.unblock()`; `forget` removes the pin and calls
   `refresh.unblock()`.
@@ -246,6 +253,8 @@ The first-pin sheet (\`pin_title\`, \`pin_body\`, \`pin_sha_label\`, \`pin_trust
 re-pin sheet (\`tofu_changed_title\`, \`tofu_changed_body\`, \`tofu_trust\`, \`tofu_dont_trust\`) stay as in ux.md §17.13.
 \`Don't trust\` is the initial focus on both.
 
+As built (#562), an activation key (Enter, numpad Enter, D-pad centre or Space) whose press began before the sheet was composed is ignored: its down, repeats and release do nothing, even if the release arrives as a fresh down. So holding Enter from before the first-pin or re-pin sheet opens and then letting go does not press \`Don't trust\`. Each sheet records the uptime when it is composed and ignores an activation event whose \`KeyEvent.downTime\` is earlier, in the sheet window's callback and in the sheet content. A press that starts after the sheet opened still works once, and a sheet that replaces another in place gets its own composition time (\`key(p.origin, p.fingerprint)\`).
+
 ### 8.2 First-trust \`status.json\` copy
 
 New \`warn_cert_needs_pin\`:
@@ -253,7 +262,7 @@ New \`warn_cert_needs_pin\`:
 
 ### 8.3 Reopening after \`Don't trust\` (widget detail page)
 
-On that origin's capability row under \`Approved on this phone:\`, mirroring the secret rows. As built (#554), when nothing is approved (after \`Forget approval\`, or on a card that was never approved) there is no \`Approved on this phone:\` section, so the waiting state and its button show instead under the \`https://\` origin the card declares in \`This widget can:\`:
+On that origin's capability row under \`Approved on this phone:\`, mirroring the secret rows. As built (#554), when nothing is approved (after \`Forget approval\`, or on a card that was never approved) there is no \`Approved on this phone:\` section, so the waiting state and its button show instead under the \`https://\` origin the card declares in \`This widget can:\`. As built (#559), the certificate wait itself survives \`Forget approval\` and lasts as long as any card in the config declares the origin, or an allowed card is still approved for it (§5), so \`Trust certificate…\` stays on that row and trusting from there pins the certificate and clears the wait. The card's \`Permissions\` page, opened from the \`Permissions\` entry in its long-press sheet, is this widget detail page:
 
 - **First-trust waiting:** state line \`Waiting for your OK to trust its certificate\`; button \`Trust certificate…\`
   (TalkBack: \`Trust certificate for %1$s\`). Card \`as of\` status line: \`Certificate not trusted\`
@@ -276,6 +285,8 @@ Confirm dialog (initial focus on \`Cancel\`, no Undo, no History row):
 - Body: \`The trusted certificate is removed from this phone. Every widget that connects to %1$s stops updating until you trust its certificate again.\`
 - Buttons: \`Forget\` / \`Cancel\`
 - Snackbar: \`Certificate forgotten.\` (4 s, no Undo)
+
+As built (#562), the held-key rule in §8.1 also covers this dialog: an Enter held before the dialog opened does not press a button when it is released, even after Tab has moved focus. At 200 % font scale and high display density the dialog may stack its buttons (Material stacks \`Forget\` above \`Cancel\`); \`Cancel\` is still first in Tab order, and the first Tab lands on \`Cancel\`.
 
 \`Forget approval\` leaves pins alone, because pins are shared per origin across widgets. As built (#554), after \`Forget approval\` the pinned SHA-256 block stays on the detail page under its origin, now under \`This widget can:\`, with \`Copy fingerprint\` and \`Forget certificate\`, so a pin shared with other widgets can still be seen and forgotten. When nothing is approved, the waiting state and the pinned block also show under \`This widget can:\`, even on a card that was never approved.
 
