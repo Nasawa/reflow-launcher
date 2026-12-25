@@ -84,4 +84,36 @@ class HomeCertPromptReplaceR22Test {
         assertEquals("the release of a press begun on A leaves B showing", b.origin, app.certPinPrompts.current.value?.origin)
         assertTrue("B's sheet is still open", sheet())
     }
+
+    private fun replaceAndRelease(a: CertPinPrompts.Prompt, b: CertPinPrompts.Prompt) {
+        compose.waitForIdle()
+        compose.runOnUiThread { app.certPinPrompts.ask(a) }
+        compose.waitForIdle()
+        assertEquals(a.fingerprint, app.certPinPrompts.current.value?.fingerprint)
+        val down = android.os.SystemClock.uptimeMillis()
+        send(promptWindow(), KeyEvent.ACTION_DOWN, down)
+        compose.runOnUiThread { app.certPinPrompts.dontTrust(); app.certPinPrompts.ask(b) }
+        compose.waitForIdle()
+        assertEquals("prompt B replaced A", b.fingerprint, app.certPinPrompts.current.value?.fingerprint)
+        assertEquals(b.origin, app.certPinPrompts.current.value?.origin)
+        send(promptWindow(), KeyEvent.ACTION_UP, down)
+        assertEquals("the release of a press begun on A leaves B showing", b.fingerprint, app.certPinPrompts.current.value?.fingerprint)
+        assertTrue("B's sheet is still open", sheet())
+    }
+
+    /** Grace #563: same origin, rotated fingerprint. An origin-only key would keep A's stamp. */
+    @Test fun pressStartedOnPromptADoesNotFireWhenTheSameOriginRotatesItsFingerprint() {
+        replaceAndRelease(
+            CertPinPrompts.Prompt("https://a.example.com:8123", "A1B2C3D4".repeat(8), CertPinPrompts.Mode.FirstPin),
+            CertPinPrompts.Prompt("https://a.example.com:8123", "11223344".repeat(8), CertPinPrompts.Mode.FirstPin),
+        )
+    }
+
+    /** Grace #563: different origin, same fingerprint. A fingerprint-only key would keep A's stamp. */
+    @Test fun pressStartedOnPromptADoesNotFireWhenAnotherOriginShowsTheSameFingerprint() {
+        replaceAndRelease(
+            CertPinPrompts.Prompt("https://a.example.com:8123", "A1B2C3D4".repeat(8), CertPinPrompts.Mode.FirstPin),
+            CertPinPrompts.Prompt("https://b.example.com:8123", "A1B2C3D4".repeat(8), CertPinPrompts.Mode.FirstPin),
+        )
+    }
 }

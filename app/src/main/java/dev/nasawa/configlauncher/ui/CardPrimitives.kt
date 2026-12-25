@@ -165,7 +165,7 @@ internal fun CardNodes(nodes: List<CardResolve.R>, modifier: Modifier = Modifier
             // Recheck 21 slice 5 (Grace #552 N3): keyed by path, so when an earlier sibling vanishes the later ones keep
             // their own composition (and their reported dropped paths) instead of being reused by position.
             androidx.compose.runtime.key(r.path) { Box(Modifier.cardChild(CardChild(r.path, r.priority, if (vertical) null else r.weight ?: if (r is CardResolve.Group || r is CardResolve.ListR || r is CardResolve.Metric) 1 else null,
-                flex = r is CardResolve.ListR && r.maxItems == null))) { CardNode(r) } }
+                flex = r is CardResolve.ListR && r.maxItems == null, leaves = cardLeaves(r)))) { CardNode(r) } }
         }
     }
 }
@@ -468,4 +468,10 @@ private fun ButtonView(r: CardResolve.ButtonR) {
             if (!iconOnly) Text(r.label, style = cardStyle(CardSizing.Role.Body, color, weight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
+}
+
+/** Recheck 22 slice 7: leaf rows and items under [r]. A container counts its descendants; a leaf counts 1. */
+internal fun cardLeaves(r: CardResolve.R): Int = when (r) {
+    is CardResolve.Group -> r.children.sumOf { cardLeaves(it) }.coerceAtLeast(1)
+    else -> 1
 }

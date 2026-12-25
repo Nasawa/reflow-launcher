@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -198,12 +199,15 @@ internal fun CardTile(
     val summary = spec.summary?.let { Bindings.expand(it, view.env) }?.takeIf { !it.empty && it.text.isNotBlank() }?.text
     // Recheck 21 slice 4: keyed on the spec and the chosen layout, so a resize (another layout) or a content change starts
     // from an empty map and the layout pass fills it again; an unkeyed map kept paths of the old layout that no longer drop.
-    val dropped = remember(spec, layout) { mutableStateMapOf<String, Boolean>() }
+    val dropped = remember(spec, layout) { mutableStateMapOf<String, Int>() }
     // #535 item 5: tell status.json when this card leaves nodes out for space. Leaving composition (a page swipe) reports
     // nothing: the engine keeps the last count while the card is in the config.
     val dropReport = LocalDroppedRowsReport.current
-    if (dropReport != null) {
-        val leftOut = dropped.count { it.value }
+    // Recheck 22 slice 7: a new composition starts with an empty map, so reporting before the first layout would
+    // briefly clear the note (a swipe back, a stack switch, a recreate). Report only after this composition has been placed.
+    var laidOut by remember(spec, layout) { mutableStateOf(false) }
+    if (dropReport != null && laidOut) {
+        val leftOut = droppedLeftOut(dropped)
         LaunchedEffect(spec.id, leftOut) { dropReport(spec.id, leftOut) }
     }
     val drawn = remember(spec.layers) { CardSpec.drawnLayers(spec.layers) }
@@ -219,7 +223,7 @@ internal fun CardTile(
     val backdrop = remember(drawn, dark, look) { chromeBackdrop(drawn, dark, look) }
     CompositionLocalProvider(LocalCardFocusTrack provides focusTrack, LocalCardMetrics provides metrics, LocalCardLook provides look, LocalCardNodeEnv provides nodeEnv, LocalDropped provides dropped, LocalCardWords provides words(context)) {
         Box(
-            modifier.fillMaxSize().clip(shape)
+            modifier.fillMaxSize().clip(shape).onPlaced { laidOut = true }
                 .pointerInput(Unit) { detectTapGestures(onLongPress = { long() }) }
                 .then(if (focused) Modifier.focusRing() else Modifier)
                 .semantics {
@@ -309,7 +313,7 @@ internal fun DrawScope.drawPictureArt(bmp: ImageBitmap, p: CardSpec.Layer.Pictur
 }
 
 @Composable
-private fun BoxScope.ContentLayer(spec: CardSpec.Spec, resolved: List<CardResolve.R>, summary: String?, dropped: Map<String, Boolean>, header: Boolean,
+private fun BoxScope.ContentLayer(spec: CardSpec.Spec, resolved: List<CardResolve.R>, summary: String?, dropped: Map<String, Int>, header: Boolean,
                                  name: String, t: CardSizing.Tokens, m: CardMetrics, staleCorner: Boolean, cue: Boolean) {
     val look = LocalCardLook.current
     val measurer = rememberTextMeasurer()
@@ -324,7 +328,7 @@ private fun BoxScope.ContentLayer(spec: CardSpec.Spec, resolved: List<CardResolv
     val topPad = maxOf(top, if (staleCorner) 16.dp else 0.dp)
     // Title stays on the root (`card_a11y`); this region is the summary (or the nodes) plus dropped taps. They are not joined.
     val res = LocalResources.current
-    val droppedTaps = CardResolve.tappable(resolved).filter { n -> dropped.any { (p, d) -> d && (n.path == p || n.path.startsWith("$p.")) } }
+    val droppedTaps = CardResolve.tappable(resolved).filter { n -> dropped.any { (p, d) -> d > 0 && (n.path == p || n.path.startsWith("$p.")) } }
     val hidden = droppedTaps.mapNotNull { n -> CardResolve.labelOf(n).takeIf { it.isNotBlank() }?.let { res.getString(R.string.card_hidden_a11y, it) } }
     val noValue = stringResource(R.string.card_no_value_a11y)
     // Layout-visible list speech (drawn rows + `card_more_a11y`); filled in by ListView after it knows what fits.
@@ -460,5 +464,16 @@ internal fun spokenNoValue(text: String, noValue: String): String {
             while (i < text.length && text[i].isWhitespace()) i++
             if (i < text.length && !punct(text[i])) append(", ")
         }
+    }
+}
+
+/**
+ * Recheck 22 slice 7: leaf rows and items left out. A dropped container counts the leaves inside it; a dropped path
+ * inside a dropped ancestor is already included in that ancestor, so it is not counted again.
+ */
+internal fun droppedLeftOut(dropped: Map<String, Int>): Int {
+    val hidden = dropped.filterValues { it > 0 }
+    return hidden.entries.sumOf { (path, n) ->
+        if (hidden.keys.any { other -> other != path && path.startsWith("$other.") }) 0 else n
     }
 }

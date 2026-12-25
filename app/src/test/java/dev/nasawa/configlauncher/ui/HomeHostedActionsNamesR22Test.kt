@@ -7,7 +7,12 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.nasawa.configlauncher.MainActivity
@@ -155,5 +160,24 @@ class HomeHostedActionsNamesR22Test {
         compose.waitForIdle()
         performStack("Move to…")
         assertTrue("Move dialog falls back to the member id: " + texts(), "Move m-card" in texts())
+    }
+
+    /** Grace #563: the stack sheet's assisted Resize opens the stepper titled with the active member. */
+    @Test fun assistedResizeFromTheSheetOnACardStackIsTitledWithTheActiveMember() {
+        compose.waitForIdle()
+        var n = 0
+        fun focused() = compose.onAllNodes(androidx.compose.ui.test.isFocused(), useUnmergedTree = true).fetchSemanticsNodes()
+            .joinToString(" | ") { it.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString().orEmpty() }
+        while (!focused().startsWith("Widget stack, ") && !focused().contains("widget stack") && n++ < 20) {
+            compose.onAllNodes(androidx.compose.ui.test.isRoot()).onFirst().performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Tab) }
+            compose.waitForIdle()
+        }
+        compose.onAllNodes(androidx.compose.ui.test.isRoot()).onFirst().performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Menu) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Resize").performClick()
+        compose.waitForIdle()
+        val shown = texts()
+        assertTrue("assisted Resize names the active member: " + shown + " focus " + focused(), "Resize Stack Card" in shown)
+        assertFalse("assisted Resize does not use the stack id: " + shown, "Resize stack-1" in shown)
     }
 }
