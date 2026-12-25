@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -235,7 +236,9 @@ class HomeAllowFocusBannerR22Test {
         assertEquals(dev.nasawa.configlauncher.store.ReloadOutcome.RELOADED, kotlinx.coroutines.runBlocking { app.store.engine.reloadForAgent() })
         ShadowLooper.idleMainLooper()
         assertTrue("the prompt is still showing before the screen sees the change", ShadowDialog.getLatestDialog()?.isShowing == true)
-        compose.onNodeWithText(ctx.getString(R.string.consent_allow)).performTouchInput { click() }
+        // A semantics click, not a touch: a touch input pass lets the screen recompose first, and the sheet then closes by
+        // itself because the card changed, so `Allow` would never run.
+        compose.onNodeWithText(ctx.getString(R.string.consent_allow)).performSemanticsAction(SemanticsActions.OnClick)
         val frames = mutableListOf<Pair<Int, List<Pair<String, Boolean>>>>()
         for (i in 0 until 120) {
             compose.mainClock.advanceTimeByFrame()
