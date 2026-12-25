@@ -319,7 +319,7 @@ internal class HomeTab {
     /** #504: fingers that were already down when the banner button's own finger went down. */
     private var othersAtPress = 0
     /** A finger went down somewhere on the home screen (counted after the banner's own button has seen it, see [countTouches]). */
-    fun touchStarted() { downs++; pointersDown++; UserInput.pulse("touch") }
+    fun touchStarted() { downs++; pointersDown++; touchesSinceTouchMode++; UserInput.pulse("touch") }
     /** A key reached the home screen's content (its root's onPreviewKeyEvent). */
     fun keyStarted() { UserInput.pulse("key") }
     /** No finger is pressed any more: the count is 0 whatever ups were missed. */
@@ -384,11 +384,19 @@ internal class HomeTab {
      * Compose's clickables stop being focusable), and Compose reports its part a frame or more later. So what the records say
      * at the banner button's first down depends on timing; what they said when touch mode was entered does not.
      */
+    /**
+     * Grace #560 B2: finger-downs counted since the window last entered touch mode (the touch that entered it is counted after
+     * it, in the Final pass). 0 at a pill's finger-down (Initial pass) means no earlier touch has happened since, so this
+     * finger-down is the one that put the window in touch mode.
+     */
+    private var touchesSinceTouchMode = 0
+    /** Grace #560 B2: true when the finger-down being handled now is the one that put the window in touch mode. */
+    fun touchModeEnteredByThisDown(): Boolean = touchModeAt >= 0 && touchesSinceTouchMode == 0
     private var touchModeAt = -1
     private var touchModeHeld: HeldFocus? = null
     fun touchModeChanged(inTouch: Boolean) {
         UserInput.pulse("touchmode")
-        if (inTouch) { touchModeAt = downs; touchModeHeld = focusedNow() } else { touchModeAt = -1; touchModeHeld = null }
+        if (inTouch) { touchModeAt = downs; touchModeHeld = focusedNow(); touchesSinceTouchMode = 0 } else { touchModeAt = -1; touchModeHeld = null }
     }
     /** A hosted widget's view that holds real (view-system) focus right now, if any. */
     private fun widgetViewFocusedNow(): HeldFocus? {

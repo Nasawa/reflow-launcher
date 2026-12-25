@@ -142,4 +142,16 @@ class SourcePlanTest {
         val disabledStack = """{"id":"st","type":"widgetStack","requires":8,"enabled":false,"page":"home","x":0,"y":0,"w":4,"h":2,"members":[$cm]}"""
         assertTrue(SourcePlan.sources(stackDoc(disabledStack), Elements.FEATURE_LEVEL, both).isEmpty())
     }
+
+    /** Grace #559 N3 (probe r4): declaredHttpsOrigins includes stack members' declared origins, canonical, and leaves http out. */
+    @Test fun declaredHttpsOriginsIncludeStackMembersAndLeaveHttpOut() {
+        val cfgText = """{"schemaVersion":1,"grid":{"columns":4,"rows":6},"pages":[{"id":"home","items":[]}],"elements":[
+          {"id":"stack-1","type":"widgetStack","requires":8,"page":"home","x":0,"y":0,"w":4,"h":2,"members":[
+            {"id":"m-1","type":"card","requires":7,"layouts":{"4x2":[{"type":"text","text":"a"}]},
+             "capabilities":[{"kind":"net.fetch","origins":["https://Member.Example.com:8443/","http://nas.lan:3001"]}]}]},
+          {"id":"w-2","type":"card","requires":7,"page":"home","x":0,"y":3,"w":2,"h":2,"layouts":{"2x2":[{"type":"text","text":"b"}]},
+             "capabilities":[{"kind":"net.fetch","origins":["https://top.example.com","http://top.example.com"]}]}]}"""
+        val c = (ConfigCodec.decode(cfgText.toByteArray()) as ParseResult.Ok).config
+        assertEquals(setOf("https://member.example.com:8443", "https://top.example.com:443"), SourcePlan.declaredHttpsOrigins(c))
+    }
 }

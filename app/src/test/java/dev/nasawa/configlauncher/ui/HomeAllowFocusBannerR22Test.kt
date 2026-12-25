@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -21,6 +22,8 @@ import dev.nasawa.configlauncher.MainActivity
 import dev.nasawa.configlauncher.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -203,5 +206,51 @@ class HomeAllowFocusBannerR22Test {
         repeat(GONE_WAIT_FRAMES / 3 + FOCUS_RESTORE_FRAMES + 4) { compose.waitForIdle() }
         val f = focused()
         assertTrue("focus is back on the pending tile, not " + f, f.isNotEmpty() && f.all { it.first.startsWith("Needs OK, widget, needs your OK") })
+    }
+
+    /**
+     * Grace #559 N2: Allow is refused because the card changed after the prompt opened (the file poll lands, but the screen
+     * hasn't recomposed to close the sheet yet). The card stays a tile, so focus goes back to the tile, not to a live card
+     * `l:<id>` that never appears.
+     */
+    @Test fun refusedAllowBecauseTheCardChangedReturnsFocusToTheTile() {
+        setService(on = true, touchExploration = true)
+        touch()
+        val tiles = compose.onAllNodes(SemanticsMatcher("a consent tile, clickable") { n -> n.config.contains(SemanticsActions.OnClick) && labels(n).any { it.startsWith("Needs OK") && it.contains("needs your OK") } }, useUnmergedTree = true)
+            .fetchSemanticsNodes().sortedBy { it.boundsInRoot.left }
+        compose.onAllNodes(SemanticsMatcher("the left consent tile") { it.id == tiles.first().id }, useUnmergedTree = true).onFirst().performTouchInput { click() }
+        compose.waitForIdle()
+        assertTrue("the prompt is showing", ShadowDialog.getLatestDialog()?.isShowing == true)
+        val app = ApplicationProvider.getApplicationContext<dev.nasawa.configlauncher.ConfigLauncherApp>()
+        val file = java.io.File(app.filesDir, "config/source/launcher.json")
+        val root = kotlinx.serialization.json.Json.parseToJsonElement(file.readText()).jsonObject.toMutableMap()
+        root["elements"] = kotlinx.serialization.json.JsonArray(root["elements"]!!.jsonArray.map { e ->
+            val o = e.jsonObject
+            if ((o["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content != "w-ok") e
+            else kotlinx.serialization.json.JsonObject(o + ("source" to kotlinx.serialization.json.JsonPrimitive("other.example.com")))
+        })
+        val rev = (root["revision"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() ?: 1
+        root["revision"] = kotlinx.serialization.json.JsonPrimitive(rev + 1)
+        file.writeText(kotlinx.serialization.json.JsonObject(root).toString())
+        compose.mainClock.autoAdvance = false
+        assertEquals(dev.nasawa.configlauncher.store.ReloadOutcome.RELOADED, kotlinx.coroutines.runBlocking { app.store.engine.reloadForAgent() })
+        ShadowLooper.idleMainLooper()
+        assertTrue("the prompt is still showing before the screen sees the change", ShadowDialog.getLatestDialog()?.isShowing == true)
+        // A semantics click, not a touch: a touch input pass lets the screen recompose first, and the sheet then closes by
+        // itself because the card changed, so `Allow` would never run.
+        compose.onNodeWithText(ctx.getString(R.string.consent_allow)).performSemanticsAction(SemanticsActions.OnClick)
+        val frames = mutableListOf<Pair<Int, List<Pair<String, Boolean>>>>()
+        for (i in 0 until 120) {
+            compose.mainClock.advanceTimeByFrame()
+            ShadowLooper.idleMainLooper()
+            frames += i to focused()
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals("Allow was refused: w-ok still needs approval", dev.nasawa.configlauncher.consent.Consent.State.NeedsApproval,
+            app.store.engine.consentReport().first { it.id == "w-ok" }.state)
+        val end = focused()
+        assertTrue("focus is back on the left tile, not " + end + "; frames " + frames.map { it.second }.distinct().take(8),
+            end.isNotEmpty() && end.all { it.second && it.first.startsWith("Needs OK, widget, needs your OK") })
     }
 }

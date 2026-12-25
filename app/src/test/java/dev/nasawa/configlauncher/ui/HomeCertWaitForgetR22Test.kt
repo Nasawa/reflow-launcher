@@ -23,6 +23,7 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.rules.RuleChain
 import org.junit.Test
@@ -169,5 +170,51 @@ class HomeCertWaitForgetR22Test {
         vm.refreshSources()
         assertNotNull("https://HA.example.com:443/ declares https://ha.example.com:443", app.certWaits.seen(ha))
         assertNotNull("https://API.Example.com declares https://api.example.com:443", app.certWaits.seen(api))
+    }
+
+    private fun withCard(f: (JsonObject) -> JsonObject): JsonObject {
+        val els = fixture()["elements"]!!.jsonArray.map { e -> f(e.jsonObject) as kotlinx.serialization.json.JsonElement }
+        return JsonObject(fixture() + ("elements" to JsonArray(els)))
+    }
+
+    private fun narrowedToHa(o: JsonObject): JsonObject {
+        val caps = o["capabilities"]!!.jsonArray.map { c ->
+            val co = c.jsonObject
+            if ((co["kind"] as? JsonPrimitive)?.content != "net.fetch") c
+            else JsonObject(co + ("origins" to JsonArray(listOf(JsonPrimitive("https://ha.example.com")))) + ("secrets" to JsonArray(listOf(JsonPrimitive("ha")))))
+        }
+        val data = o["data"]!!.jsonObject
+        return JsonObject(o + ("capabilities" to JsonArray(caps)) + ("data" to JsonObject(data + ("sources" to JsonArray(data["sources"]!!.jsonArray.take(1))))))
+    }
+
+    /**
+     * Grace #559 N1 (probe r1): the card stays approved with approved {ha, api} after the file narrows to ha. A wait on api (a
+     * redirect hop to an approved origin) is kept, because retain keeps declared origins plus active sources' approved origins.
+     */
+    @Test fun aWaitOnAnApprovedOriginTheCardNoLongerDeclaresIsKept() {
+        write(fixture(), 1)
+        allow()
+        val vm = HomeViewModel(app as Application)
+        write(withCard(::narrowedToHa), 2)
+        assertEquals(dev.nasawa.configlauncher.consent.Consent.State.Allowed, app.store.engine.consentReport().first { it.id == "w-example" }.state)
+        assertTrue("api is still approved", api in app.store.engine.consent!!.approvedOrigins("w-example"))
+        assertTrue("api is no longer declared", api !in dev.nasawa.configlauncher.fetch.SourcePlan.declaredHttpsOrigins(app.store.engine.state.value.config))
+        app.certWaits.record(api, fp, CertWaits.Why.NeedsPin)
+        vm.refreshSources()
+        assertNotNull("wait on approved but no longer declared api is kept", app.certWaits.seen(api))
+    }
+
+    /** Grace #559 N1: once approval is forgotten, the approved origins are gone, so a wait on an origin no longer declared is pruned. */
+    @Test fun afterForgetApprovalAWaitOnAnOriginNoLongerDeclaredIsPruned() {
+        write(fixture(), 1)
+        allow()
+        val vm = HomeViewModel(app as Application)
+        write(withCard(::narrowedToHa), 2)
+        forget()
+        app.certWaits.record(api, fp, CertWaits.Why.NeedsPin)
+        app.certWaits.record(ha, fp, CertWaits.Why.NeedsPin)
+        vm.refreshSources()
+        assertNull("api neither declared nor approved any more", app.certWaits.seen(api))
+        assertNotNull("ha still declared", app.certWaits.seen(ha))
     }
 }
