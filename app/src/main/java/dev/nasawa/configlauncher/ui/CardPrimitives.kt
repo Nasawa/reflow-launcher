@@ -294,6 +294,17 @@ private fun ListView(r: CardResolve.ListR) {
         var show = minOf(total, cap, roomForRows)
         if (show < total && roomForRows != Int.MAX_VALUE && show == roomForRows && show > 0) show -= 1
         else if (show < total && show == cap && roomForRows - show < 1 && show > 0) show -= 1
+        // Recheck 22 slice 7 follow-up: rows this list would render but does not show for space count as left out.
+        // Stored under `<path>.rows`, so the flow's own report for `<path>` does not overwrite it, and a list that is
+        // later dropped whole is counted once (the ancestor path already includes these rows).
+        val droppedMap = LocalDropped.current
+        val rendered = r.maxItems?.let { minOf(total, it) } ?: total
+        val hiddenRows = if (avail == Int.MAX_VALUE) 0 else (rendered - show).coerceAtLeast(0)
+        if (droppedMap != null) {
+            val key = r.path + ".rows"
+            if (hiddenRows > 0) { if (droppedMap[key] != hiddenRows) droppedMap[key] = hiddenRows } else droppedMap.remove(key)
+            androidx.compose.runtime.DisposableEffect(droppedMap, key) { onDispose { droppedMap.remove(key) } }
+        }
         val moreN = (total - show).takeIf { show < total && it > 0 }
         val visible = visibleListSpoken(r, show, moreN?.let { words.more(it) })
         val holder = LocalListVisibleSpoken.current
@@ -472,6 +483,8 @@ private fun ButtonView(r: CardResolve.ButtonR) {
 
 /** Recheck 22 slice 7: leaf rows and items under [r]. A container counts its descendants; a leaf counts 1. */
 internal fun cardLeaves(r: CardResolve.R): Int = when (r) {
-    is CardResolve.Group -> r.children.sumOf { cardLeaves(it) }.coerceAtLeast(1)
+    is CardResolve.Group -> r.children.sumOf { cardLeaves(it) }
+    // Recheck 22 slice 7 follow-up: a bound list counts the rows it would render from the bound data.
+    is CardResolve.ListR -> r.maxItems?.let { minOf(r.rows.size, it) } ?: r.rows.size
     else -> 1
 }

@@ -153,12 +153,16 @@ private fun report(ms: List<Measurable>, info: List<CardChild>, visible: List<In
     for (i in ms.indices) {
         val path = info[i].path.ifEmpty { continue }
         now += path
-        val drop = if (i !in visible) info[i].leaves.coerceAtLeast(1) else 0
+        val drop = if (i !in visible) info[i].leaves else 0
         if (dropped[path] != drop) dropped[path] = drop
     }
     // Recheck 21 slice 4: a path this container reported before but no longer holds (removed content) is cleared, so it
     // doesn't keep the dropped-rows note. Only this container's own paths, so nested or sibling containers keep theirs.
-    for (path in reported) if (path !in now) dropped.remove(path)
+    for (path in reported) if (path !in now) {
+        dropped.remove(path)
+        // A list records its hidden rows under `<path>.rows`; that entry goes when the list itself goes.
+        dropped.keys.filter { it.startsWith("$path.") }.forEach(dropped::remove)
+    }
     reported.clear()
     reported += now
 }

@@ -550,6 +550,15 @@ fun HomeScreen(vm: HomeViewModel) {
     /** Archimedes ruling (#474): a removed stack is named by its active member everywhere it can be removed (activeLabel rule). */
     /** Last active-member name seen for a stack, so a drag note can still name it if the stack left the config. */
     val stackNames = remember { mutableMapOf<String, String>() }
+    val stackNameConfig = vm.store.shownConfig()
+    androidx.compose.runtime.SideEffect {
+        val held = dev.nasawa.configlauncher.config.Elements.allIds(stackNameConfig)
+        // Drop a remembered name only when that id is now held by something that is not a stack.
+        val stacks = stackNameConfig.elements.orEmpty().filter {
+            (it["type"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "widgetStack"
+        }.mapNotNull { (it["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content }.toSet()
+        stackNames.keys.retainAll { it !in held || it in stacks }
+    }
     fun removedName(id: String): String {
         val c = vm.store.shownConfig()
         val E = dev.nasawa.configlauncher.config.Elements
@@ -564,6 +573,10 @@ fun HomeScreen(vm: HomeViewModel) {
             stackNames[id] = label
             return label
         }
+        // Grace #564: a remembered stack name is only for an id that has left the config. If something else now holds
+        // the id (a card that reused it), name that element instead.
+        val held = dev.nasawa.configlauncher.config.Elements.allIds(c)
+        if (id in held) { stackNames.remove(id); return elementName(id) }
         return stackNames[id] ?: elementName(id)
     }
 
