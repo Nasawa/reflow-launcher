@@ -69,7 +69,9 @@ open class LongPressHostView(context: Context) : AppWidgetHostView(context) {
 
     companion object {
         private val ACTION_IDS = intArrayOf(dev.nasawa.configlauncher.R.id.a11y_custom_action_0, dev.nasawa.configlauncher.R.id.a11y_custom_action_1,
-            dev.nasawa.configlauncher.R.id.a11y_custom_action_2, dev.nasawa.configlauncher.R.id.a11y_custom_action_3)
+            dev.nasawa.configlauncher.R.id.a11y_custom_action_2, dev.nasawa.configlauncher.R.id.a11y_custom_action_3,
+            dev.nasawa.configlauncher.R.id.a11y_custom_action_4, dev.nasawa.configlauncher.R.id.a11y_custom_action_5,
+            dev.nasawa.configlauncher.R.id.a11y_custom_action_6)
     }
 
     var timeoutMs: Long = ViewConfiguration.getLongPressTimeout().toLong()

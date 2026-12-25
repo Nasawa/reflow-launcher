@@ -276,4 +276,26 @@ class HeldEnterAcrossPromptR22Test {
         assertEquals("the held up after Tab presses neither button", listOf(0, 0), listOf(forgotten, cancelled))
         assertTrue("the dialog stays open", promptShowing())
     }
+
+    /** Grace #562: downTime 0 (a synthesized press) is a fresh press, not a hold from before the prompt. */
+    @Test fun enterWithDownTimeZeroAfterOpeningFiresOnce() {
+        startHome()
+        openPrompt()
+        val prompt = promptWindow()
+        send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, downTime = 0L)
+        send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP, downTime = 0L)
+        assertEquals("a press stamped downTime 0 fires once", listOf(0, 1), listOf(trusted, dontTrusted))
+    }
+
+    /** Grace #562: a downTime later than the prompt's composition is a fresh press. */
+    @Test fun enterWithAFutureDownTimeAfterOpeningFiresOnce() {
+        startHome()
+        openPrompt()
+        val prompt = promptWindow()
+        val future = android.os.SystemClock.uptimeMillis() + 60_000L
+        send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, downTime = future)
+        send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP, downTime = future)
+        assertEquals("a press stamped in the future fires once", listOf(0, 1), listOf(trusted, dontTrusted))
+    }
+
 }

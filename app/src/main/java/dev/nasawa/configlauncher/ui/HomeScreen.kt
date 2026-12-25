@@ -627,7 +627,7 @@ fun HomeScreen(vm: HomeViewModel) {
     }
     fun moveElement(id: String, key: String? = null) {
         if (ElementInfo.pagesWithRoom(vm.store.shownConfig(), id).isEmpty()) note(res.getString(R.string.move_element_no_room_any))
-        else { key?.let { focusReturn = homeTab.focusReturnFor(it) }; elementMove = id to elementName(id) }
+        else { key?.let { focusReturn = homeTab.focusReturnFor(it) }; elementMove = id to removedName(id) }
     }
     fun writeMove(id: String, name: String, pageId: String, x: Int, y: Int) {
         vm.store.launch {
@@ -647,7 +647,7 @@ fun HomeScreen(vm: HomeViewModel) {
         val key = when (kind) { ElementKind.LIVE_CARD -> "l:$id"; ElementKind.APP_WIDGET -> "h:$id"; ElementKind.CONSENT_TILE -> "t:$id" }
         ElementActionList.of(kind).map { a ->
             when (a) {
-                ElementAction.RESIZE -> CustomAccessibilityAction(res.getString(R.string.action_resize)) { focusReturn = homeTab.focusReturnFor(key); elementResize = id to elementName(id); true }
+                ElementAction.RESIZE -> CustomAccessibilityAction(res.getString(R.string.action_resize)) { focusReturn = homeTab.focusReturnFor(key); elementResize = id to removedName(id); true }
                 ElementAction.MOVE_TO -> CustomAccessibilityAction(res.getString(if (noRoom) R.string.a11y_move_to_no_room else R.string.a11y_move_to)) { moveElement(id, key); true }
                 ElementAction.REMOVE -> CustomAccessibilityAction(res.getString(R.string.action_remove_home)) { removeElement(id, key); true }
             }
@@ -658,7 +658,7 @@ fun HomeScreen(vm: HomeViewModel) {
      * `Resize…` custom action's); by touch it enters edit mode with the element selected and its handles showing.
      */
     fun resizeFromSheet(id: String, assisted: Boolean) {
-        if (assisted) elementResize = id to elementName(id) else { editing = true; selectedElement = id }
+        if (assisted) elementResize = id to removedName(id) else { editing = true; selectedElement = id }
     }
     // §4.1 30 s idle exit. #313 nit 1: paused while the picker or an edit sheet/dialog is up, or a handle is held;
     // closing it starts a fresh 30 s (the key changes). One timer (a stale duplicate left edit mode without saving).
@@ -1463,7 +1463,12 @@ fun HomeScreen(vm: HomeViewModel) {
         httpPrompt?.let { p -> HttpSecretSheet(p, onSend = vm.httpSecretPrompts::send, onCancel = vm.httpSecretPrompts::cancel) }
         // #371 TOFU M4: first-pin and re-pin sheets, one at a time in FIFO order.
         val certPrompt by vm.certPinPrompts.current.collectAsStateWithLifecycle()
-        certPrompt?.let { p -> CertPinSheet(p, onTrust = vm.certPinPrompts::trust, onDontTrust = vm.certPinPrompts::dontTrust) }
+        // Grace #562: a prompt that replaces another in place must not keep the first prompt's composition stamp.
+        certPrompt?.let { p ->
+            androidx.compose.runtime.key(p.origin, p.fingerprint) {
+                CertPinSheet(p, onTrust = vm.certPinPrompts::trust, onDontTrust = vm.certPinPrompts::dontTrust)
+            }
+        }
         cards.linkAsk?.let { ask -> LinkConfirmSheet(ask, onOpen = { always -> cards.confirmOpen(ask, always) }, onCancel = cards::cancelOpen) }
         widgetSheet?.let { w ->
             // #362: a live card's sheet is titled with its title (else its id) and captions `as of 08:38`; `Reload` when it declares ui.reload.
