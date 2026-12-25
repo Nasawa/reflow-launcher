@@ -44,7 +44,10 @@ class HomeAllowFocusBannerR22Test {
         pageItems = listOf(HomeScreenSeed.app("a-b", "AppB", 1, 0, HomeScreenSeed.ABSENT)),
         extraElementsFor = { n ->
             val two = listOf(HomeScreenSeed.consentCard("w-ok", 0, 3), HomeScreenSeed.consentCard("w-two", 2, 3))
-            if (n.contains("OneCard")) two.take(1) else two
+            // Grace #558 N2 (g5): one pending card next to an already-allowed live card.
+            val live = kotlinx.serialization.json.Json.parseToJsonElement("""{"id":"w-live","type":"card","requires":4,"page":"usage","x":2,"y":3,"w":2,"h":2,"title":"Live Card",
+                "capabilities":[{"kind":"data.file"}],"layouts":{"2x2":[{"type":"text","text":"l"}]}}""") as kotlinx.serialization.json.JsonObject
+            if (n.contains("WithLive")) two.take(1) + live else if (n.contains("OneCard")) two.take(1) else two
         },
     )
     @get:Rule val chain: RuleChain = RuleChain.outerRule(seed).around(compose)
@@ -174,5 +177,31 @@ class HomeAllowFocusBannerR22Test {
         repeat(GONE_WAIT_FRAMES / 3 + FOCUS_RESTORE_FRAMES + 4) { compose.waitForIdle() }
         val f = focused()
         assertTrue("focus is back on the left tile, not " + f, f.isNotEmpty() && f.all { it.second && it.first.startsWith("Needs OK, widget, needs your OK") })
+    }
+
+    /** Grace #558 N2, probe g1: the last pending card, banner shown, TalkBack. The banner leaves in the same frame as Allow. */
+    @Test fun lastPendingOneCardBannerShownTalkBackEndsOnTheApprovedCardAndStays() {
+        setService(on = true, touchExploration = true)
+        touch()
+        assertTrue("the needs-OK banner is showing", bannerShown())
+        assertStaysOnApprovedCard(allowLeftCardAndFollow())
+        assertTrue("the banner is gone after the last Allow", !bannerShown())
+    }
+
+    /** Grace #558 N2, probe g5: one pending card next to an already-allowed live card; dismissing the prompt returns to its tile. */
+    @Test fun dismissPromptWithLiveCardPresentReturnsToTile() {
+        setService(on = true, touchExploration = true)
+        touch()
+        val tiles = compose.onAllNodes(SemanticsMatcher("a consent tile, clickable") { n -> n.config.contains(SemanticsActions.OnClick) && labels(n).any { it.startsWith("Needs OK") && it.contains("needs your OK") } }, useUnmergedTree = true)
+            .fetchSemanticsNodes().sortedBy { it.boundsInRoot.left }
+        assertEquals("one pending tile", 1, tiles.size)
+        compose.onAllNodes(SemanticsMatcher("the pending tile") { it.id == tiles.first().id }, useUnmergedTree = true).onFirst().performTouchInput { click() }
+        compose.waitForIdle()
+        assertTrue("the prompt is showing", ShadowDialog.getLatestDialog()?.isShowing == true)
+        compose.runOnUiThread { ShadowDialog.getLatestDialog()!!.onBackPressed() }
+        compose.waitForIdle()
+        repeat(GONE_WAIT_FRAMES / 3 + FOCUS_RESTORE_FRAMES + 4) { compose.waitForIdle() }
+        val f = focused()
+        assertTrue("focus is back on the pending tile, not " + f, f.isNotEmpty() && f.all { it.first.startsWith("Needs OK, widget, needs your OK") })
     }
 }

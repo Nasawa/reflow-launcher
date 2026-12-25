@@ -65,8 +65,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val sources = SourcePlan.sources(store.state.value.config, allowed = { it in allowed }, approved = { id -> consent?.approvedOrigins(id).orEmpty() },
             secrets = { name, url -> graph.secrets.getForUrl(name, url) })
         refresh.setSources(sources)
-        // Grace's M3 follow-up: prune captured CertWaits for origins no longer referenced by any active source.
-        certWaits.retain(sources.flatMap { it.request.approvedOrigins + it.origin }.filter { it.isNotEmpty() }.toSet())
+        // Grace's M3 follow-up: prune captured CertWaits for origins no card uses any more. Recheck 22 slice 2: "uses" means
+        // declared by a card in the config, approved or not, not only the origins of active (allowed) sources: Forget approval
+        // empties a card's approved origins, and the wait entry must survive it so detail can still offer `Trust certificate…`.
+        // Every caller (config reload, source removal, approval changes including Forget approval) comes through here.
+        certWaits.retain(SourcePlan.declaredHttpsOrigins(store.state.value.config))
     }
 
     init {

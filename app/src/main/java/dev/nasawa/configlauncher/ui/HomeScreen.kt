@@ -188,7 +188,9 @@ fun HomeScreen(vm: HomeViewModel) {
     LaunchedEffect(reviewCount, ui.load.origin) {
         b9DismissedAt = ConsentUi.B9.follow(reviewCount, b9DismissedAt, fromFile = ui.load.origin == dev.nasawa.configlauncher.store.Origin.FILE)
     }
-    fun openPrompt(id: String) { consentOpen = consent?.let { cs -> ConsentUi.open(ui.load.config, consentReport, cs::entry, id) } }
+    /** Grace #558 N1: the id of the card whose consent prompt `Allow` approved, for the focus restore when the prompt closes. */
+    var allowedByPrompt by remember { mutableStateOf<String?>(null) }
+    fun openPrompt(id: String) { allowedByPrompt = null; consentOpen = consent?.let { cs -> ConsentUi.open(ui.load.config, consentReport, cs::entry, id) } }
     var drawerSheet by remember { mutableStateOf<InstalledApp?>(null) }
     var hiddenSheet by remember { mutableStateOf(false) }
     // ux.md §14 R3/R8: one Undo snackbar at a time (folder removed, app hidden).
@@ -709,10 +711,12 @@ fun HomeScreen(vm: HomeViewModel) {
      * any other way leaves the tile there, and a removed widget has neither stop, so both keep the usual rules.
      */
     fun afterConsent(fr: FocusReturn): FocusReturn {
-        // Recheck 22 slice 1: read from the consent store, which `Allow` updates before the prompt closes.
-        val allowed = fr.key.startsWith("t:") && consent?.report(ui.load.config)?.any {
-            it.id == fr.key.removePrefix("t:") && it.state == dev.nasawa.configlauncher.consent.Consent.State.Allowed
-        } == true
+        // Recheck 22 slice 1: an allowed card goes to its live card even while its tile is still attached.
+        // Grace #558 N1: "allowed" is what `Allow` itself returned, recorded for this restore, not a second read of the
+        // consent state, which checks the card against the config the screen has loaded and can disagree with the engine's
+        // config if a file poll changed the card in between. Used once.
+        val allowed = fr.key.startsWith("t:") && allowedByPrompt == fr.key.removePrefix("t:")
+        allowedByPrompt = null
         return afterConsentReturn(fr, homeTab.holder(fr.key).attached, allowed)
     }
     // #439/#443: a sheet, detail page, prompt, or Move/Resize dialog closing returns focus to the stop that opened it.
@@ -726,6 +730,9 @@ fun HomeScreen(vm: HomeViewModel) {
         focusReturn = null
         restoreFocusTo(afterConsent(fr))
     }
+    // Grace #558 N1: a prompt that closes with no captured return (opened from the review list) restores nothing, so the
+    // recorded Allow result is dropped once the prompt is gone rather than left for a later sheet close.
+    LaunchedEffect(consentOpen, focusReturn) { if (consentOpen == null && focusReturn == null) allowedByPrompt = null }
     // #302: show the page the picker placed the widget on, once that page is in the pager.
     LaunchedEffect(pages, pickedPage) {
         val i = pages.indexOfFirst { it.id == pickedPage }.takeIf { it >= 0 } ?: return@LaunchedEffect
@@ -1335,7 +1342,9 @@ fun HomeScreen(vm: HomeViewModel) {
                 onAllow = {
                     consentOpen = null
                     // The engine checks the shown lines against the file it has loaded now; a changed card is refused.
-                    if (vm.store.engine.allowConsent(o.prompt.id, o.lines)) {
+                    val approved = vm.store.engine.allowConsent(o.prompt.id, o.lines)
+                    allowedByPrompt = if (approved) o.prompt.id else null
+                    if (approved) {
                         scope.launch(kotlinx.coroutines.Dispatchers.IO) { vm.store.engine.consentChanged() }
                         // RW-10 §6.5: the http OK follows `Allow` (one sheet per http secret line with no OK, in turn); a file load never opens it.
                         vm.secretActions.afterAllow(consentText(o.prompt.title) ?: o.prompt.id, o.lines)

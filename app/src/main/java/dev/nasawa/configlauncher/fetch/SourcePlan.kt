@@ -2,6 +2,8 @@ package dev.nasawa.configlauncher.fetch
 
 import dev.nasawa.configlauncher.config.Card
 import dev.nasawa.configlauncher.config.Elements
+import dev.nasawa.configlauncher.config.Origins
+import dev.nasawa.configlauncher.consent.Consent
 import dev.nasawa.configlauncher.model.LauncherConfig
 import dev.nasawa.configlauncher.secrets.AuthPlacement
 import dev.nasawa.configlauncher.secrets.SecretValue
@@ -50,6 +52,24 @@ object SourcePlan {
                 val req = SourceFetcher.SourceRequest(entry.index, id, e.str("title")?.takeIf { it.isNotBlank() } ?: id, i, url, headers, auth, origins,
                     SecretFingerprint.of(auth, url, secrets))
                 out += RefreshScheduler.Source(name, page, every, "${entry.path}.data.sources[$i]", req)
+            }
+        }
+        return out
+    }
+
+    /**
+     * Recheck 22 slice 2: the canonical `https://` origins that any card in [config] declares (its `net.fetch` origins),
+     * approved or not, stack members included. [CertWaits.retain] keeps a wait entry while its origin is in this set, so
+     * `Forget approval` (which empties the card's approved origins, and so its sources) no longer drops the entry and the
+     * detail page can still offer `Trust certificate…`. An entry is pruned only when no card declares its origin.
+     */
+    fun declaredHttpsOrigins(config: LauncherConfig, featureLevel: Int = Elements.FEATURE_LEVEL): Set<String> {
+        if (featureLevel < Elements.FL_FETCH) return emptySet()
+        val out = HashSet<String>()
+        Elements.walk(config, featureLevel).forEach { entry ->
+            if (Elements.typeOf(entry.element, featureLevel) != Card) return@forEach
+            Consent.netOrigins(Consent.lines(entry.element, featureLevel)).forEach { o ->
+                Origins.canonical(o)?.takeIf { it.startsWith("https://") }?.let(out::add)
             }
         }
         return out
