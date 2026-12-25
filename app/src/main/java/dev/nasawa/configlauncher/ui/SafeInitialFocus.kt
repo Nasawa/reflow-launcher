@@ -152,7 +152,7 @@ internal object HeldActivationKeys {
 
     /** True when [event] is an activation key whose press began before [composedAtUptime]. */
     fun beganBefore(composedAtUptime: Long, event: android.view.KeyEvent): Boolean {
-        return isActivation(event.keyCode) && event.downTime < composedAtUptime
+        return isActivation(event.keyCode) && event.downTime in 1 until composedAtUptime
     }
 }
 
