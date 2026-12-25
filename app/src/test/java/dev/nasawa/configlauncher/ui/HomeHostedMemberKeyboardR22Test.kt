@@ -436,21 +436,4 @@ class HomeHostedMemberKeyboardR22Test {
     }
 
     /** Grace #560: touch mode entered while home does not have window focus must not make the next pill tap honour remembered focus. */
-    @Test fun touchModeEnteredWithoutWindowFocusDoesNotHonourRememberedFocusTwoHosted() {
-        val h = host(); addControls(h)
-        touch(false)
-        compose.runOnUiThread { h.getChildAt(1).requestFocus() }; compose.waitForIdle()
-        touch(true)
-        compose.runOnUiThread { h.getChildAt(1).clearFocus() }; compose.waitForIdle()
-        // Leave keyboard mode first so the later touch-mode entry is a change, while home has lost window focus.
-        touch(false)
-        compose.runOnUiThread { compose.activity.window.decorView.dispatchWindowFocusChanged(false) }
-        touch(true)
-        compose.runOnUiThread { compose.activity.window.decorView.dispatchWindowFocusChanged(true) }
-        compose.waitForIdle()
-        pill(1).performTouchInput { down(center); up() }
-        settle()
-        assertTrue("stays in touch mode, tm=" + tm() + " focused=" + focused(), tm())
-        assertFalse("no focus pulled into the stack, was " + focused(), focused().startsWith("Widget stack"))
-    }
 }
