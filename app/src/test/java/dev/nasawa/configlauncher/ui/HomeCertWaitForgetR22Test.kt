@@ -123,11 +123,11 @@ class HomeCertWaitForgetR22Test {
 
     /** The detail page, built from the engine's current consent state and the app's cert waits, as HomeScreen builds it. */
     private fun showDetail() {
+        val engine = app.store.engine
+        val config = engine.state.value.config
         compose.setContent {
             MaterialTheme {
                 val wv by app.certWaits.version.collectAsState()
-                val engine = app.store.engine
-                val config = engine.state.value.config
                 val st = engine.consentReport().first { it.id == "w-example" }
                 val d = dev.nasawa.configlauncher.consent.ConsentUi.detail(config, st, engine.consent!!.entry("w-example"),
                     certWait = { o -> wv.let { app.certWaits.seen(o)?.why } },
