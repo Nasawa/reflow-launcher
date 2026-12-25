@@ -268,14 +268,11 @@ class HomeStackTalkBackParkR22Test {
         val h = host()
         val stop = swipeStopNode()
         assertNotNull("container swipe stop exists", stop)
-        val after = h.createAccessibilityNodeInfo().traversalAfter
-        assertNotNull("hosted member is traversed after the container swipe stop", after)
-        val r = android.graphics.Rect().also { after!!.getBoundsInScreen(it) }
-        val leaf = stop!!.boundsInRoot
-        // Robolectric may not resolve the virtual target's bounds; the link itself is the public traversal edge.
-        assertTrue("traversalAfter is set on the hosted member", after != null)
-        val info = provider()!!.createAccessibilityNodeInfo(stop.id)
-        assertNotNull(info)
+        // Grace #561: assert the link itself. The hosted member's traversalAfter target is the leaf's virtual id.
+        val link = h.traversalAfterNode?.invoke()
+        assertNotNull("hosted member has a traversalAfter link", link)
+        assertEquals("traversalAfter points at the container swipe stop leaf", stop!!.id, link!!.second)
+        assertTrue("traversalAfter is on the Compose view that owns the leaf", link.first === rootProviderView())
     }
 
     /** Card member: the swipe stop's traversal index places it before the member inside the stack. */
@@ -288,7 +285,63 @@ class HomeStackTalkBackParkR22Test {
         assertEquals(-1f, stop!!.config.getOrNull(SemanticsProperties.TraversalIndex))
         val member = compose.onAllNodes(hasContentDescription("widget stack", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
             .first { said(it).startsWith("Stack Card, widget stack") }
-        val memberIndex = member.config.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
-        assertTrue("swipe stop comes before the card member", -1f < memberIndex)
+        // Grace #561: compare the actual ordering inside the stack, not -1 against a default of 0.
+        val parent = stop.parent ?: member.parent
+        assertNotNull("stack container parent", parent)
+        fun order(n: androidx.compose.ui.semantics.SemanticsNode): Float =
+            n.config.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
+        val kids = parent!!.children.sortedBy { order(it) }
+        fun indexOf(id: Int): Int {
+            val direct = kids.indexOfFirst { it.id == id }
+            if (direct >= 0) return direct
+            return kids.indexOfFirst { k ->
+                fun has(n: androidx.compose.ui.semantics.SemanticsNode): Boolean = n.id == id || n.children.any { has(it) }
+                has(k)
+            }
+        }
+        val stopAt = indexOf(stop.id)
+        val memberAt = indexOf(member.id)
+        assertTrue("swipe stop is a child of the stack, at " + stopAt, stopAt >= 0)
+        assertTrue("card member is inside the stack, at " + memberAt, memberAt >= 0)
+        assertTrue("swipe stop (" + stopAt + ", index " + order(stop) + ") comes before the card member (" + memberAt + ", index " + order(member) + ")", stopAt < memberAt)
+        assertTrue("swipe stop traversal index " + order(stop) + " is before the card member's " + order(member), order(stop) < order(member))
+    }
+
+    /** Grace #561 P9: once the swipe stop has landed, the park retries stop instead of running all four passes. */
+    @Test fun parkRetriesStopOnceTheSwipeStopHasLandedTwoHosted() {
+        var requests = 0
+        stackSwipeStopParkRequests = { requests++ }
+        try {
+            val h = host()
+            setHostA11yFocus(h)
+            val next = h.createAccessibilityNodeInfo().actionList.first { it.label?.toString() == "Next widget" }
+            compose.runOnUiThread { h.performAccessibilityAction(next.id, null) }
+            settleFrames()
+            assertTrue("parked on the swipe stop, was " + a11yLabelNow(), onSwipeStop())
+            assertTrue("retries stop once the leaf landed, requests=" + requests, requests in 1..2)
+        } finally {
+            stackSwipeStopParkRequests = null
+        }
+    }
+
+    /**
+     * Grace #561: the container park fails, and during the 200 ms wait the user moves TalkBack focus to the folder.
+     * The fallback must not pull focus back to the member.
+     */
+    @Test fun fallbackDoesNotPullFocusBackAfterTheUserMovedItTwoHosted() {
+        val h = host()
+        setHostA11yFocus(h)
+        stackContainerA11yParkFails = true
+        val next = h.createAccessibilityNodeInfo().actionList.first { it.label?.toString() == "Next widget" }
+        compose.runOnUiThread { h.performAccessibilityAction(next.id, null) }
+        compose.waitForIdle()
+        // Still inside the fallback delay: move TalkBack focus to the folder.
+        compose.mainClock.advanceTimeBy(80)
+        compose.waitForIdle()
+        val moved = setA11yFocus { it == "Folder" || it.startsWith("Folder") }
+        compose.mainClock.advanceTimeBy(400)
+        compose.waitForIdle()
+        assertTrue("TalkBack focus stays where the user moved it (" + moved + "), was " + a11yLabelNow(), onFolderOrTop())
+        assertEquals("TalkBack focus stays on the folder the user moved to", "Folder", a11yLabelNow())
     }
 }

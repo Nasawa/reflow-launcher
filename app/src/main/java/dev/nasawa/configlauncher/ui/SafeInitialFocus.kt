@@ -56,6 +56,10 @@ internal fun Modifier.safeInitialFocus(state: SafeInitialFocusState, onActivate:
                 }
                 .onKeyEvent { e ->
                     val activate = e.key == Key.Enter || e.key == Key.NumPadEnter || e.key == Key.DirectionCenter || e.key == Key.Spacebar
+                    // A press that began before this prompt had focus: ignore its down (a device delivers the hold to the
+                    // new window as a fresh down, repeatCount 0), its repeats, and its up. The up ends that hold, so a
+                    // later fresh press of the same key works.
+                    if (activate && HeldActivationKeys.ignoreForPrompt(state.heldBeforePrompt, e.nativeKeyEvent)) return@onKeyEvent true
                     if (activate && (state.wrapperFocused || state.pressed == e.key)) {
                         if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) state.pressed = e.key
                         if (e.type == KeyEventType.KeyUp && state.pressed == e.key) {
@@ -81,10 +85,15 @@ class SafeInitialFocusState {
     var pressed: Key? by mutableStateOf(null)
     /** True once the safe button (or its wrapper) has taken focus. */
     var landed by mutableStateOf(false)
+    /** Activation key codes whose press began before this prompt was composed. Their repeats and up are ignored. */
+    internal var heldBeforePrompt: MutableSet<Int> = mutableSetOf()
 }
 
 @Composable
-fun rememberSafeInitialFocus(): SafeInitialFocusState = remember { SafeInitialFocusState() }
+fun rememberSafeInitialFocus(): SafeInitialFocusState = remember {
+    // Recheck 22 slice 5: keys already held when this prompt is composed began before it had focus.
+    SafeInitialFocusState().also { it.heldBeforePrompt = HeldActivationKeys.snapshot() }
+}
 
 /**
  * Asks for focus on the safe button a frame at a time until it lands (the dialog window's content joins the tree a
@@ -93,6 +102,7 @@ fun rememberSafeInitialFocus(): SafeInitialFocusState = remember { SafeInitialFo
  */
 @Composable
 internal fun SafeInitialFocusEffect(state: SafeInitialFocusState) {
+    GuardPromptHeldKeys(state)
     val touch = LocalInputModeManager.current.inputMode == InputMode.Touch
     // Also re-run once a press held across leaving touch mode is released: the wrapper then leaves composition.
     val held = state.pressed != null
@@ -108,5 +118,102 @@ internal fun SafeInitialFocusEffect(state: SafeInitialFocusState) {
             val ok = runCatching { state.requester.requestFocus() }.getOrDefault(false)
             if (ok || state.landed) return@LaunchedEffect
         }
+    }
+}
+
+/**
+ * Recheck 22 slice 5: activation keys (Enter, numpad Enter, D-pad centre, Space) that are held right now.
+ *
+ * A hold that started before a prompt opened reaches the prompt's window as a fresh down (repeatCount 0) on a device,
+ * so filtering repeats is not enough. The press is recorded where the window receives it: the activity's
+ * Window.Callback, and the prompt window's own callback, because a dialog window does not deliver keys to the
+ * activity. Each prompt snapshots this set when it is composed and ignores the repeats and the up of those keys.
+ */
+internal object HeldActivationKeys {
+    private val held = mutableSetOf<Int>()
+
+    fun isActivation(keyCode: Int): Boolean =
+        keyCode == android.view.KeyEvent.KEYCODE_ENTER || keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER ||
+            keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || keyCode == android.view.KeyEvent.KEYCODE_SPACE
+
+    fun note(event: android.view.KeyEvent) {
+        if (!isActivation(event.keyCode)) return
+        when (event.action) {
+            android.view.KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) held += event.keyCode
+            android.view.KeyEvent.ACTION_UP -> held -= event.keyCode
+        }
+    }
+
+    fun snapshot(): MutableSet<Int> = held.toMutableSet()
+
+    /**
+     * True when [event] belongs to a press that began before the prompt, which the caller must not act on.
+     * The up removes the key, so the next press is fresh.
+     */
+    fun ignoreForPrompt(ignored: MutableSet<Int>, event: android.view.KeyEvent): Boolean {
+        if (!isActivation(event.keyCode) || event.keyCode !in ignored) return false
+        if (event.action == android.view.KeyEvent.ACTION_UP) ignored -= event.keyCode
+        return true
+    }
+}
+
+/**
+ * Wraps [window]'s callback so activation key-downs and key-ups are recorded, and, when [ignored] is given, so the
+ * repeats and up of a key held before this prompt are consumed before any view (including a button that Tab moved
+ * focus to) sees them.
+ */
+internal fun trackHeldActivationKeys(window: android.view.Window, ignored: MutableSet<Int>?): () -> Unit {
+    val original = window.callback ?: return {}
+    val wrapper = object : android.view.Window.Callback by original {
+        override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+            HeldActivationKeys.note(event)
+            if (ignored != null && HeldActivationKeys.ignoreForPrompt(ignored, event)) return true
+            return original.dispatchKeyEvent(event)
+        }
+    }
+    window.callback = wrapper
+    return {
+        if (window.callback === wrapper) window.callback = original
+    }
+}
+
+private fun android.content.Context.findActivityWindow(): android.view.Window? {
+    var c: android.content.Context? = this
+    while (c is android.content.ContextWrapper) {
+        if (c is android.app.Activity) return c.window
+        c = c.baseContext
+    }
+    return null
+}
+
+/** Records activation keys on the activity window, so a hold that starts on home is known before a prompt opens. */
+@Composable
+internal fun TrackHeldActivationKeys() {
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(view) {
+        val window = view.context.findActivityWindow()
+        val restore = if (window != null) trackHeldActivationKeys(window, null) else ({})
+        onDispose { restore() }
+    }
+}
+
+/**
+ * Inside a prompt window: records keys that window receives, and consumes the repeats and up of keys held before the
+ * prompt, before they reach a focused button. Dialog and sheet windows have their own callback, so the activity's
+ * callback does not see these keys.
+ */
+@Composable
+internal fun GuardPromptHeldKeys(state: SafeInitialFocusState) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(view, state) {
+        var parent: Any? = view.parent
+        var dialog: android.view.Window? = null
+        while (parent != null && dialog == null) {
+            if (parent is androidx.compose.ui.window.DialogWindowProvider) dialog = parent.window
+            parent = (parent as? android.view.View)?.parent
+        }
+        val window = dialog ?: view.context.findActivityWindow()
+        val restore = if (window != null) trackHeldActivationKeys(window, state.heldBeforePrompt) else ({})
+        onDispose { restore() }
     }
 }

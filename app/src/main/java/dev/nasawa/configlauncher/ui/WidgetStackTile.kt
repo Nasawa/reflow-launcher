@@ -61,6 +61,9 @@ internal var stackSwitchAnnounced: ((String) -> Unit)? = null
 /** Recheck 22 slice 4: test hook. When true, parking TalkBack focus on the container swipe stop fails, so the member fallback runs. */
 internal var stackContainerA11yParkFails: Boolean = false
 
+/** Recheck 22 slice 5: test hook, counts container swipe-stop park requests so a test can see the retries stop. */
+internal var stackSwipeStopParkRequests: (() -> Unit)? = null
+
 private val StackPillBg = Color(0x99000000)
 private val StackDotActive = Color.White
 private val StackDotInactive = Color(0x66FFFFFF)
@@ -311,6 +314,14 @@ internal fun WidgetStackCell(
         return (hit.createAccessibilityNodeInfo().contentDescription ?: hit.contentDescription)?.toString()
     }
 
+    /** Grace #561: accessibility focus is unset, or is on this stack (its swipe stop, container, or active member). */
+    fun a11yFocusUnsetOrOnStack(): Boolean {
+        if (a11yInsideMember()) return true
+        val label = a11yFocusLabel() ?: return true
+        if (label == containerDesc) return true
+        return label.contains("widget stack", ignoreCase = true)
+    }
+
     fun swipeStopHasA11yFocus(): Boolean {
         if (a11yFocusLabel() != containerDesc) return false
         val focused = announceView.accessibilityNodeProvider?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
@@ -328,6 +339,7 @@ internal fun WidgetStackCell(
     }
 
     fun requestSwipeStopFocus(): Boolean {
+        stackSwipeStopParkRequests?.invoke()
         if (stackContainerA11yParkFails) return false
         return runCatching { requestAccessibilityFocus(swipeStopHolder) }.getOrDefault(false)
     }
@@ -357,20 +369,26 @@ internal fun WidgetStackCell(
     LaunchedEffect(a11yParkSeq) {
         if (a11yParkSeq == 0) return@LaunchedEffect
         var landed = false
-        repeat(4) {
+        // Grace #561 P9: return@repeat only ends the current pass, so stop the retries with a real break once the
+        // leaf has landed.
+        for (attempt in 0 until 4) {
             androidx.compose.runtime.withFrameNanos { }
             if (requestSwipeStopFocus()) {
                 androidx.compose.runtime.withFrameNanos { }
-                if (swipeStopHasA11yFocus()) { landed = true; return@repeat }
+                if (swipeStopHasA11yFocus()) { landed = true; break }
             }
         }
         if (!landed && !swipeStopHasA11yFocus()) {
             // The old member can still be leaving (crossfade), which drops accessibility focus set too early.
             kotlinx.coroutines.delay(200)
-            repeat(4) {
-                requestMemberA11yFocus()
-                androidx.compose.runtime.withFrameNanos { }
-                if (memberHasA11yFocus()) return@repeat
+            // Grace #561: if the user moved TalkBack focus elsewhere during that wait, do not pull it back to the member.
+            // Fall back only while accessibility focus is still unset, or still on this stack.
+            if (a11yFocusUnsetOrOnStack()) {
+                for (attempt in 0 until 4) {
+                    requestMemberA11yFocus()
+                    androidx.compose.runtime.withFrameNanos { }
+                    if (memberHasA11yFocus()) break
+                }
             }
         }
     }

@@ -68,6 +68,8 @@ import dev.nasawa.configlauncher.card.CardSizing
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(vm: HomeViewModel) {
+    // Recheck 22 slice 5: track held activation keys on this window (covers hosts other than MainActivity too).
+    TrackHeldActivationKeys()
     val ui by vm.ui.collectAsStateWithLifecycle()
     // #125: theme-colour contrast is measured with this phone's theme, at load and whenever the theme or the
     // wallpaper (dynamic) colours change; the engine adds the warnings to status.json.
