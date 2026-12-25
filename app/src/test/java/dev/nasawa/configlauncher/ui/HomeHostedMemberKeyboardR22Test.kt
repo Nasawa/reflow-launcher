@@ -332,25 +332,27 @@ class HomeHostedMemberKeyboardR22Test {
     @Test fun arrowsOnTheContainerLeaveNoNoteForLater() {
         host()
         focusContainer()
-        key(Key.DirectionRight); settle()
-        assertTrue(focused().startsWith("Widget stack, 2 of 2"))
+        // Left, not Right: a stale Right note would switch members and stay on the container, which hides the mutant.
+        // A stale Left note moves focus off the container to the neighbour.
+        key(Key.DirectionLeft); settle()
+        assertTrue("Left on the container stays on it, was " + focused(), focused().startsWith("Widget stack"))
         focusApp("AppA")
         compose.onNode(hasContentDescription("Widget stack", substring = true), useUnmergedTree = true).performSemanticsAction(SemanticsActions.RequestFocus)
         settle()
-        assertTrue("focus given to the container stays on it, was " + focused(), focused().startsWith("Widget stack, 2 of 2"))
+        assertTrue("focus given to the container stays on it, was " + focused(), focused().startsWith("Widget stack"))
     }
 
     /** Grace #560 K9: Left while the hosted member's own view (not a control in it) has focus leaves no note for later. */
     @Test fun arrowOnTheHostedMemberViewItselfLeavesNoNoteForLater() {
         val h = host(); row(h)
         compose.runOnUiThread { h.isFocusable = true; h.requestFocus() }; compose.waitForIdle()
-        val onHost = h.findFocus() === h
-        key(Key.DirectionLeft)
-        val after = focused()
+        assertTrue("the hosted member's own view has focus", h.findFocus() === h)
+        key(Key.DirectionLeft); settle()
+        // The host itself is not a control inside the member, so Left lands on the container and stops there.
+        assertEquals("Left from the member's own view lands on the container", "Widget stack, 1 of 2", focused())
         focusApp("AppA")
         compose.onNode(hasContentDescription("Widget stack", substring = true), useUnmergedTree = true).performSemanticsAction(SemanticsActions.RequestFocus)
         settle()
-        println("K9 onHost=" + onHost + " afterLeft=" + after + " later=" + focused())
         assertTrue("focus given to the container stays on it, was " + focused(), focused().startsWith("Widget stack"))
     }
 
@@ -401,10 +403,21 @@ class HomeHostedMemberKeyboardR22Test {
         touch(false)
         compose.runOnUiThread { h.getChildAt(1).requestFocus() }; compose.waitForIdle()
         focusApp("AppA")
-        pill(1).performTouchInput { down(center) }
+        assertTrue("AppA has focus", onApp("AppA"))
+        // The window is put in touch mode without a counted touch, so the pill's finger-down counts as the one that entered it.
         touch(true)
-        pill(1).performTouchInput { up() }
         settle()
         assertTrue("focus stayed on AppA, was " + focused(), onApp("AppA"))
+
+        // Focus then leaves AppA and nothing takes it, still in touch mode. The remembered stack focus must already
+        // have been forgotten when AppA took it; otherwise this pill tap, the first touch since touch mode was entered,
+        // pulls focus back into the stack and leaves touch mode.
+        compose.runOnUiThread { (compose.activity.window.decorView as ViewGroup).clearFocus() }
+        compose.waitForIdle()
+        assertEquals("nothing is focused", "", focused())
+        pill(1).performTouchInput { down(center); up() }
+        settle()
+        assertTrue("stays in touch mode", tm())
+        assertFalse("no focus pulled into the stack, was " + focused(), focused().startsWith("Widget stack"))
     }
 }
