@@ -24,6 +24,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.pressKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.nasawa.configlauncher.MainActivity
@@ -280,4 +282,129 @@ class HomeHostedMemberKeyboardR22Test {
     }
 
     private fun focusContainer() = tabTo({ focused().startsWith("Widget stack, ") }, "the stack container")
+
+    private fun row(h: LongPressHostView) {
+        val r = android.widget.LinearLayout(compose.activity).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
+        for (t in listOf("B1", "B2", "B3")) r.addView(Button(compose.activity).apply { text = t; isFocusable = true },
+            android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        compose.runOnUiThread { h.addView(r, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) }
+        compose.waitForIdle()
+    }
+    private fun b(h: LongPressHostView, i: Int) = ((h.getChildAt(h.childCount - 1) as ViewGroup).getChildAt(i))
+    private fun focusApp(name: String) {
+        compose.onNode(hasText(name) or hasContentDescription(name)).performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.waitForIdle()
+    }
+    private fun onApp(name: String): Boolean {
+        val id = compose.onNode(hasText(name) or hasContentDescription(name)).fetchSemanticsNode().id
+        return id in compose.onAllNodes(isFocused(), useUnmergedTree = true).fetchSemanticsNodes().map { it.id }
+    }
+    private fun swipePages() {
+        compose.onAllNodes(isRoot()).onFirst().performTouchInput { swipeLeft() }; settle()
+        compose.onAllNodes(isRoot()).onFirst().performTouchInput { swipeRight() }; settle()
+    }
+
+    /** Grace #560 B1 (k6c): Left moves B2 to B1 inside the member, focus then goes to AppB without a key, Tab lands on the container. */
+    @Test fun staleArrowNoteDoesNotSendALaterTabBackwards() {
+        val h = host(); row(h)
+        compose.runOnUiThread { b(h, 1).requestFocus() }; compose.waitForIdle()
+        key(Key.DirectionLeft)
+        assertEquals("B1", focused())
+        focusApp("AppB")
+        key(Key.Tab)
+        assertEquals("Tab from AppB lands on the stack container", "Widget stack, 1 of 2", focused())
+        key(Key.Tab)
+        assertEquals("B1", viewFocus())
+    }
+
+    /** Grace #560 K6: an arrow that left the member used its note; a later focus of the container without a key stays there. */
+    @Test fun arrowExitClearsTheNoteSoALaterContainerFocusStays() {
+        val h = host(); row(h)
+        compose.runOnUiThread { b(h, 0).requestFocus() }; compose.waitForIdle()
+        key(Key.DirectionLeft)
+        assertFalse("Left left the member", focused().startsWith("Widget stack"))
+        compose.onNodeWithContentDescription("Widget stack, 1 of 2", useUnmergedTree = true).performSemanticsAction(SemanticsActions.RequestFocus)
+        settle()
+        assertEquals("focus given to the container stays on it", "Widget stack, 1 of 2", focused())
+    }
+
+    /** Grace #560 K8: arrows on the container itself switch members and leave no note for a later container focus. */
+    @Test fun arrowsOnTheContainerLeaveNoNoteForLater() {
+        host()
+        focusContainer()
+        key(Key.DirectionRight); settle()
+        assertTrue(focused().startsWith("Widget stack, 2 of 2"))
+        focusApp("AppA")
+        compose.onNode(hasContentDescription("Widget stack", substring = true), useUnmergedTree = true).performSemanticsAction(SemanticsActions.RequestFocus)
+        settle()
+        assertTrue("focus given to the container stays on it, was " + focused(), focused().startsWith("Widget stack, 2 of 2"))
+    }
+
+    /** Grace #560 K9: Left while the hosted member's own view (not a control in it) has focus leaves no note for later. */
+    @Test fun arrowOnTheHostedMemberViewItselfLeavesNoNoteForLater() {
+        val h = host(); row(h)
+        compose.runOnUiThread { h.isFocusable = true; h.requestFocus() }; compose.waitForIdle()
+        val onHost = h.findFocus() === h
+        key(Key.DirectionLeft)
+        val after = focused()
+        focusApp("AppA")
+        compose.onNode(hasContentDescription("Widget stack", substring = true), useUnmergedTree = true).performSemanticsAction(SemanticsActions.RequestFocus)
+        settle()
+        println("K9 onHost=" + onHost + " afterLeft=" + after + " later=" + focused())
+        assertTrue("focus given to the container stays on it, was " + focused(), focused().startsWith("Widget stack"))
+    }
+
+    /** Grace #560 B2 (k2): keyboard focus earlier, touch clears it, page swipes, pill tap: stays in touch mode, no focus pulled in. */
+    @Test fun staleKeyboardFocusThenSwipesThenPillTapStaysInTouchModeTwoHosted() {
+        val h = host(); addControls(h)
+        touch(false)
+        compose.runOnUiThread { h.getChildAt(1).requestFocus() }; compose.waitForIdle()
+        touch(true)
+        compose.runOnUiThread { h.getChildAt(1).clearFocus() }; compose.waitForIdle()
+        swipePages()
+        pill(1).performTouchInput { down(center); up() }
+        settle()
+        assertTrue("stays in touch mode", tm())
+        assertFalse("no focus pulled into the stack, was " + focused(), focused().startsWith("Widget stack"))
+    }
+
+    /** Grace #560 B2 (k8b): the same, with a trip to the background and back. */
+    @Test fun staleKeyboardFocusThenBackgroundThenPillTapStaysInTouchModeTwoHosted() {
+        val h = host(); row(h)
+        touch(false)
+        compose.runOnUiThread { b(h, 1).requestFocus() }; compose.waitForIdle()
+        touch(true)
+        compose.runOnUiThread { b(h, 1).clearFocus() }; compose.waitForIdle()
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED); settle()
+        touch(true)
+        pill(1).performTouchInput { down(center); up() }
+        settle()
+        assertTrue("stays in touch mode", tm())
+        assertFalse("no focus pulled into the stack, was " + focused(), focused().startsWith("Widget stack"))
+    }
+
+    /** Grace #560 B2 (k9): Tab onto the container, then touch, then pill tap: parks on the container and stays in touch mode. */
+    @Test fun keyboardContainerThenTouchThenPillTapStaysInTouchMode() {
+        host()
+        focusContainer()
+        touch(true)
+        pill(1).performTouchInput { down(center); up() }
+        settle()
+        assertTrue("stays in touch mode", tm())
+        assertTrue("still parked on the container, was " + focused(), focused().startsWith("Widget stack, 2 of 2"))
+    }
+
+    /** Grace #560 K4: focus left the stack for another stop, then the touch that enters touch mode taps the pill: no pull-in. */
+    @Test fun focusMovedOutOfTheStackThenFirstTouchOnPillDoesNotPullFocusInTwoHosted() {
+        val h = host(); addControls(h)
+        touch(false)
+        compose.runOnUiThread { h.getChildAt(1).requestFocus() }; compose.waitForIdle()
+        focusApp("AppA")
+        pill(1).performTouchInput { down(center) }
+        touch(true)
+        pill(1).performTouchInput { up() }
+        settle()
+        assertTrue("focus stayed on AppA, was " + focused(), onApp("AppA"))
+    }
 }
