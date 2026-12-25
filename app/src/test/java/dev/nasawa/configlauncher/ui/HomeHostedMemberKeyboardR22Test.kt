@@ -323,7 +323,7 @@ class HomeHostedMemberKeyboardR22Test {
         compose.runOnUiThread { b(h, 0).requestFocus() }; compose.waitForIdle()
         key(Key.DirectionLeft)
         assertFalse("Left left the member", focused().startsWith("Widget stack"))
-        compose.onNodeWithContentDescription("Widget stack, 1 of 2", useUnmergedTree = true).performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNode(hasContentDescription("Widget stack, 1 of 2") and SemanticsMatcher.keyIsDefined(SemanticsProperties.IsTraversalGroup), useUnmergedTree = true).performSemanticsAction(SemanticsActions.RequestFocus)
         settle()
         assertEquals("focus given to the container stays on it", "Widget stack, 1 of 2", focused())
     }
@@ -337,7 +337,7 @@ class HomeHostedMemberKeyboardR22Test {
         key(Key.DirectionLeft); settle()
         assertTrue("Left on the container stays on it, was " + focused(), focused().startsWith("Widget stack"))
         focusApp("AppA")
-        compose.onNode(hasContentDescription("Widget stack", substring = true), useUnmergedTree = true).performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNode(hasContentDescription("Widget stack", substring = true) and SemanticsMatcher.keyIsDefined(SemanticsProperties.IsTraversalGroup), useUnmergedTree = true).performSemanticsAction(SemanticsActions.RequestFocus)
         settle()
         assertTrue("focus given to the container stays on it, was " + focused(), focused().startsWith("Widget stack"))
     }
@@ -351,7 +351,7 @@ class HomeHostedMemberKeyboardR22Test {
         // The host itself is not a control inside the member, so Left lands on the container and stops there.
         assertEquals("Left from the member's own view lands on the container", "Widget stack, 1 of 2", focused())
         focusApp("AppA")
-        compose.onNode(hasContentDescription("Widget stack", substring = true), useUnmergedTree = true).performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNode(hasContentDescription("Widget stack", substring = true) and SemanticsMatcher.keyIsDefined(SemanticsProperties.IsTraversalGroup), useUnmergedTree = true).performSemanticsAction(SemanticsActions.RequestFocus)
         settle()
         assertTrue("focus given to the container stays on it, was " + focused(), focused().startsWith("Widget stack"))
     }
@@ -418,6 +418,39 @@ class HomeHostedMemberKeyboardR22Test {
         pill(1).performTouchInput { down(center); up() }
         settle()
         assertTrue("stays in touch mode", tm())
+        assertFalse("no focus pulled into the stack, was " + focused(), focused().startsWith("Widget stack"))
+    }
+
+
+    /** Grace #560 k11: Left inside the member, then a programmatic focus of the container after the arrow's frames, stays on the container. */
+    @Test fun programmaticContainerFocusAfterLeftInsideMemberStaysOnTheContainer() {
+        val h = host(); row(h)
+        compose.runOnUiThread { b(h, 1).requestFocus() }; compose.waitForIdle()
+        key(Key.DirectionLeft)
+        assertEquals("B1", focused())
+        settle()
+        compose.onNode(hasContentDescription("Widget stack, 1 of 2") and SemanticsMatcher.keyIsDefined(SemanticsProperties.IsTraversalGroup), useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+        settle()
+        assertEquals("programmatic focus on the container stays there", "Widget stack, 1 of 2", focused())
+    }
+
+    /** Grace #560: touch mode entered while home does not have window focus must not make the next pill tap honour remembered focus. */
+    @Test fun touchModeEnteredWithoutWindowFocusDoesNotHonourRememberedFocusTwoHosted() {
+        val h = host(); addControls(h)
+        touch(false)
+        compose.runOnUiThread { h.getChildAt(1).requestFocus() }; compose.waitForIdle()
+        touch(true)
+        compose.runOnUiThread { h.getChildAt(1).clearFocus() }; compose.waitForIdle()
+        // Leave keyboard mode first so the later touch-mode entry is a change, while home has lost window focus.
+        touch(false)
+        compose.runOnUiThread { compose.activity.window.decorView.dispatchWindowFocusChanged(false) }
+        touch(true)
+        compose.runOnUiThread { compose.activity.window.decorView.dispatchWindowFocusChanged(true) }
+        compose.waitForIdle()
+        pill(1).performTouchInput { down(center); up() }
+        settle()
+        assertTrue("stays in touch mode, tm=" + tm() + " focused=" + focused(), tm())
         assertFalse("no focus pulled into the stack, was " + focused(), focused().startsWith("Widget stack"))
     }
 }

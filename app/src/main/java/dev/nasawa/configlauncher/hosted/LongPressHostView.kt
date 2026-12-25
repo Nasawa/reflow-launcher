@@ -41,6 +41,13 @@ open class LongPressHostView(context: Context) : AppWidgetHostView(context) {
      */
     var stackA11y: String? = null
 
+    /**
+     * Recheck 22 slice 4: the stack container's swipe stop, as (Compose view, virtual view id). When set, this member
+     * is traversed after that node, so a TalkBack swipe from the container reaches the member and the reverse swipe
+     * returns to the container. Null outside a stack.
+     */
+    var traversalAfterNode: (() -> Pair<android.view.View, Int>?)? = null
+
     /** #303 ux.md §16.7.3: TalkBack custom actions (`Resize…`, `Move to…`, `Remove from home`), label → action. */
     var a11yActions: List<Pair<String, () -> Unit>> = emptyList()
 
@@ -51,6 +58,7 @@ open class LongPressHostView(context: Context) : AppWidgetHostView(context) {
             a11yActions.take(ACTION_IDS.size).forEachIndexed { i, (label, _) ->
                 info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(ACTION_IDS[i], label))
             }
+            traversalAfterNode?.invoke()?.let { (v, id) -> info.setTraversalAfter(v, id) }
         }
 
     override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
