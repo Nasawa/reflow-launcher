@@ -17,7 +17,9 @@ import androidx.compose.ui.unit.LayoutDirection
  * share of a row's width, [flex] a child (a `list` with `maxItems: "auto"`) that takes what is left, [path] the node's
  * path, used to report that it was dropped.
  */
-internal data class CardChild(val path: String, val priority: Int, val weight: Int?, val flex: Boolean)
+internal data class CardChild(val path: String, val priority: Int, val weight: Int?, val flex: Boolean,
+    /** Recheck 22 slice 7: leaf rows and items in this child, so a dropped container counts what it hides. */
+    val leaves: Int = 1)
 
 private class CardChildData(val child: CardChild) : ParentDataModifier {
     override fun Density.modifyParentData(parentData: Any?) = child
@@ -32,7 +34,8 @@ internal fun Modifier.cardChild(c: CardChild): Modifier = this.then(CardChildDat
 internal val LocalDroppedRowsReport = compositionLocalOf<((String, Int) -> Unit)?> { null }
 
 /** Paths of nodes the layout had no room for. Written from layout, read by the card's TalkBack text. */
-internal val LocalDropped = compositionLocalOf<SnapshotStateMap<String, Boolean>?> { null }
+/** Path -> 0 when the node is shown, else the leaf rows and items it hides (a leaf hides 1). */
+internal val LocalDropped = compositionLocalOf<SnapshotStateMap<String, Int>?> { null }
 
 /**
  * A flow container: `column` (top to bottom) or `row` (start to end, weights). It never overlaps and never scales text
@@ -40,7 +43,7 @@ internal val LocalDropped = compositionLocalOf<SnapshotStateMap<String, Boolean>
  * again, down to a single child, which is then ellipsized by its own text. Dropped children aren't placed.
  */
 @Composable
-internal fun CardFlow(vertical: Boolean, gapPx: Int, modifier: Modifier = Modifier, dropped: SnapshotStateMap<String, Boolean>? = LocalDropped.current,
+internal fun CardFlow(vertical: Boolean, gapPx: Int, modifier: Modifier = Modifier, dropped: SnapshotStateMap<String, Int>? = LocalDropped.current,
                       content: @Composable () -> Unit) {
     // Recheck 21 slice 4: the paths this container reported last time, so a path that left this container is pruned.
     val reported = remember { HashSet<String>() }
@@ -144,13 +147,13 @@ internal fun CardFlow(vertical: Boolean, gapPx: Int, modifier: Modifier = Modifi
     }
 }
 
-private fun report(ms: List<Measurable>, info: List<CardChild>, visible: List<Int>, dropped: SnapshotStateMap<String, Boolean>?, reported: MutableSet<String>) {
+private fun report(ms: List<Measurable>, info: List<CardChild>, visible: List<Int>, dropped: SnapshotStateMap<String, Int>?, reported: MutableSet<String>) {
     dropped ?: return
     val now = HashSet<String>()
     for (i in ms.indices) {
         val path = info[i].path.ifEmpty { continue }
         now += path
-        val drop = i !in visible
+        val drop = if (i !in visible) info[i].leaves.coerceAtLeast(1) else 0
         if (dropped[path] != drop) dropped[path] = drop
     }
     // Recheck 21 slice 4: a path this container reported before but no longer holds (removed content) is cleared, so it

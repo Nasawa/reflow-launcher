@@ -548,6 +548,8 @@ fun HomeScreen(vm: HomeViewModel) {
     var sheetRemovePending by remember { mutableStateOf(false) }
     /** [key]: the stop to move focus away from when Remove came from a custom action on it (a sheet's own close restores focus). */
     /** Archimedes ruling (#474): a removed stack is named by its active member everywhere it can be removed (activeLabel rule). */
+    /** Last active-member name seen for a stack, so a drag note can still name it if the stack left the config. */
+    val stackNames = remember { mutableMapOf<String, String>() }
     fun removedName(id: String): String {
         val c = vm.store.shownConfig()
         val E = dev.nasawa.configlauncher.config.Elements
@@ -557,7 +559,12 @@ fun HomeScreen(vm: HomeViewModel) {
         val stack = page?.let { pg ->
             WidgetStackUi.stacks(c, consent?.report(c).orEmpty(), widgets.tiles(c), pg, activeFor = vm.stackSelection::active).firstOrNull { it.id == id }
         }
-        return if (stack != null) WidgetStackUi.activeLabel(stack.active, stack.id) else elementName(id)
+        if (stack != null) {
+            val label = WidgetStackUi.activeLabel(stack.active, stack.id)
+            stackNames[id] = label
+            return label
+        }
+        return stackNames[id] ?: elementName(id)
     }
 
     fun removeElement(id: String, key: String? = null, fromSheet: Boolean = false) {
@@ -1079,7 +1086,7 @@ fun HomeScreen(vm: HomeViewModel) {
                         hosted = hostedAll.filter { t -> t.stackId == null && t.placement.page == it.id },
                         stacks = remember(ui.load.config, consentReport, hostedAll, it.id, stackSelVersion) {
                             WidgetStackUi.stacks(ui.load.config, consentReport, hostedAll, it.id, activeFor = vm.stackSelection::active)
-                        },
+                        }.also { shown -> shown.forEach { st -> stackNames[st.id] = WidgetStackUi.activeLabel(st.active, st.id) } },
                         onStackSelect = { sid, mid -> vm.stackSelection.select(sid, mid) },
                         onStackLong = { s -> sheetAssisted = assistedOpen(); if (homeTab.has("s:" + s.id)) focusReturn = homeTab.focusReturnFor("s:" + s.id); stackSheet = s },
                         memberLabel = { mid -> elementName(mid) },
@@ -1091,12 +1098,12 @@ fun HomeScreen(vm: HomeViewModel) {
                         canDropElement = { id, pg, x, y -> ElementEdits.fits(vm.store.shownConfig(), pg, x, y,
                             ElementEdits.element(vm.store.shownConfig(), id)?.let(dev.nasawa.configlauncher.config.Elements::placement)?.w ?: 1,
                             ElementEdits.element(vm.store.shownConfig(), id)?.let(dev.nasawa.configlauncher.config.Elements::placement)?.h ?: 1, ignore = id) },
-                        onDropElement = { id, pg, x, y -> writeMove(id, elementName(id), pg, x, y) },
+                        onDropElement = { id, pg, x, y -> writeMove(id, removedName(id), pg, x, y) },
                         onSelectElement = { id -> selectedElement = id },
                         resizeBounds = { id -> ElementInfo.sizeBounds(ui.load.config, id,
                             hostedAll.firstOrNull { t -> t.id == id }?.let { t -> widgets.info(t.pkg, t.cls)?.let(widgets::facts) }) },
                         canResize = { id, x, y, w, h -> ElementEdits.fits(vm.store.shownConfig(), it.id, x, y, w, h, ignore = id) },
-                        onResizeElement = { id, r -> writeResize(id, elementName(id), r) },
+                        onResizeElement = { id, r -> writeResize(id, removedName(id), r) },
                         onResizeActive = { a -> resizingElement = a }, reducedMotion = ReducedMotion.on(ctx), onPage = index == pager.settledPage) }
                 }
                 } // LocalLabelBackdrop
