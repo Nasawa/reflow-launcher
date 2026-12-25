@@ -383,6 +383,6 @@ class HomeStackTalkBackParkR22Test {
         val moved = setA11yFocus { it.startsWith("Other Card") }
         settleFrames()
         assertEquals("TalkBack focus stays on the other stack's member (" + moved + ")", moved, a11yLabelNow())
-        assertFalse("the first stack's member did not take accessibility focus back", h.isAccessibilityFocused)
+        assertFalse("the first stack's member did not take accessibility focus back", hosts().any { it.isAccessibilityFocused })
     }
 }
