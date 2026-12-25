@@ -64,6 +64,9 @@ internal var stackContainerA11yParkFails: Boolean = false
 /** Recheck 22 slice 5: test hook, counts container swipe-stop park requests so a test can see the retries stop. */
 internal var stackSwipeStopParkRequests: (() -> Unit)? = null
 
+/** Recheck 22 slice 5: test hook. When true, the swipe stop is reported as not landed, so the park retries and the member fallback run. */
+internal var stackSwipeStopLandedFails: Boolean = false
+
 private val StackPillBg = Color(0x99000000)
 private val StackDotActive = Color.White
 private val StackDotInactive = Color(0x66FFFFFF)
@@ -323,6 +326,7 @@ internal fun WidgetStackCell(
     }
 
     fun swipeStopHasA11yFocus(): Boolean {
+        if (stackSwipeStopLandedFails) return false
         if (a11yFocusLabel() != containerDesc) return false
         val focused = announceView.accessibilityNodeProvider?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
             ?: return false

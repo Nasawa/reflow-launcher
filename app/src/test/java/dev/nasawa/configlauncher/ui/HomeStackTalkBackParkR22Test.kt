@@ -334,14 +334,30 @@ class HomeStackTalkBackParkR22Test {
         stackContainerA11yParkFails = true
         val next = h.createAccessibilityNodeInfo().actionList.first { it.label?.toString() == "Next widget" }
         compose.runOnUiThread { h.performAccessibilityAction(next.id, null) }
-        compose.waitForIdle()
-        // Still inside the fallback delay: move TalkBack focus to the folder.
-        compose.mainClock.advanceTimeBy(80)
-        compose.waitForIdle()
+        // Run queued work without letting the clock cross the 200 ms fallback delay.
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
         val moved = setA11yFocus { it == "Folder" || it.startsWith("Folder") }
-        compose.mainClock.advanceTimeBy(400)
-        compose.waitForIdle()
-        assertTrue("TalkBack focus stays where the user moved it (" + moved + "), was " + a11yLabelNow(), onFolderOrTop())
-        assertEquals("TalkBack focus stays on the folder the user moved to", "Folder", a11yLabelNow())
+        settleFrames()
+        assertEquals("TalkBack focus stays on the folder the user moved to (" + moved + ")", "Folder", a11yLabelNow())
+        assertFalse("fallback did not put accessibility focus on the member host", hosts().any { it.isAccessibilityFocused })
+    }
+
+    /** Grace #561 P9: if the swipe-stop request succeeds but the leaf has not landed, keep retrying and then fall back to the member. */
+    @Test fun parkThatDoesNotLandFallsBackToTheMemberTwoHosted() {
+        val h = host()
+        setHostA11yFocus(h)
+        stackSwipeStopLandedFails = true
+        var requests = 0
+        stackSwipeStopParkRequests = { requests++ }
+        try {
+            val next = h.createAccessibilityNodeInfo().actionList.first { it.label?.toString() == "Next widget" }
+            compose.runOnUiThread { h.performAccessibilityAction(next.id, null) }
+            settleFrames()
+            assertEquals("retries continue while the leaf has not landed", 4, requests)
+            assertTrue("fallback landed on the member, was " + a11yLabelNow() + " hosts=" + hosts().map { it.isAccessibilityFocused }, hosts().any { it.isAccessibilityFocused } || onMember())
+        } finally {
+            stackSwipeStopLandedFails = false
+            stackSwipeStopParkRequests = null
+        }
     }
 }
