@@ -69,7 +69,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         // declared by a card in the config, approved or not, not only the origins of active (allowed) sources: Forget approval
         // empties a card's approved origins, and the wait entry must survive it so detail can still offer `Trust certificate…`.
         // Every caller (config reload, source removal, approval changes including Forget approval) comes through here.
-        certWaits.retain(SourcePlan.declaredHttpsOrigins(store.state.value.config))
+        // Grace #559 N1: also keep the approved origins of active (allowed) sources. The approved set is a ceiling that keeps
+        // origins after the file narrows, and a redirect can still reach them, so a wait on such an origin stays too.
+        val approvedActive = sources.flatMap { it.request.approvedOrigins + it.origin }.filter { it.isNotEmpty() }
+        certWaits.retain(SourcePlan.declaredHttpsOrigins(store.state.value.config) + approvedActive)
     }
 
     init {

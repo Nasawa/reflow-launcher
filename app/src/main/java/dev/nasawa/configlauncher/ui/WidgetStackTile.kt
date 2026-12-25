@@ -20,6 +20,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -29,6 +30,8 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.boundsInWindow
@@ -153,6 +156,9 @@ internal fun WidgetStackCell(
     val activeLabel = WidgetStackUi.activeLabel(stack.active, stack.id)
 
     val containerFocus = remember(stack.id) { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    /** Recheck 22 slice 3 (b): the arrow pressed while focus was inside the hosted member's controls, until it is handled. */
+    var arrowLeftMember by remember(stack.id) { mutableStateOf<FocusDirection?>(null) }
     var containerFocused by remember(stack.id) { mutableStateOf(false) }
     var hasFocus by remember(stack.id) { mutableStateOf(false) }
     var parkPending by remember(stack.id) { mutableStateOf(false) }
@@ -188,6 +194,18 @@ internal fun WidgetStackCell(
     /** Recheck 21 slice 5 (§6): keyboard or TalkBack focus is on the stack or inside its active member. */
     fun focusInStack(): Boolean = hasFocus || containerFocused ||
         insideView(memberHost, memberHost?.findFocus()) || a11yInsideMember()
+
+    /**
+     * Recheck 22 slice 3: focus (keyboard or TalkBack) was in the stack, and nothing else has taken it since. A touch puts the
+     * window in touch mode, which can clear focus inside a hosted member's views before the pill sees the finger-down, so the
+     * pill's finger-down record also counts this.
+     */
+    val focusWasInStack = remember(stack.id) { booleanArrayOf(false) }
+    fun nothingFocused(): Boolean {
+        val root = announceView.rootView ?: announceView
+        return root.findFocus() == null &&
+            root.accessibilityNodeProvider?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_ACCESSIBILITY) == null
+    }
 
     /** Park focus on the stack container before the active member leaves (keyboard, and TalkBack when it was inside). */
     fun parkOnContainer(a11y: Boolean) {
@@ -287,6 +305,31 @@ internal fun WidgetStackCell(
             .onFocusChanged {
                 containerFocused = it.isFocused
                 hasFocus = it.hasFocus
+                // Recheck 22 slice 3: remember that focus was in the stack until something else takes it.
+                if (it.hasFocus) focusWasInStack[0] = true
+                else if (!nothingFocused()) focusWasInStack[0] = false
+                // Recheck 22 slice 3 (b): an arrow that left a hosted member's controls landed on the container. The container
+                // is a Tab stop, not an arrow stop, so carry focus on in the same direction, as from a plain widget.
+                val dir = arrowLeftMember
+                if (it.isFocused && dir != null) {
+                    arrowLeftMember = null
+                    focusManager.moveFocus(dir)
+                }
+            }
+            // Recheck 22 slice 3 (b): note an arrow key pressed while focus is inside the hosted member's own controls.
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown) {
+                    val dir = when (ev.key) {
+                        Key.DirectionLeft -> FocusDirection.Left
+                        Key.DirectionRight -> FocusDirection.Right
+                        Key.DirectionUp -> FocusDirection.Up
+                        Key.DirectionDown -> FocusDirection.Down
+                        else -> null
+                    }
+                    val f = memberHost?.findFocus()
+                    arrowLeftMember = if (dir != null && f != null && f !== memberHost && insideView(memberHost, f)) dir else null
+                }
+                false
             }
             .onKeyEvent { ev ->
                 if (!containerFocused) return@onKeyEvent false
@@ -406,8 +449,18 @@ internal fun WidgetStackCell(
             count = shownCount,
             activeIndex = stack.shownIndex,
             spanH = p.h,
-            onPress = { focusAtPillPress[0] = focusInStack() },
-            onNext = { switchMember(+1, parkFocus = hasFocus || focusAtPillPress[0]) },
+            onPress = {
+                focusAtPillPress[0] = focusInStack() || (focusWasInStack[0] && nothingFocused())
+                if (insideView(memberHost, memberHost?.findFocus())) focusAtPillPress[0] = true
+            },
+            onNext = {
+                val park = hasFocus || focusAtPillPress[0]
+                // Recheck 22 slice 3 (a): the tap put the window in touch mode, where the container's focus request is refused
+                // and focus is lost (the next Tab then starts from the first stop). Leave touch mode first, as the banner and
+                // widget focus restores do (#497), so parking on the container holds.
+                if (park) tab?.toKeyboardMode?.invoke()
+                switchMember(+1, parkFocus = park)
+            },
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
