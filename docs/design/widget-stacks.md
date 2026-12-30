@@ -170,7 +170,7 @@ input, never about state.
 - An edit that would leave zero members deletes the stack (and frees its cells). A file with an empty `members`
   is rejected (§2.2).
 - Removing the stack removes all members. Both removals offer the 10 s Undo snackbar (§7.5).
-- The removal snackbar for a stack names the active member by the sheet header rule: the active member's title, else its member id, else the stack id. A stack has no title of its own, so before #554 it showed the raw stack id. Since #556 this holds on every removal path, not only `Remove stack` in the stack sheet: TalkBack's `Remove from home` custom action on the stack goes through the same `removeElement`, which names a stack with `WidgetStackUi.activeLabel` (#556).
+- The removal snackbar for a stack names the active member by the sheet header rule: the active member's title, else its member id, else the stack id. A stack has no title of its own, so before #554 it showed the raw stack id. Since #556 this holds on every removal path, not only `Remove stack` in the stack sheet: TalkBack's `Remove from home` custom action on the stack goes through the same `removeElement`, which names a stack with `WidgetStackUi.activeLabel` (#556). As built (#563, #564), the same rule names a stack in the `Resize %1$s` and `Move %1$s` dialogs, opened from TalkBack's `Resize…` / `Move to…` actions, from the stack sheet's assisted `Resize` or its `Move to…`, and in their failure notes `Couldn't resize "%1$s": that space is taken.` and `Couldn't move "%1$s": that space is taken.`. The "space is taken" notes of a drag resize or drag move use it too, and keep the last active-member name shown for the stack if the stack has already left the config when the write is refused. All of these go through `removedName(id)`.
 - Adding a member, reordering, and drag-to-stack are file edits in v1.
 
 ## 6. The shown member and rendering
@@ -207,7 +207,12 @@ input, never about state.
 
 ### 7.2 Tap
 Tapping anywhere on the pill/strip goes to the **next member, wrapping**. It is one hit target; there are no
-per-dot hit targets (too small for touch and accessibility).
+per-dot hit targets (too small for touch and accessibility). As built (#553, #560), a tap on the pill keeps
+focus. If keyboard focus was on the stack or inside the active member, including a hosted member's own
+controls, it parks on the stack container after the switch, and the next Tab moves on from the stack. A tap
+puts the window in touch mode, where the container's focus request would be refused, so when that tap is the
+one that entered touch mode and focus had been inside the stack, the stack first leaves touch mode. If focus
+was outside the stack, the tap does not pull focus in and leaves the input mode alone.
 
 ### 7.3 TalkBack
 - Announcement, active member first, comma-joined, no role word: **`%1$s, widget stack, %2$d of %3$d`**
@@ -218,6 +223,8 @@ per-dot hit targets (too small for touch and accessibility).
 - Where the description sits (#553): the member label **`<member>, widget stack, n of m`** is on the **active member's own** TalkBack node. The container carries it only as a fallback, when a live card member has no view of its own.
 - The container has its own label, **`Widget stack, n of m`**. It is a keyboard Tab stop and the place TalkBack focus parks.
 - After a switch, TalkBack focus stays on the **container** (`Widget stack, n of m`), not on the new member: a `Next widget` / `Previous widget` action always parks it there, and a pill tap or arrow-key switch parks it there when TalkBack focus was inside the stack. The user swipes on to the member to hear `<member>, widget stack, n of m`.
+- As built (#561), the TalkBack park target is a small leaf node with the container label `Widget stack, n of m`, not the container itself, which has accessible children and is skipped by TalkBack's swipe order. After a TalkBack switch, parking on that leaf is retried over a few frames and checked by whether the leaf has accessibility focus. If it still has not landed, TalkBack focus goes to the active member instead, after the crossfade, and only while accessibility focus is still unset or still on this stack, so focus does not fall to the top of home. The leaf is a swipe stop ordered before the active member: the next swipe from it goes to the member, and the reverse swipe returns to it. Keyboard Tab order is unchanged.
+- As built (#563), a hosted member's TalkBack node offers the stack's custom actions, `Next widget` and `Previous widget` (when more than one member is shown) followed by `Resize…`, `Move to…` and `Remove from home`. Before #563 a hosted view exposed at most four custom actions, so `Remove from home` was dropped on a hosted member; the cap now follows the seven action ids.
 - Hosted placeholder members (for example unbound) and consent placeholder members inside a stack keep their reason text after the stack description: `<member>, widget stack, n of m, <reason>`.
 
 ### 7.4 Keyboard
@@ -225,9 +232,10 @@ per-dot hit targets (too small for touch and accessibility).
   Right is Previous) and keeps focus on the stack.
 - When focus is inside a bound `appWidget`'s own controls, the widget handles Left/Right normally.
   **`Next widget`** / **`Previous widget`** in the long-press/menu sheet is the guaranteed keyboard fallback.
-- Left / Right that leaves a member's inner controls for a neighbouring widget behaves the same as on a plain widget: focus moves to the neighbour and the stack doesn't switch (#6b ruling, recheck 21).
+- Left / Right that leaves a member's inner controls for a neighbouring widget behaves the same as on a plain widget: focus moves to the neighbour and the stack doesn't switch (#6b ruling, recheck 21). As built (#560), this holds for a hosted member too: an arrow pressed while focus is inside the hosted member's own controls is noted, and if the container then takes focus, it carries focus on in the same direction, so Left, and Up, leave the stack instead of stopping on the container. The note applies only to that arrow's own key event and is cleared one frame after its key-up. The container stays a Tab stop, and Left / Right on the container itself still switch members.
 - **Menu** and a held **Enter** (or D-pad centre) on the stack container open the stack sheet, as on every other home item (#553). **Shift+F10** does not, the same as on other surfaces. A short Enter does nothing.
 - Tab moves through the stack container and the active member's controls only.
+- Known gap against ux.md §1.5: a rotation recreates the activity (the manifest sets no `android:configChanges`) and drops keyboard focus, on a stack and on a plain card alike. §1.5 stays the target: a follow-up would restore keyboard focus to the same item after recreation.
 
 ### 7.5 Long-press sheet
 - Header: the active member's title (or the stack id). Subtitle: **`Widget stack · %1$d of %2$d · from launcher.json`**.
