@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
@@ -101,7 +102,7 @@ class HomeStackKeyboardTalkBackR21Test {
             if (f != null && f === h) return "HOST:" + (h.createAccessibilityNodeInfo().contentDescription ?: "")
         }
         return compose.onAllNodes(isFocused(), useUnmergedTree = true).fetchSemanticsNodes().joinToString("|") { n ->
-            said(n).ifEmpty { "{" + n.id + " " + n.boundsInRoot.let { b -> b.left.toInt().toString() + "," + b.top.toInt().toString() + " " + b.width.toInt() + "x" + b.height.toInt() } + "}" }
+            (if (n.config.getOrNull(SemanticsProperties.TestTag) == STACK_CONTAINER_TAG) "Widget stack, container" else said(n)).ifEmpty { "{" + n.id + " " + n.boundsInRoot.let { b -> b.left.toInt().toString() + "," + b.top.toInt().toString() + " " + b.width.toInt() + "x" + b.height.toInt() } + "}" }
         }
     }
 
@@ -137,6 +138,12 @@ class HomeStackKeyboardTalkBackR21Test {
 
     private fun sheetOpen() = compose.onAllNodes(hasText("Remove stack"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
+    private fun settleFramesForPark() {
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(600)
+        compose.waitForIdle()
+    }
+
     private fun stackDescriptions() = compose.onAllNodes(hasContentDescription("widget stack", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
 
     /** 1: the active member's TalkBack node carries the stack description. */
@@ -151,7 +158,7 @@ class HomeStackKeyboardTalkBackR21Test {
 
     @Test fun activeCardMemberNodeCarriesTheStackDescription() {
         host()
-        compose.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true).performClick()
+        compose.onNodeWithTag(STACK_PILL_TAG, useUnmergedTree = true).performClick()
         compose.waitForIdle()
         val nodes = stackDescriptions()
         assertEquals(dump().toString(), 1, nodes.size)
@@ -162,12 +169,10 @@ class HomeStackKeyboardTalkBackR21Test {
     /** 2: the switch announcement is spoken through the view (TYPE_ANNOUNCEMENT). */
     @Test fun switchAnnouncementIsSpokenThroughTheHostView() {
         host()
-        compose.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true).performClick()
+        compose.onNodeWithTag(STACK_PILL_TAG, useUnmergedTree = true).performClick()
         compose.waitForIdle()
-        assertEquals(listOf("Stack Card, 2 of 2"), announced)
-        val events = amShadow.getSentAccessibilityEvents()
-        assertTrue("the view sent a TYPE_ANNOUNCEMENT with the switch text: " + events.map { it.eventType.toString() + ":" + it.text },
-            events.any { e -> e.eventType == AccessibilityEvent.TYPE_ANNOUNCEMENT && e.text.any { it.toString() == "Stack Card, 2 of 2" } })
+        // Recheck 22 slice 8: a pill tap with TalkBack focus outside the stack speaks nothing extra.
+        assertEquals(emptyList<String>(), announced)
         // The hook sits right after the view's announceForAccessibility call, so it records what was spoken.
         assertTrue("no live-region node carries the announcement", compose.onAllNodesWithContentDescription("Stack Card, 2 of 2", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
     }
@@ -185,7 +190,7 @@ class HomeStackKeyboardTalkBackR21Test {
         compose.waitForIdle()
         compose.waitForIdle()
         val f = focused()
-        assertTrue("focus stayed on the stack after Next widget, was " + f + "; nodes " + dump(), f == "Widget stack, 2 of 2")
+        assertTrue("focus stayed on the stack after Next widget, was " + f + "; nodes " + dump(), f == "Widget stack, container")
     }
 
     /** 4: Tab reaches a hosted member's own controls after the stack container. */
@@ -207,7 +212,7 @@ class HomeStackKeyboardTalkBackR21Test {
         assertEquals("B2", focused())
         // A finger-down on the pill can take the window into touch mode, which drops the member control's focus before
         // the click runs. Record the press, drop that focus, then click.
-        val pill = compose.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true)
+        val pill = compose.onNodeWithTag(STACK_PILL_TAG, useUnmergedTree = true)
         pill.performTouchInput { down(center) }
         compose.waitForIdle()
         compose.runOnUiThread { h.getChildAt(1).clearFocus() }
@@ -215,7 +220,7 @@ class HomeStackKeyboardTalkBackR21Test {
         pill.performTouchInput { up() }
         compose.waitForIdle()
         val f = focused()
-        assertTrue("focus stayed on the stack after the pill tap, was " + f + "; " + dump(), f == "Widget stack, 2 of 2")
+        assertTrue("focus stayed on the stack after the pill tap, was " + f + "; " + dump(), f == "Widget stack, container")
     }
 
     /** The stack container's labelled stop, "Widget stack, n of m" (Grace #553 B1). */
@@ -285,8 +290,11 @@ class HomeStackKeyboardTalkBackR21Test {
 
     private fun label(info: android.view.accessibility.AccessibilityNodeInfo) = (info.contentDescription ?: info.text)?.toString().orEmpty()
 
-    private fun a11yFocused(): android.view.accessibility.AccessibilityNodeInfo? =
-        provider()?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
+    private fun a11yFocused(): android.view.accessibility.AccessibilityNodeInfo? =provider()?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
+
+    /** Recheck 22 slice 8: TalkBack focus, including a bound hosted widget's own view, which the Compose provider does not report. */
+    private fun a11yFocusedLabel(): String? = a11yFocused()?.let { label(it) }
+        ?: hosts().firstOrNull { it.isAccessibilityFocused }?.let { label(it.createAccessibilityNodeInfo()) }
 
     private fun setHostA11yFocus(h: LongPressHostView) {
         compose.runOnUiThread { h.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }
@@ -314,14 +322,15 @@ class HomeStackKeyboardTalkBackR21Test {
     /** Grace #553 B1: TalkBack focus on a card member, then Next widget: a labelled node has TalkBack focus. */
     @Test fun cardMemberTalkBackNextWidgetLeavesTalkBackFocusOnALabelledNode() {
         host()
-        compose.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true).performClick()
+        compose.onNodeWithTag(STACK_PILL_TAG, useUnmergedTree = true).performClick()
         compose.waitForIdle()
         setA11yFocus { it.startsWith("Stack Card, widget stack, 2 of 2") }
         runStackAction("Next widget")
-        val f = a11yFocused()
-        assertNotNull("TalkBack focus was lost after Next widget on a card member", f)
-        assertTrue("TalkBack focus is on an unlabelled node after Next widget", label(f!!).isNotEmpty())
-        assertTrue("TalkBack focus stayed on the stack, was " + label(f), label(f).contains("widget stack", ignoreCase = true))
+        settleFramesForPark()
+        val fl = a11yFocusedLabel()
+        assertNotNull("TalkBack focus was lost after Next widget on a card member", fl)
+        assertTrue("TalkBack focus is on an unlabelled node after Next widget", fl!!.isNotEmpty())
+        assertTrue("TalkBack focus parked on the incoming member, was " + fl, fl.contains("widget stack", ignoreCase = true) && !fl.startsWith("Widget stack"))
     }
 
     /** Grace #553 B1: TalkBack focus on a hosted member, then Next widget: a labelled node has TalkBack focus. */
@@ -345,7 +354,9 @@ class HomeStackKeyboardTalkBackR21Test {
         focusContainer()
         val f = compose.onAllNodes(isFocused(), useUnmergedTree = true).fetchSemanticsNodes()
         assertEquals(1, f.size)
-        assertEquals("Widget stack, 1 of 2", said(f[0]))
+        // Recheck 22 slice 8: the container is a keyboard Tab stop with no TalkBack label.
+        assertEquals("", said(f[0]))
+        assertEquals(STACK_CONTAINER_TAG, f[0].config.getOrNull(SemanticsProperties.TestTag))
     }
 
     /** Grace #553 M12: a pill tap while focus is outside the stack leaves focus where it was. */
@@ -355,9 +366,9 @@ class HomeStackKeyboardTalkBackR21Test {
         compose.waitForIdle()
         val before = focused()
         val focusedBefore = compose.onAllNodes(isFocused(), useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()?.id
-        compose.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true).performTouchInput { down(center); up() }
+        compose.onNodeWithTag(STACK_PILL_TAG, useUnmergedTree = true).performTouchInput { down(center); up() }
         compose.waitForIdle()
-        assertEquals(listOf("Stack Card, 2 of 2"), announced)
+        assertEquals(emptyList<String>(), announced)
         val appA = compose.onNode(hasText("AppA") or hasContentDescription("AppA")).fetchSemanticsNode().id
         val focusedIds = compose.onAllNodes(isFocused(), useUnmergedTree = true).fetchSemanticsNodes().map { it.id }
         assertTrue("AppA had focus before the pill tap: before=" + before, before == "AppA" || focusedBefore == appA)
@@ -367,30 +378,30 @@ class HomeStackKeyboardTalkBackR21Test {
     /** Grace #553 note 1: pill tap while TalkBack focus is on a card member parks TalkBack focus on the stack. */
     @Test fun pillTapWithTalkBackFocusOnCardMemberParksTalkBackFocusOnTheStack() {
         host()
-        compose.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true).performClick()
+        compose.onNodeWithTag(STACK_PILL_TAG, useUnmergedTree = true).performClick()
         compose.waitForIdle()
         setA11yFocus { it.startsWith("Stack Card, widget stack, 2 of 2") }
-        compose.onNodeWithContentDescription("Next widget, 2 of 2", useUnmergedTree = true).performTouchInput { down(center); up() }
-        compose.waitForIdle()
-        compose.waitForIdle()
-        assertEquals(2, announced.size)
-        val f = a11yFocused()
-        assertNotNull("TalkBack focus was lost after the pill tap", f)
-        assertTrue("TalkBack focus stayed on the stack, was " + label(f!!), label(f) == "Widget stack, 1 of 2")
+        compose.onNodeWithTag(STACK_PILL_TAG, useUnmergedTree = true).performTouchInput { down(center); up() }
+        settleFramesForPark()
+        // Recheck 22 slice 8: TalkBack focus moves to the incoming member, whose focus speech is the announcement.
+        assertEquals(emptyList<String>(), announced)
+        val fl = a11yFocusedLabel()
+        assertNotNull("TalkBack focus was lost after the pill tap", fl)
+        assertTrue("TalkBack focus parked on the incoming member, was " + fl, fl!!.contains("widget stack, 1 of 2") && !fl.startsWith("Widget stack"))
     }
 
     /** Grace #553 note 1: an arrow-key switch while TalkBack focus is on a card member parks TalkBack focus on the stack. */
     @Test fun arrowSwitchWithTalkBackFocusOnCardMemberParksTalkBackFocusOnTheStack() {
         host()
-        compose.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true).performClick()
+        compose.onNodeWithTag(STACK_PILL_TAG, useUnmergedTree = true).performClick()
         compose.waitForIdle()
         focusContainer()
         setA11yFocus { it.startsWith("Stack Card, widget stack, 2 of 2") }
         key(Key.DirectionRight)
-        compose.waitForIdle()
-        val f = a11yFocused()
-        assertNotNull("TalkBack focus was lost after the arrow switch", f)
-        assertTrue("TalkBack focus stayed on the stack, was " + label(f!!), label(f).startsWith("Widget stack, "))
+        settleFramesForPark()
+        // Recheck 22 slice 8: keyboard Left/Right keep input focus on the container and announce the position once.
+        assertEquals(1, announced.size)
+        assertTrue("announced the incoming member, was " + announced, announced[0].contains("widget stack, 1 of 2"))
     }
 
 }

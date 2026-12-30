@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
@@ -112,7 +113,7 @@ class HomeStackTalkBackParkR22Test {
             if (f != null && f === h) return "HOST:" + (h.createAccessibilityNodeInfo().contentDescription ?: "")
         }
         return compose.onAllNodes(isFocused(), useUnmergedTree = true).fetchSemanticsNodes().joinToString("|") { n ->
-            said(n).ifEmpty { "{" + n.id + " " + n.boundsInRoot.let { b -> b.left.toInt().toString() + "," + b.top.toInt().toString() + " " + b.width.toInt() + "x" + b.height.toInt() } + "}" }
+            (if (n.config.getOrNull(SemanticsProperties.TestTag) == STACK_CONTAINER_TAG) "Widget stack, container" else said(n)).ifEmpty { "{" + n.id + " " + n.boundsInRoot.let { b -> b.left.toInt().toString() + "," + b.top.toInt().toString() + " " + b.width.toInt() + "x" + b.height.toInt() } + "}" }
         }
     }
 
@@ -236,7 +237,7 @@ class HomeStackTalkBackParkR22Test {
         compose.waitForIdle()
     }
 
-    @After fun clearHooks() { stackContainerA11yParkFails = false }
+    @After fun clearHooks() { stackMemberA11yParkFails = false }
 
     /** First Next widget after a fresh start, from a hosted member: TalkBack focus ends on the container swipe stop or the member. */
     @Test fun firstNextWidgetFromHostedMemberParksOnTheStackTwoHosted() {
@@ -246,92 +247,68 @@ class HomeStackTalkBackParkR22Test {
         compose.runOnUiThread { h.performAccessibilityAction(next.id, null) }
         settleFrames()
         assertFalse("TalkBack focus fell to the folder or top of home, was " + a11yLabelNow(), onFolderOrTop())
-        assertTrue("TalkBack focus parked on the container swipe stop or the member, was " + a11yLabelNow() + " bounds " + focusedBounds(), onSwipeStop() || onMember())
+        assertTrue("TalkBack focus parked on the incoming member, was " + a11yLabelNow() + " bounds " + focusedBounds(), onMember())
+        assertEquals("a successful park speaks through the member's focus, with no extra announcement", emptyList<String>(), announced)
     }
 
     /** First Next widget after a fresh start, from a card member. */
     @Test fun firstNextWidgetFromCardMemberParksOnTheStack() {
         host()
-        compose.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true).performClick()
+        compose.onNodeWithTag(STACK_PILL_TAG, useUnmergedTree = true).performClick()
         compose.waitForIdle()
         setA11yFocus { it.startsWith("Stack Card, widget stack, 2 of 2") }
         runStackAction("Next widget")
         settleFrames()
         assertFalse("TalkBack focus fell to the folder or top of home, was " + a11yLabelNow(), onFolderOrTop())
-        assertTrue("TalkBack focus parked on the container swipe stop or the member, was " + a11yLabelNow(), onSwipeStop() || onMember())
+        assertTrue("TalkBack focus parked on the incoming member, was " + a11yLabelNow(), onMember())
     }
 
     /** When the container park is forced to fail, the fallback lands on the active member. */
     @Test fun forcedContainerParkFailureFallsBackToTheMemberTwoHosted() {
         val h = host()
         setHostA11yFocus(h)
-        stackContainerA11yParkFails = true
+        stackMemberA11yParkFails = true
         val next = h.createAccessibilityNodeInfo().actionList.first { it.label?.toString() == "Next widget" }
         compose.runOnUiThread { h.performAccessibilityAction(next.id, null) }
         settleFrames()
         assertFalse("fallback left TalkBack focus on the folder, was " + a11yLabelNow(), onFolderOrTop())
-        assertFalse("container park was forced to fail, but focus is on the swipe stop", onSwipeStop())
-        assertTrue("fallback landed on the member, was " + a11yLabelNow(), onMember())
+        settleFrames()
+        assertEquals("the failed park announces the incoming member once", 1, announced.size)
+        assertFalse("focus is not pulled to the member", hosts().any { it.isAccessibilityFocused })
     }
 
-    /** The container swipe stop is immediately before the active hosted member in traversal. */
-    @Test fun containerSwipeStopIsTraversedImmediatelyBeforeTheHostedMember() {
-        val h = host()
-        val stop = swipeStopNode()
-        assertNotNull("container swipe stop exists", stop)
-        // Grace #561: assert the link itself. The hosted member's traversalAfter target is the leaf's virtual id.
-        val link = h.traversalAfterNode?.invoke()
-        assertNotNull("hosted member has a traversalAfter link", link)
-        assertEquals("traversalAfter points at the container swipe stop leaf", stop!!.id, link!!.second)
-        assertTrue("traversalAfter is on the Compose view that owns the leaf", link.first === rootProviderView())
-    }
-
-    /** Card member: the swipe stop's traversal index places it before the member inside the stack. */
-    @Test fun containerSwipeStopIsOrderedBeforeTheCardMember() {
+    /** Recheck 22 slice 8: the 1 dp swipe-stop leaf is gone, and neither the container nor the pill is a TalkBack stop. */
+    @Test fun swipeStopLeafIsGoneAndContainerAndPillAreHiddenFromTalkBack() {
         host()
-        compose.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true).performClick()
-        compose.waitForIdle()
-        val stop = swipeStopNode()
-        assertNotNull(stop)
-        assertEquals(-1f, stop!!.config.getOrNull(SemanticsProperties.TraversalIndex))
-        val member = compose.onAllNodes(hasContentDescription("widget stack", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
-            .first { said(it).startsWith("Stack Card, widget stack") }
-        // Grace #561: compare the actual ordering inside the stack, not -1 against a default of 0.
-        val parent = stop.parent ?: member.parent
-        assertNotNull("stack container parent", parent)
-        fun order(n: androidx.compose.ui.semantics.SemanticsNode): Float =
-            n.config.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
-        val kids = parent!!.children.sortedBy { order(it) }
-        fun indexOf(id: Int): Int {
-            val direct = kids.indexOfFirst { it.id == id }
-            if (direct >= 0) return direct
-            return kids.indexOfFirst { k ->
-                fun has(n: androidx.compose.ui.semantics.SemanticsNode): Boolean = n.id == id || n.children.any { has(it) }
-                has(k)
-            }
-        }
-        val stopAt = indexOf(stop.id)
-        val memberAt = indexOf(member.id)
-        assertTrue("swipe stop is a child of the stack, at " + stopAt, stopAt >= 0)
-        assertTrue("card member is inside the stack, at " + memberAt, memberAt >= 0)
-        assertTrue("swipe stop (" + stopAt + ", index " + order(stop) + ") comes before the card member (" + memberAt + ", index " + order(member) + ")", stopAt < memberAt)
-        assertTrue("swipe stop traversal index " + order(stop) + " is before the card member's " + order(member), order(stop) < order(member))
+        assertTrue("no leaf with the old container label", compose.onAllNodes(hasContentDescription("Widget stack, ", substring = true), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        val container = compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.TestTag, STACK_CONTAINER_TAG), useUnmergedTree = true).fetchSemanticsNodes()
+        assertEquals("the container exists", 1, container.size)
+        assertTrue("the container has no label", said(container[0]).isEmpty())
+        val info = provider()!!.createAccessibilityNodeInfo(container[0].id)
+        assertTrue("the container is not a TalkBack stop (screenReaderFocusable=" + info?.isScreenReaderFocusable + ")", info == null || !info.isScreenReaderFocusable)
+        val stops = a11yNodes().count { label(it.second).contains("widget stack") } + hosts().count { (it.createAccessibilityNodeInfo().contentDescription ?: "").toString().contains("widget stack") }
+        assertEquals("only the active member speaks the stack position: " + a11yNodes().map { label(it.second) }, 1, stops)
+        val pill = compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.TestTag, STACK_PILL_TAG), useUnmergedTree = true).fetchSemanticsNodes()
+        assertEquals("pill exists", 1, pill.size)
+        assertTrue("the pill is hidden from TalkBack", pill[0].config.getOrNull(SemanticsProperties.HideFromAccessibility) != null)
+        assertTrue("the pill has no label", said(pill[0]).isEmpty())
     }
 
     /** Grace #561 P9: once the swipe stop has landed, the park retries stop instead of running all four passes. */
     @Test fun parkRetriesStopOnceTheSwipeStopHasLandedTwoHosted() {
         var requests = 0
-        stackSwipeStopParkRequests = { requests++ }
+        stackMemberParkRequests = { requests++ }
         try {
             val h = host()
             setHostA11yFocus(h)
             val next = h.createAccessibilityNodeInfo().actionList.first { it.label?.toString() == "Next widget" }
             compose.runOnUiThread { h.performAccessibilityAction(next.id, null) }
             settleFrames()
-            assertTrue("parked on the swipe stop, was " + a11yLabelNow(), onSwipeStop())
-            assertTrue("retries stop once the leaf landed, requests=" + requests, requests in 1..2)
+            settleFrames()
+            assertTrue("parked on the incoming member, was " + a11yLabelNow(), onMember())
+            assertTrue("retries stop once the member landed, requests=" + requests, requests in 1..3)
         } finally {
-            stackSwipeStopParkRequests = null
+            stackMemberParkRequests = null
         }
     }
 
@@ -342,7 +319,7 @@ class HomeStackTalkBackParkR22Test {
     @Test fun fallbackDoesNotPullFocusBackAfterTheUserMovedItTwoHosted() {
         val h = host()
         setHostA11yFocus(h)
-        stackContainerA11yParkFails = true
+        stackMemberA11yParkFails = true
         val next = h.createAccessibilityNodeInfo().actionList.first { it.label?.toString() == "Next widget" }
         compose.runOnUiThread { h.performAccessibilityAction(next.id, null) }
         // Run queued work without letting the clock cross the 200 ms fallback delay.
@@ -357,18 +334,20 @@ class HomeStackTalkBackParkR22Test {
     @Test fun parkThatDoesNotLandFallsBackToTheMemberTwoHosted() {
         val h = host()
         setHostA11yFocus(h)
-        stackSwipeStopLandedFails = true
+        stackMemberA11yParkFails = true
         var requests = 0
-        stackSwipeStopParkRequests = { requests++ }
+        stackMemberParkRequests = { requests++ }
         try {
             val next = h.createAccessibilityNodeInfo().actionList.first { it.label?.toString() == "Next widget" }
             compose.runOnUiThread { h.performAccessibilityAction(next.id, null) }
             settleFrames()
-            assertEquals("retries continue while the leaf has not landed", 4, requests)
-            assertTrue("fallback landed on the member, was " + a11yLabelNow() + " hosts=" + hosts().map { it.isAccessibilityFocused }, hosts().any { it.isAccessibilityFocused } || onMember())
+            settleFrames()
+            assertTrue("retries are bounded, requests=" + requests, requests in 1..10)
+            assertEquals("the failed park announces the incoming member once", listOf("com.example.gallery.GalleryWidget, widget stack, 2 of 2"), announced)
+            assertFalse("focus is not pulled to the member", hosts().any { it.isAccessibilityFocused })
         } finally {
-            stackSwipeStopLandedFails = false
-            stackSwipeStopParkRequests = null
+            stackMemberA11yParkFails = false
+            stackMemberParkRequests = null
         }
     }
 
@@ -376,7 +355,7 @@ class HomeStackTalkBackParkR22Test {
     @Test fun fallbackDoesNotPullFocusBackFromAnotherStackTwoStacks() {
         val h = host()
         setHostA11yFocus(h)
-        stackContainerA11yParkFails = true
+        stackMemberA11yParkFails = true
         val next = h.createAccessibilityNodeInfo().actionList.first { it.label?.toString() == "Next widget" }
         compose.runOnUiThread { h.performAccessibilityAction(next.id, null) }
         org.robolectric.shadows.ShadowLooper.idleMainLooper()

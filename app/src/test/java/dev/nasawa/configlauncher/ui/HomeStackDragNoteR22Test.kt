@@ -140,4 +140,26 @@ class HomeStackDragNoteR22Test {
         val removed = texts().filter { it.startsWith("Removed") }
         assertEquals(listOf("Removed " + "\"New Card\"" + " from home."), removed.distinct())
     }
+
+    /** Grace #566 test gap: the stack-name prune runs (several frames pass) before the refused drag is released. */
+    @Test fun aRefusedDragMoveStillNamesTheStackWhenThePruneRanBeforeRelease() {
+        enterEdit()
+        val stack = compose.onAllNodes(hasContentDescription("widget stack", substring = true), useUnmergedTree = true).fetchSemanticsNodes().first().boundsInRoot
+        val start = stack.center
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput { down(start); advanceEventTime(1_000); moveBy(Offset(0f, 40f)); moveBy(Offset(120f, 0f)) }
+        compose.mainClock.advanceTimeBy(200)
+        dropStackFromConfig()
+        repeat(5) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); Thread.sleep(50) }
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(500)
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        Thread.sleep(400)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        compose.waitForIdle()
+        val shown = texts()
+        assertTrue("drag note names the active member after the prune: " + shown, shown.any { it.contains("Stack Card") && it.contains("move") })
+        assertTrue("drag note does not use the raw stack id: " + shown, shown.none { it.contains("stack-1") && it.contains("move") })
+    }
 }

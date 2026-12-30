@@ -167,7 +167,7 @@ class HomeHostedActionsNamesR22Test {
         compose.waitForIdle()
         var n = 0
         fun focused() = compose.onAllNodes(androidx.compose.ui.test.isFocused(), useUnmergedTree = true).fetchSemanticsNodes()
-            .joinToString(" | ") { it.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString().orEmpty() }
+            .joinToString(" | ") { if (it.config.getOrNull(SemanticsProperties.TestTag) == STACK_CONTAINER_TAG) "Widget stack, container" else it.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString().orEmpty() }
         while (!focused().startsWith("Widget stack, ") && !focused().contains("widget stack") && n++ < 20) {
             compose.onAllNodes(androidx.compose.ui.test.isRoot()).onFirst().performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Tab) }
             compose.waitForIdle()

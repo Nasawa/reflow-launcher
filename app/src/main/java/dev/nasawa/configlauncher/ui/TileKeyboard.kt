@@ -235,6 +235,7 @@ internal class HomeTab {
     }
     internal fun innerRequesterCount(): Int = innerReqs.size
     fun noteInnerFocus(cardKey: String, id: String, req: FocusRequester, focused: Boolean) {
+        if (focused) reportKeyboardFocus(cardKey)
         if (focused) {
             focusedInner = InnerFocus(cardKey, id, req)
             lastHeld = HeldFocus(stop = req, ownerKey = cardKey)
@@ -337,6 +338,7 @@ internal class HomeTab {
     private var focusedView: android.view.View? = null
     private var focusedViewOwner: FocusRequester? = null
     fun noteViewFocus(v: android.view.View?, owner: FocusRequester?) {
+        if (v != null && owner != null) reportKeyboardFocus(keyOfRequester(owner))
         if (v != null) { focusedView = v; focusedViewOwner = owner; lost = null }
         else if (focusedView != null) {
             val was = focusedView; val own = focusedViewOwner
@@ -347,7 +349,47 @@ internal class HomeTab {
     private var keptView: android.view.View? = null
     private var keptOwner: FocusRequester? = null
 
+    /**
+     * Recheck 22 slice 9 (ux §1.5): told the stop key that has keyboard focus, or null when keyboard focus is gone because
+     * the window went into touch mode. A plain focus loss (the activity being recreated) is not reported, so the last key
+     * survives the rotation.
+     */
+    var keyboardFocusChanged: ((String?) -> Unit)? = null
+
+    /**
+     * Recheck 22 slice 9: a hardware key was pressed since the window last entered touch mode. Focus that arrives without
+     * a key (a dialog closing, the window starting outside touch mode) is not keyboard focus, so it is not remembered.
+     */
+    var keyboardUsed = false
+        private set
+    private var lastKeyboardKey: String? = null
+
+    fun noteKeyboardKey() {
+        keyboardUsed = true
+        lastKeyboardKey?.let { keyboardFocusChanged?.invoke(it) }
+    }
+
+    private fun keyOfRequester(r: FocusRequester): String? {
+        for (c in pages.values) for (k in c.keys) if (c.entry(k) === r) return k
+        dockKeys.firstOrNull { dockReqs[it] === r }?.let { return it }
+        if (r === pageLabel) return PAGE
+        if (r === top) return TOP
+        return null
+    }
+
+    private fun reportKeyboardFocus(key: String?) {
+        if (key == null) return
+        if (rootView?.isInTouchMode == true) return
+        lastKeyboardKey = key
+        if (!keyboardUsed) return
+        keyboardFocusChanged?.invoke(key)
+    }
+
+    /** Recheck 22 slice 9: the first grid stop of the current page, for when the remembered item is gone. */
+    fun firstGridStop(): String? = currentPage()?.let { pages[it]?.keys?.firstOrNull() }
+
     fun noteFocus(r: FocusRequester, focused: Boolean) {
+        if (focused) reportKeyboardFocus(keyOfRequester(r))
         if (focused) { lastHeld = HeldFocus(stop = r, ownerKey = ownerKeyOfStop(r), banner = false); lostHeld = null }
         if (focused) { focusedStops.remove(r); focusedStops.add(r); lost = null }
         else if (focusedStops.remove(r) && nothingFocused()) lost = LostFocus(r, downs)
@@ -399,6 +441,9 @@ internal class HomeTab {
     fun touchModeChanged(inTouch: Boolean) {
         UserInput.pulse("touchmode")
         if (inTouch) {
+            keyboardUsed = false
+            lastKeyboardKey = null
+            keyboardFocusChanged?.invoke(null)
             touchModeAt = downs
             touchModeHeld = focusedNow()
             touchesSinceTouchMode = 0
@@ -876,6 +921,7 @@ internal class HomeTab {
         claimInputs == UserInput.count && claimKey == key && (v === claimView || (claimId != android.view.View.NO_ID && v.id == claimId))
 
     private fun hostItselfFocused(key: String) {
+        reportKeyboardFocus(key)
         lastHeld = HeldFocus(view = hostViews[key], stop = entry(key), ownerKey = key)
         lostHeld = null
     }

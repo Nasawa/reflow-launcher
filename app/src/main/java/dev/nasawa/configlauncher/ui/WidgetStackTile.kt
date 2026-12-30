@@ -36,6 +36,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
@@ -58,14 +59,15 @@ import dev.nasawa.configlauncher.hosted.HostedWidgets
 /** Recheck 21 slice 5: test hook (nullable lambda) that hears each stack switch announcement that was spoken. */
 internal var stackSwitchAnnounced: ((String) -> Unit)? = null
 
-/** Recheck 22 slice 4: test hook. When true, parking TalkBack focus on the container swipe stop fails, so the member fallback runs. */
-internal var stackContainerA11yParkFails: Boolean = false
+/** Recheck 22 slice 8: test hook. When true, parking TalkBack focus on the incoming member fails, so the one fallback announcement is sent. */
+internal var stackMemberA11yParkFails: Boolean = false
 
-/** Recheck 22 slice 5: test hook, counts container swipe-stop park requests so a test can see the retries stop. */
-internal var stackSwipeStopParkRequests: (() -> Unit)? = null
+/** Recheck 22 slice 8: test hook, counts incoming-member park requests so a test can see the retries stop. */
+internal var stackMemberParkRequests: (() -> Unit)? = null
 
-/** Recheck 22 slice 5: test hook. When true, the swipe stop is reported as not landed, so the park retries and the member fallback run. */
-internal var stackSwipeStopLandedFails: Boolean = false
+/** Recheck 22 slice 8: test tags, so tests can find the stack container and the dots pill, which TalkBack no longer sees. */
+internal const val STACK_CONTAINER_TAG = "stack-container"
+internal const val STACK_PILL_TAG = "stack-pill"
 
 private val StackPillBg = Color(0x99000000)
 private val StackDotActive = Color.White
@@ -87,7 +89,6 @@ internal fun StackDotsPill(
 ) {
     val geom = WidgetStackUi.pillGeometry(count, spanH)
     if (!geom.visible) return
-    val pillDesc = stringResource(R.string.stack_pill_a11y, activeIndex + 1, count)
     val press by rememberUpdatedState(onPress)
     Box(
         modifier = modifier
@@ -108,7 +109,9 @@ internal fun StackDotsPill(
                 indication = null,
                 onClick = onNext,
             )
-            .semantics { contentDescription = pillDesc },
+            .testTag(STACK_PILL_TAG)
+            // Recheck 22 slice 8 (Pragma): the pill is hidden from TalkBack; its action is covered by Next / Previous widget.
+            .semantics { hideFromAccessibility() },
         contentAlignment = Alignment.BottomCenter,
     ) {
         Row(
@@ -190,10 +193,10 @@ internal fun WidgetStackCell(
     val focusAtPillPress = remember(stack.id) { booleanArrayOf(false) }
     val announceView = androidx.compose.ui.platform.LocalView.current
     val containerHolder = tab?.holder(stackKeyEarly)
-    /** Recheck 22 slice 4: the container's TalkBack swipe stop, a leaf node so it is in TalkBack's linear order. */
-    val containerDesc = stringResource(R.string.stack_container_a11y, stack.shownIndex + 1, shownCount)
-    val swipeStopHolder = remember(stack.id) { SemanticsIdHolder() }
+    /** Recheck 22 slice 8: bumped to park TalkBack focus on the incoming member after a TalkBack switch. */
     var a11yParkSeq by remember(stack.id) { mutableIntStateOf(0) }
+    /** Recheck 22 slice 8: the incoming member's TalkBack description, which the park looks for and the fallback announces. */
+    val pendingMemberDesc = remember(stack.id) { arrayOfNulls<String>(1) }
     // Recheck 21 slice 5: the hosted member's view, to see whether focus (keyboard or TalkBack) is inside it.
     var memberHost by remember(stack.id) { mutableStateOf<android.view.View?>(null) }
     var stackCoords by remember(stack.id) { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
@@ -271,27 +274,40 @@ internal fun WidgetStackCell(
         return b.centerX() >= l && b.centerX() <= l + cb.width && b.centerY() >= t && b.centerY() <= t + cb.height
     }
 
-    fun switchMember(delta: Int, parkFocus: Boolean, fromA11yAction: Boolean = false) {
+    /** Recheck 22 slice 8: TalkBack (touch exploration) is on. */
+    fun talkBackOn(): Boolean {
+        val am = announceView.context.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager
+        return am?.isEnabled == true && am.isTouchExplorationEnabled
+    }
+
+    fun announce(text: String) {
+        @Suppress("DEPRECATION")
+        announceView.announceForAccessibility(text)
+        stackSwitchAnnounced?.invoke(text)
+    }
+
+    fun switchMember(delta: Int, parkFocus: Boolean, fromA11yAction: Boolean = false, fromKeyboard: Boolean = false) {
         val nextId = WidgetStackUi.stepMemberId(shownIds, stack.active.id, delta) ?: return
         if (nextId == stack.active.id) return
         val nextIdx = shownIds.indexOf(nextId).coerceAtLeast(0)
-        // #511 focus-parking discipline (§6): before the old member leaves composition, park focus on the stack container
-        // so removing/replacing the active member never drops focus to a neighbouring widget or the page label.
-        // Recheck 21 slice 5: focus inside a hosted member's own views (keyboard or TalkBack) counts too, and it is parked
-        // on the container BEFORE the member is released, so the release never hands focus to a neighbour or folder label.
-        // Grace #553 B1: a TalkBack action always parks TalkBack focus, for every member type; otherwise park it when
-        // TalkBack focus is inside the stack (a card member's node is Compose, not a hosted View).
+        // #511 focus-parking discipline (§6): before the old member leaves composition, park keyboard focus on the stack
+        // container so removing/replacing the active member never drops focus to a neighbouring widget or the page label.
+        // Recheck 22 slice 8 (Pragma): TalkBack focus is not parked on the container any more. After a TalkBack switch it
+        // goes to the incoming member's own node, whose focus speech is the switch announcement.
         val a11y = fromA11yAction || a11yFocusInStack()
-        if (parkFocus || focusInStack() || a11y) parkOnContainer(a11y)
+        if (parkFocus || focusInStack()) parkOnContainer(false)
         (stack.active as? WidgetStackUi.ActiveMember.Hosted)?.let { h ->
             if (insideView(memberHost, memberHost?.findFocus())) tab?.releaseHostFocus("h:" + h.tile.id)
         }
-        // Recheck 21 slice 5 (§7.3): the polite switch announcement is spoken through the host view. The old zero-size
-        // live region node never changed its content in a way TalkBack spoke on a device.
-        val said = res.getString(R.string.stack_switched_a11y, memberLabel(nextId), nextIdx + 1, shownCount)
-        @Suppress("DEPRECATION")
-        announceView.announceForAccessibility(said)
-        stackSwitchAnnounced?.invoke(said)
+        val cue = if ((stack.active as? WidgetStackUi.ActiveMember.Hosted)?.tile?.range != null) res.getString(R.string.hosted_size_cue_a11y) else ""
+        val memberDesc = res.getString(R.string.stack_a11y, memberLabel(nextId), nextIdx + 1, shownCount) + cue
+        if (fromKeyboard) {
+            // Keyboard Left/Right on the container: focus stays on the container, and TalkBack users hear the position once.
+            if (talkBackOn()) announce(memberDesc)
+        } else if (a11y) {
+            pendingMemberDesc[0] = memberDesc
+            a11yParkSeq++
+        }
         onSelect(stack.id, nextId)
     }
 
@@ -317,7 +333,7 @@ internal fun WidgetStackCell(
         return (hit.createAccessibilityNodeInfo().contentDescription ?: hit.contentDescription)?.toString()
     }
 
-    /** Grace #561: accessibility focus is unset, or is on this stack (its swipe stop, container, or active member). */
+    /** Grace #561: accessibility focus is unset, or is on this stack (its active member). */
     fun a11yFocusUnsetOrOnStack(): Boolean {
         if (a11yInsideMember()) return true
         val focused = announceView.accessibilityNodeProvider?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
@@ -337,76 +353,81 @@ internal fun WidgetStackCell(
         return a11yFocusInStack()
     }
 
-    fun swipeStopHasA11yFocus(): Boolean {
-        if (stackSwipeStopLandedFails) return false
-        if (a11yFocusLabel() != containerDesc) return false
-        val focused = announceView.accessibilityNodeProvider?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
-            ?: return false
-        val b = android.graphics.Rect().also { focused.getBoundsInScreen(it) }
-        val want = swipeStopHolder.node?.boundsInWindow() ?: return false
-        // The parent container has the same label but fills the stack. The swipe stop is the small leaf.
-        return b.width() <= want.width + 2f && b.height() <= want.height + 2f
-    }
-
-    fun memberHasA11yFocus(): Boolean {
+    fun memberHasA11yFocus(want: String): Boolean {
+        val host = memberHost
+        if (host != null && host.isAttachedToWindow && host.isAccessibilityFocused) return true
         if (a11yInsideMember()) return true
         val label = a11yFocusLabel() ?: return false
-        return label.contains("widget stack", ignoreCase = true) && label != containerDesc
+        return label == want || (label.startsWith(want) && label.contains("widget stack", ignoreCase = true))
     }
 
-    fun requestSwipeStopFocus(): Boolean {
-        stackSwipeStopParkRequests?.invoke()
-        if (stackContainerA11yParkFails) return false
-        return runCatching { requestAccessibilityFocus(swipeStopHolder) }.getOrDefault(false)
-    }
-
-    fun requestMemberA11yFocus(): Boolean {
+    /** Park TalkBack focus on the incoming member's own node: its hosted view, or its Compose node inside this stack. */
+    fun requestMemberA11yFocus(want: String): Boolean {
+        stackMemberParkRequests?.invoke()
+        if (stackMemberA11yParkFails) return false
         val host = memberHost
         if (host != null && host.isAttachedToWindow) {
-            return host.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+            val d = (host.createAccessibilityNodeInfo().contentDescription ?: host.contentDescription)?.toString()
+            if (d != null && d.startsWith(want.substringBefore(", widget stack"))) {
+                return host.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+            }
         }
-        // Card member: its node is Compose. Find the labelled member inside this stack and focus it.
+        // Card, consent tile or placeholder member: its node is Compose. Find the node with the incoming description.
         val view = announceView
         val provider = view.accessibilityNodeProvider ?: return false
         val owner = (view as? androidx.compose.ui.node.RootForTest)?.semanticsOwner ?: return false
-        fun walk(n: androidx.compose.ui.semantics.SemanticsNode): androidx.compose.ui.semantics.SemanticsNode? {
-            val d = n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription)?.joinToString(" ").orEmpty()
-            if (d.contains("widget stack", ignoreCase = true) && d != containerDesc && !d.startsWith("Next widget")) return n
-            n.children.forEach { walk(it)?.let { hit -> return hit } }
-            return null
+        val loc = IntArray(2).also { view.getLocationOnScreen(it) }
+        val cb = stackCoords?.takeIf { it.isAttached }?.boundsInWindow()
+        fun inStack(n: androidx.compose.ui.semantics.SemanticsNode): Boolean {
+            if (cb == null || cb.isEmpty) return true
+            val b = n.boundsInWindow
+            val cx = b.center.x + loc[0]; val cy = b.center.y + loc[1]
+            val l = cb.left + loc[0]; val t = cb.top + loc[1]
+            return cx >= l - 1f && cx <= l + cb.width + 1f && cy >= t - 1f && cy <= t + cb.height + 1f
         }
-        val hit = walk(owner.unmergedRootSemanticsNode) ?: return false
-        return provider.performAction(hit.id, android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+        var hit: androidx.compose.ui.semantics.SemanticsNode? = null
+        fun walk(n: androidx.compose.ui.semantics.SemanticsNode) {
+            if (hit != null) return
+            val d = n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription)?.joinToString(" ").orEmpty()
+            if (d.isNotEmpty() && (d == want || d.startsWith("$want,")) && inStack(n)) { hit = n; return }
+            n.children.forEach { walk(it) }
+        }
+        walk(owner.unmergedRootSemanticsNode)
+        val h = hit ?: return false
+        return provider.performAction(h.id, android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
     }
 
-    // Recheck 22 slice 4: the first Next widget after start can fail to park TalkBack focus on the container, and focus
-    // then falls to the top-left folder. Retry the container swipe stop over a few frames, checking that it landed.
-    // If it still has not, park on the active member. Never leave focus to fall to the top of home.
+    // Recheck 22 slice 8 (Pragma): after Next widget / Previous widget, park TalkBack focus on the incoming member's own
+    // node. Its focus speech is the switch announcement, so nothing else is spoken. Retry over a few frames while the
+    // crossfade swaps members. If it still cannot take focus, leave focus where it is and send one polite announcement
+    // with the same string, and only while accessibility focus is still unset or still on this stack.
     LaunchedEffect(a11yParkSeq) {
         if (a11yParkSeq == 0) return@LaunchedEffect
+        val want = pendingMemberDesc[0] ?: return@LaunchedEffect
         var landed = false
-        // Grace #561 P9: return@repeat only ends the current pass, so stop the retries with a real break once the
-        // leaf has landed.
-        for (attempt in 0 until 4) {
+        for (attempt in 0 until 6) {
             androidx.compose.runtime.withFrameNanos { }
-            if (requestSwipeStopFocus()) {
+            if (requestMemberA11yFocus(want)) {
                 androidx.compose.runtime.withFrameNanos { }
-                if (swipeStopHasA11yFocus()) { landed = true; break }
+                if (memberHasA11yFocus(want)) { landed = true; break }
             }
         }
-        if (!landed && !swipeStopHasA11yFocus()) {
-            // The old member can still be leaving (crossfade), which drops accessibility focus set too early.
-            kotlinx.coroutines.delay(200)
-            // Grace #561: if the user moved TalkBack focus elsewhere during that wait, do not pull it back to the member.
-            // Fall back only while accessibility focus is still unset, or still on this stack.
-            if (a11yFocusUnsetOrOnStack()) {
-                for (attempt in 0 until 4) {
-                    requestMemberA11yFocus()
-                    androidx.compose.runtime.withFrameNanos { }
-                    if (memberHasA11yFocus()) break
-                }
+        // The outgoing member leaving after the crossfade can clear accessibility focus set before it left. Wait past the
+        // crossfade, then park again if the incoming member lost it and nothing else took it.
+        kotlinx.coroutines.delay(250)
+        if (!memberHasA11yFocus(want) && a11yFocusUnsetOrOnStack()) {
+            for (attempt in 0 until 4) {
+                requestMemberA11yFocus(want)
+                androidx.compose.runtime.withFrameNanos { }
+                if (memberHasA11yFocus(want)) { landed = true; break }
             }
         }
+        if (!memberHasA11yFocus(want)) {
+            landed = false
+            // Fallback: leave focus where it is and say the position once, only while focus is unset or still on this stack.
+            if (a11yFocusUnsetOrOnStack()) announce(want)
+        }
+        pendingMemberDesc[0] = null
     }
 
     val nextActionLabel = stringResource(R.string.stack_action_next)
@@ -433,7 +454,6 @@ internal fun WidgetStackCell(
     val slotW = cellWDp * p.w
     val slotH = cellHDp * p.h
     val stackKey = stackKeyEarly
-    val memberHasNode = stack.active !is WidgetStackUi.ActiveMember.LiveCard || cards?.view(stack.active.id) != null
 
     Box(
         modifier = Modifier
@@ -483,39 +503,23 @@ internal fun WidgetStackCell(
                 if (menuKeys.onKey(ev)) return@onKeyEvent true
                 if (ev.type != KeyEventType.KeyDown || shownCount <= 1) return@onKeyEvent false
                 when (ev.key) {
-                    Key.DirectionLeft -> { switchMember(WidgetStackUi.keyStepDelta(isLeft = true, rtl = rtl), parkFocus = true); true }
-                    Key.DirectionRight -> { switchMember(WidgetStackUi.keyStepDelta(isLeft = false, rtl = rtl), parkFocus = true); true }
+                    Key.DirectionLeft -> { switchMember(WidgetStackUi.keyStepDelta(isLeft = true, rtl = rtl), parkFocus = true, fromKeyboard = true); true }
+                    Key.DirectionRight -> { switchMember(WidgetStackUi.keyStepDelta(isLeft = false, rtl = rtl), parkFocus = true, fromKeyboard = true); true }
                     else -> false
                 }
             }
             .tabStop(stops, stackKey)
             .stopId(tab, stackKey)
             .focusable()
+            .testTag(STACK_CONTAINER_TAG)
             .semantics {
                 isTraversalGroup = true
                 traversalIndex = gridTraversalIndex(p.x, p.y, columns)
-                // Recheck 21 slice 5 (§7.3): the active member's own node carries the stack description and actions. A live
-                // card member without a rendered view has no node of its own, so the container keeps them as a fallback.
-                if (!memberHasNode) contentDescription = stackDesc
-                // Grace #553 B1: the container is a keyboard Tab stop and the TalkBack park target, so it always has a
-                // label of its own: "Widget stack, n of m". The member keeps the full "<member>, widget stack, n of m".
-                else contentDescription = containerDesc
-                if (!memberHasNode && stackActions.isNotEmpty()) customActions = stackActions
+                // Recheck 22 slice 8 (Pragma): the container stays a keyboard Tab stop with its focus ring, but TalkBack
+                // skips it: no label and no TalkBack stop. Only the active member says "<member>, widget stack, n of m".
+                // (hideFromAccessibility() is not used here: on a parent it would hide the member's node too.)
             },
     ) {
-        // Recheck 22 slice 4: a leaf node with the container label. The container itself has accessible children, so
-        // Compose does not treat it as screen-reader focusable and TalkBack's swipe order skips it. This leaf is the
-        // swipe stop: TalkBack can land on it, the next swipe goes to the active member, and the reverse swipe returns.
-        Box(
-            Modifier
-                .align(Alignment.TopStart)
-                .size(1.dp)
-                .semanticsId(swipeStopHolder)
-                .semantics {
-                    contentDescription = containerDesc
-                    traversalIndex = -1f
-                },
-        )
         // §7.7: 150 ms crossfade (0 ms when reduced motion is on). Read currentActiveId via State so Crossfade's
         // cached outgoing frame recomposes immediately with canFocus = false and hideFromAccessibility().
         val currentActiveId = rememberUpdatedState(stack.active.id)
@@ -559,11 +563,6 @@ internal fun WidgetStackCell(
                                 onHostView = { v -> if (isCurrent) {
                                     tab?.setHostView(hostKey, v)
                                     memberHost = v
-                                    (v as? dev.nasawa.configlauncher.hosted.LongPressHostView)?.traversalAfterNode = {
-                                        val id = semanticsIdOf(swipeStopHolder)
-                                        val view = swipeStopHolder.view
-                                        if (id >= 0 && view != null) view to id else null
-                                    }
                                 } },
                             )
                         }
@@ -604,6 +603,7 @@ internal fun WidgetStackCell(
                             l, onLongPress = { onStackLong(stack) }, onPermissions = { onPermissions(l.id) },
                             modifier = Modifier.size(hostW.dp, hostH.dp),
                             actions = stackActions,
+                            stackA11y = frameDesc,
                         )
                     }
                 }

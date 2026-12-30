@@ -1,0 +1,111 @@
+package dev.nasawa.configlauncher.ui
+
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+/** Recheck 22 slice 9 (ux §1.5): keyboard focus comes back to the same item after a rotation or recreate. */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xhdpi")
+class HomeRotationFocusRestoreR22Test {
+    private val compose = createAndroidComposeRule<dev.nasawa.configlauncher.MainActivity>()
+    private val seed = HomeScreenSeed.rule(
+        pageItems = listOf(
+            HomeScreenSeed.app("a-b", "AppB", 0, 0, HomeScreenSeed.ABSENT),
+            HomeScreenSeed.app("a-a", "AppA", 1, 0, HomeScreenSeed.ABSENT),
+        ),
+        extraElementsFor = { name ->
+            if ("Stack" in name) listOf(kotlinx.serialization.json.Json.parseToJsonElement(
+                """{"id":"stack-1","type":"widgetStack","requires":8,"page":"usage","x":0,"y":3,"w":2,"h":2,"members":[
+                  {"id":"m-card","type":"card","requires":6,"title":"Stack Card","layouts":{"2x2":[{"type":"text","text":"Card body"}]}}]}""") as kotlinx.serialization.json.JsonObject)
+            else emptyList()
+        },
+    )
+    @get:Rule val chain: RuleChain = RuleChain.outerRule(seed).around(compose)
+
+    private fun labels(n: SemanticsNode): List<String> =
+        listOfNotNull(n.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" "),
+            n.config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }) + n.children.flatMap(::labels)
+
+    private fun focused(): List<String> = compose.onAllNodes(
+        SemanticsMatcher("input-focused") { it.config.getOrNull(SemanticsProperties.Focused) == true }, useUnmergedTree = true,
+    ).fetchSemanticsNodes().map { n ->
+        if (n.config.getOrNull(SemanticsProperties.TestTag) == STACK_CONTAINER_TAG) "Widget stack, container" else labels(n).firstOrNull() ?: "?"
+    }
+
+    private fun tabUntil(want: String) {
+        var n = 0
+        while (focused().none { want in it } && n++ < 20) {
+            compose.onRoot().performKeyInput { pressKey(Key.Tab) }
+            compose.waitForIdle()
+        }
+        assertTrue("Tab reached " + want + ", focus is " + focused(), focused().any { want in it })
+    }
+
+    private fun recreate() {
+        compose.activityRule.scenario.recreate()
+        compose.waitForIdle()
+        repeat(GONE_WAIT_FRAMES + FOCUS_RESTORE_FRAMES + 4) { compose.waitForIdle() }
+    }
+
+    @Test fun recreateRestoresKeyboardFocusToTheSameAppIcon() {
+        tabUntil("AppA")
+        recreate()
+        assertTrue("keyboard focus is back on AppA, not " + focused(), focused().any { "AppA" in it })
+    }
+
+    @Test fun recreateRestoresKeyboardFocusToTheSameCard() {
+        tabUntil("Agent usage, widget")
+        recreate()
+        assertTrue("keyboard focus is back on the card, not " + focused(), focused().any { "Agent usage, widget" in it })
+    }
+
+    @Test fun recreateRestoresKeyboardFocusToTheSameWidgetStack() {
+        tabUntil("Widget stack, container")
+        recreate()
+        assertTrue("keyboard focus is back on the stack, not " + focused(), focused().any { "Widget stack, container" in it })
+    }
+
+    @Test fun recreateAfterPlainTouchLeavesNoFocusOutline() {
+        // Keyboard focus on AppA first, then the user goes back to touch. The touch must forget the keyboard stop.
+        tabUntil("AppA")
+        compose.onAllNodes(hasText("AppB") or hasContentDescription("AppB", substring = true)).onFirst().performTouchInput { click() }
+        compose.waitForIdle()
+        compose.runOnUiThread { windowTouchMode(compose.onRoot().fetchSemanticsNode().root as android.view.View, true) }
+        compose.waitForIdle()
+        recreate()
+        compose.runOnUiThread { windowTouchMode(compose.onRoot().fetchSemanticsNode().root as android.view.View, true) }
+        compose.waitForIdle()
+        // Robolectric reports the window's default focus (AppB) as focused even in touch mode, before any input, so the
+        // check is that the keyboard stop (AppA) is not brought back.
+        assertTrue("keyboard focus on AppA is not restored after touch use, not " + focused(), focused().none { "AppA" in it })
+    }
+
+    @Test fun recreateFallsBackCleanlyWhenTheFocusedItemIsGone() {
+        tabUntil("AppA")
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<dev.nasawa.configlauncher.ConfigLauncherApp>()
+        val source = java.io.File(app.filesDir, "config/source/launcher.json")
+        val root = kotlinx.serialization.json.Json.parseToJsonElement(source.readText()) as kotlinx.serialization.json.JsonObject
+        val pages = root["pages"] as kotlinx.serialization.json.JsonArray
+        val p0 = pages[0] as kotlinx.serialization.json.JsonObject
+        val items = (p0["items"] as kotlinx.serialization.json.JsonArray).filter { (it as kotlinx.serialization.json.JsonObject)["id"].toString() != "\"a-a\"" }
+        source.writeText(kotlinx.serialization.json.JsonObject(root + ("pages" to kotlinx.serialization.json.JsonArray(listOf(kotlinx.serialization.json.JsonObject(p0 + ("items" to kotlinx.serialization.json.JsonArray(items)))) + pages.drop(1)))).toString())
+        kotlinx.coroutines.runBlocking { app.store.engine.poll(force = true) }
+        recreate()
+        assertTrue("AppA is gone", compose.onAllNodes(hasText("AppA")).fetchSemanticsNodes().isEmpty())
+        assertTrue("focus falls back to a real stop, not " + focused(), focused().none { "AppA" in it })
+        assertTrue("at most one focused stop, not " + focused(), focused().size <= 1)
+    }
+}

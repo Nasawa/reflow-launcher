@@ -383,7 +383,9 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
                     }
                     Column(Modifier.padding(start = 10.dp, top = 4.dp, bottom = 4.dp)) {
                         FingerprintBlock(
-                            label = stringResource(R.string.pin_sha_label),
+                            // Recheck 22 slice 8 (row 462): a still-pinned origin whose certificate changed shows the pinned
+                            // fingerprint as the previously trusted one, under the waiting row.
+                            label = stringResource(if (certWait == dev.nasawa.configlauncher.fetch.CertWaits.Why.CertChanged) R.string.pin_prev_sha_label else R.string.pin_sha_label),
                             sha256 = certPin,
                             onCopy = copyFn,
                         )

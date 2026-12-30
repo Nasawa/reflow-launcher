@@ -47,7 +47,7 @@ class HomeStackRemoveNameR21Test {
     @get:Rule val chain: RuleChain = RuleChain.outerRule(seed).around(compose)
 
     private fun focused(): String = compose.onAllNodes(isFocused(), useUnmergedTree = true).fetchSemanticsNodes()
-        .joinToString(" | ") { it.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString().orEmpty() }
+        .joinToString(" | ") { if (it.config.getOrNull(SemanticsProperties.TestTag) == STACK_CONTAINER_TAG) "Widget stack, container" else it.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString().orEmpty() }
 
     private fun removeStackViaSheet(): String {
         compose.waitForIdle()
