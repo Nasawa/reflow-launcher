@@ -279,11 +279,13 @@ fun HomeScreen(vm: HomeViewModel) {
     homeTab.keyboardFocusChanged = { k -> rotationFocusKey = k ?: ""; vm.rotationFocusKey = rotationFocusKey }
     LaunchedEffect(Unit) {
         val want = rotationRestoreKey
+        // Grace #567 B4: any key press after the recreate cancels the pending restore and its fallback.
+        val keysAtStart = homeTab.keyCount()
         // Grace #567 B2: a touch after the recreate cancels the pending restore, so it never forces keyboard mode or
         // moves focus after the user touched the screen.
         val touchesAtStart = homeTab.touchCount()
         val touchAtStart = rotationRootView.isInTouchMode
-        fun userTouched(): Boolean = homeTab.touchCount() != touchesAtStart || (rotationRootView.isInTouchMode && !touchAtStart)
+        fun userTouched(): Boolean = homeTab.touchCount() != touchesAtStart || (rotationRootView.isInTouchMode && !touchAtStart) || homeTab.keyCount() != keysAtStart
         if (want.isEmpty()) {
             // Plain touch use: Android can hand input focus back to the touched item after a recreate. Clear it, so no
             // focus outline appears for someone who never used the keyboard.

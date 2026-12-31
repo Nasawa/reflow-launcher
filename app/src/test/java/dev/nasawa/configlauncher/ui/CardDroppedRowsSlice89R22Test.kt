@@ -235,4 +235,47 @@ class CardDroppedRowsSlice89R22Test {
         }
         assertTrue("every reported count stays the resting count " + atRest + ": " + seq, seq.all { it == atRest })
     }
+
+    private val dataState = androidx.compose.runtime.mutableStateOf<String?>(null)
+
+    @Composable
+    private fun DataSqueezeHost(spec: CardSpec.Spec) {
+        CompositionLocalProvider(
+            LocalDroppedRowsReport provides { id, n -> reports += id to n },
+            LocalRestingCells provides rest.value,
+        ) {
+            CardTile(CardView(spec, CardFixtures.env(dataState.value), false), 80f, Modifier.size(160.dp, hState.value.dp))
+        }
+    }
+
+    /** Grace #567 B3a: a second squeeze starts from an empty resting map, so drops recorded by an earlier squeeze are not kept. */
+    @Test fun aSecondSqueezeDoesNotKeepDropsFromTheFirstSqueeze() {
+        val spec = CardFixtures.spec(
+            """{"id":"w-b3a","type":"card","requires":6,"page":"home","x":0,"y":0,"w":2,"h":2,"title":"T","header":true,
+               "capabilities":[{"kind":"ui.reload"}],
+               "layouts":{"2x2":[{"type":"text","text":"Row 1","priority":9},{"type":"text","text":"Row 2","priority":9},
+                 {"type":"text","text":"{data:a}","priority":1},{"type":"text","text":"{data:b}","priority":1},
+                 {"type":"text","text":"{data:c}","priority":1},{"type":"text","text":"{data:d}","priority":1}]}}""")
+        dataState.value = """{"a":"Row 3","b":"Row 4","c":"Row 5","d":"Row 6"}"""
+        hState.value = 140f
+        rule.setContent { DataSqueezeHost(spec) }
+        settle()
+        val atRest = reports.last().second
+        assertTrue("overflows at rest: " + reports, atRest > 0)
+        rest.value = RestingCells(80f, 60f, 80f)
+        hState.value = 110f
+        settle()
+        rest.value = null
+        hState.value = 140f
+        settle()
+        // The low-priority rows are no longer drawn, so the next squeeze has nothing left out at rest.
+        dataState.value = """{"a":"","b":"","c":"","d":""}"""
+        settle()
+        val gone = reports.last().second
+        reports.clear()
+        rest.value = RestingCells(80f, 60f, 80f)
+        hState.value = 110f
+        settle()
+        assertTrue("rows gone at rest (" + gone + "), the second squeeze keeps no earlier drops: " + reports, gone == 0 && reports.all { it.second == 0 })
+    }
 }

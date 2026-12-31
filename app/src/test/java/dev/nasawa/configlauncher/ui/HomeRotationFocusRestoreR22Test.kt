@@ -145,4 +145,75 @@ class HomeRotationFocusRestoreR22Test {
         val touch = (compose.onRoot().fetchSemanticsNode().root as android.view.View).isInTouchMode
         assertTrue("the touch is not overridden by keyboard mode", touch)
     }
+
+    private fun removeAppA() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<dev.nasawa.configlauncher.ConfigLauncherApp>()
+        val source = java.io.File(app.filesDir, "config/source/launcher.json")
+        val root = kotlinx.serialization.json.Json.parseToJsonElement(source.readText()) as kotlinx.serialization.json.JsonObject
+        val pages = root["pages"] as kotlinx.serialization.json.JsonArray
+        val p0 = pages[0] as kotlinx.serialization.json.JsonObject
+        val items = (p0["items"] as kotlinx.serialization.json.JsonArray).filter { (it as kotlinx.serialization.json.JsonObject)["id"].toString() != "\"a-a\"" }
+        source.writeText(kotlinx.serialization.json.JsonObject(root + ("pages" to kotlinx.serialization.json.JsonArray(listOf(kotlinx.serialization.json.JsonObject(p0 + ("items" to kotlinx.serialization.json.JsonArray(items)))) + pages.drop(1)))).toString())
+        kotlinx.coroutines.runBlocking { app.store.engine.poll(force = true) }
+    }
+
+    /** Grace #567 B4: Tab pressed during the gone-item wait cancels the restore and its fallback. */
+    @Test fun tabDuringTheRestoreWaitCancelsTheRestore() {
+        tabUntil("AppA")
+        removeAppA()
+        compose.mainClock.autoAdvance = false
+        compose.activityRule.scenario.recreate()
+        repeat(5) { compose.mainClock.advanceTimeByFrame(); org.robolectric.shadows.ShadowLooper.idleMainLooper() }
+        compose.onRoot().performKeyInput { pressKey(Key.Tab) }
+        repeat(2) { compose.mainClock.advanceTimeByFrame(); org.robolectric.shadows.ShadowLooper.idleMainLooper() }
+        compose.onRoot().performKeyInput { pressKey(Key.Tab) }
+        repeat(2) { compose.mainClock.advanceTimeByFrame(); org.robolectric.shadows.ShadowLooper.idleMainLooper() }
+        val afterTabs = focused()
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        repeat(GONE_WAIT_FRAMES + FOCUS_RESTORE_FRAMES + 4) { compose.waitForIdle() }
+        assertTrue("the user's Tab is not overridden by the fallback: after tabs " + afterTabs + ", later " + focused(), focused() == afterTabs)
+    }
+
+    /** Grace #567 B1b: More options has its own key, so rotation brings focus back to it, not to Apps. */
+    @Test fun recreateRestoresKeyboardFocusToMoreOptions() {
+        tabUntil("More options")
+        assertEquals(listOf("More options"), focused())
+        recreate()
+        assertEquals("keyboard focus is back on More options, not " + focused(), listOf("More options"), focused())
+    }
+
+    private fun touchModeNow() = (compose.onRoot().fetchSemanticsNode().root as android.view.View).isInTouchMode
+
+    /** Grace #567 B2a: a finger-down during the gone-item wait cancels the restore, even if the window stays out of touch mode. */
+    @Test fun aFingerDownDuringTheRestoreWaitCancelsTheRestoreWithoutTouchMode() {
+        tabUntil("AppA")
+        removeAppA()
+        compose.mainClock.autoAdvance = false
+        compose.activityRule.scenario.recreate()
+        repeat(5) { compose.mainClock.advanceTimeByFrame(); org.robolectric.shadows.ShadowLooper.idleMainLooper() }
+        compose.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(5f, 700f)) }
+        compose.runOnUiThread { windowTouchMode(compose.onRoot().fetchSemanticsNode().root as android.view.View, false) }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        repeat(GONE_WAIT_FRAMES + FOCUS_RESTORE_FRAMES + 4) { compose.waitForIdle() }
+        assertTrue("the finger-down is not overridden by the fallback, focus is " + focused(), focused() != listOf("AppB"))
+    }
+
+    /** Grace #567 B2b: the window entering touch mode during the gone-item wait cancels the restore, with no finger-down counted. */
+    @Test fun enteringTouchModeDuringTheRestoreWaitCancelsTheRestore() {
+        tabUntil("AppA")
+        removeAppA()
+        compose.mainClock.autoAdvance = false
+        compose.activityRule.scenario.recreate()
+        repeat(5) { compose.mainClock.advanceTimeByFrame(); org.robolectric.shadows.ShadowLooper.idleMainLooper() }
+        compose.runOnUiThread { windowTouchMode(compose.onRoot().fetchSemanticsNode().root as android.view.View, true) }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        repeat(GONE_WAIT_FRAMES + FOCUS_RESTORE_FRAMES + 4) { compose.waitForIdle() }
+        compose.runOnUiThread { windowTouchMode(compose.onRoot().fetchSemanticsNode().root as android.view.View, true) }
+        compose.waitForIdle()
+        assertTrue("touch mode is not overridden by keyboard mode", touchModeNow())
+        assertTrue("the fallback does not move focus to AppB, focus is " + focused(), focused() != listOf("AppB"))
+    }
 }

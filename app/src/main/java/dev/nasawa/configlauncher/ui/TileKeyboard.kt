@@ -183,6 +183,9 @@ internal class HomeTab {
         val was = bannerHasFocus()
         if (review) reviewFocused = focused else dismissFocused = focused
         if (focused) { lost = null; lostHeld = null; lastHeld = HeldFocus(banner = true) }
+        // Grace #567 B1b: a banner button has no rotation key, so forget the saved stop; the restore then falls back to
+        // the first grid item instead of returning to the stop focused before the banner.
+        if (focused) clearSavedKeyboardStop()
         else if (was && nothingFocused()) { lost = LostFocus(null, downs); lostHeld = HeldFocus(banner = true); lostHeldAt = downs }
         else if (was) focusMaybeLost()
     }
@@ -325,7 +328,12 @@ internal class HomeTab {
     /** Recheck 22 slice 9 (Grace #567 B2): finger-downs so far, so a pending rotation restore can see a new touch. */
     fun touchCount(): Int = downs
     /** A key reached the home screen's content (its root's onPreviewKeyEvent). */
-    fun keyStarted() { UserInput.pulse("key") }
+    fun keyStarted() { keysSeen++; UserInput.pulse("key") }
+
+    private var keysSeen = 0
+
+    /** Grace #567 B4: key presses seen by the home screen so far, so a pending rotation restore can see a new key. */
+    fun keyCount(): Int = keysSeen
     /** No finger is pressed any more: the count is 0 whatever ups were missed. */
     fun touchesAllUp() { if (pointersDown != 0) { pointersDown = 0; if (nothingFocused()) { lost = null; lostHeld = null } } }
     /** #504: a finger lifted or its touch was cancelled. When the last one is up and nothing has focus, a lost focus is stale. */
@@ -377,7 +385,16 @@ internal class HomeTab {
         dockKeys.firstOrNull { dockReqs[it] === r }?.let { return it }
         if (r === pageLabel) return PAGE
         if (r === top) return TOP
+        if (r === headLast) return MORE
         return null
+    }
+
+    /** Grace #567 B1b: keyboard focus is on a stop with no rotation key (More options is keyed; banner and snackbar are not). */
+    private fun clearSavedKeyboardStop() {
+        if (rootView?.isInTouchMode == true) return
+        lastKeyboardKey = null
+        if (!keyboardUsed) return
+        keyboardFocusChanged?.invoke(UNKEYED)
     }
 
     private fun reportKeyboardFocus(key: String?) {
@@ -392,6 +409,7 @@ internal class HomeTab {
     fun firstGridStop(): String? = currentPage()?.let { pages[it]?.keys?.firstOrNull() }
 
     fun noteFocus(r: FocusRequester, focused: Boolean) {
+        if (focused && keyOfRequester(r) == null) clearSavedKeyboardStop()
         if (focused) reportKeyboardFocus(keyOfRequester(r))
         if (focused) { lastHeld = HeldFocus(stop = r, ownerKey = ownerKeyOfStop(r), banner = false); lostHeld = null }
         if (focused) { focusedStops.remove(r); focusedStops.add(r); lost = null }
@@ -1003,7 +1021,7 @@ internal class HomeTab {
      * Recheck 22 slice 9 (Grace #567 B1): [has], plus the top-bar stops that rotation can restore: the first top-bar button
      * (Apps, [TOP]) and the page label ([PAGE]) while it is a stop.
      */
-    fun hasRotationStop(key: String): Boolean = has(key) || key == TOP || (key == PAGE && (labelStop || pageSlot))
+    fun hasRotationStop(key: String): Boolean = has(key) || key == TOP || key == MORE || (key == PAGE && (labelStop || pageSlot))
 
     /** The page label, as a focus-return fallback ([PAGE]) and with its semantics id. */
     /** #512: the page label had focus and left composition because it moved (count chip came or went); give it back. */
@@ -1044,7 +1062,7 @@ internal class HomeTab {
     }
 
     /** What [restoreFocus] asks for input focus for: a stop, or the page label. */
-    fun inputEntry(key: String): FocusRequester? = entry(key) ?: when (key) { PAGE -> pageLabel; TOP -> top; else -> null }
+    fun inputEntry(key: String): FocusRequester? = entry(key) ?: when (key) { PAGE -> pageLabel; TOP -> top; MORE -> headLast; else -> null }
 
     /** The stops around [key] on its page, nearest first: those after it, then those before it, going back. */
     fun neighbours(key: String): List<String> {
@@ -1077,6 +1095,10 @@ internal class HomeTab {
         const val DOTS = "dots"
         /** #455: the last fallback, the top bar's first button (`Apps`), for TalkBack when a page has no label and no dots. */
         const val TOP = "top"
+        /** Grace #567 B1b: the last top-bar button (More options, or Done in the edit bar). */
+        const val MORE = "more"
+        /** Grace #567 B1b: saved in place of a key when keyboard focus is on a stop that has none. */
+        const val UNKEYED = "unkeyed"
         /** #449: prefix of a dock item's focus-return key. */
         const val DOCK = "d:"
     }
