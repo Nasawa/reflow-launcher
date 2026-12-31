@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +55,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
@@ -206,8 +208,32 @@ internal fun CardTile(
     // Recheck 22 slice 7: a new composition starts with an empty map, so reporting before the first layout would
     // briefly clear the note (a swipe back, a stack switch, a recreate). Report only after this composition has been placed.
     var laidOut by remember(spec, layout) { mutableStateOf(false) }
-    if (dropReport != null && laidOut) {
-        val leftOut = droppedLeftOut(dropped)
+    // Recheck 22 slice 8 (row 461): only drops at the card's resting size are reported. While a temporary banner squeezes
+    // the grid, or the 16 dp stale/waiting corner inset shrinks the content, a hidden copy of the content is measured at
+    // the resting size and its count is reported instead.
+    val restingCells = LocalRestingCells.current
+    val staleCornerInset = fresh.stale && !(header && spec.h > 1)
+    val bannerSqueezed = restingCells != null && restingCells.restingCellH > restingCells.cellH + 0.01f
+    val squeezed = staleCornerInset || bannerSqueezed
+    val restingDropped = remember(spec, layout) { mutableStateMapOf<String, Int>() }
+    var restingLaidOut by remember(spec, layout) { mutableStateOf(false) }
+    // Grace #567 B3: transitions. Entering a squeeze resets the resting gate, so a gate left true by an earlier squeeze
+    // never lets the empty resting map report 0. Leaving a squeeze holds the last report until the card has been placed
+    // again at its resting size, so the squeezed count is never reported in between.
+    val squeezeState = remember(spec, layout) { SqueezeReportState() }
+    if (squeezed != squeezeState.wasSqueezed) {
+        if (squeezed) {
+            restingLaidOut = false
+            restingDropped.clear()
+        } else {
+            squeezeState.holdUntilPlaced = true
+            squeezeState.placedAfterRelease = false
+        }
+        squeezeState.wasSqueezed = squeezed
+    }
+    if (squeezeState.holdUntilPlaced && !squeezed && squeezeState.placedAfterRelease) squeezeState.holdUntilPlaced = false
+    if (dropReport != null && laidOut && (!squeezed || restingLaidOut) && (squeezed || !squeezeState.holdUntilPlaced)) {
+        val leftOut = if (squeezed) droppedLeftOut(restingDropped) else droppedLeftOut(dropped)
         LaunchedEffect(spec.id, leftOut) { dropReport(spec.id, leftOut) }
     }
     val drawn = remember(spec.layers) { CardSpec.drawnLayers(spec.layers) }
@@ -223,7 +249,7 @@ internal fun CardTile(
     val backdrop = remember(drawn, dark, look) { chromeBackdrop(drawn, dark, look) }
     CompositionLocalProvider(LocalCardFocusTrack provides focusTrack, LocalCardMetrics provides metrics, LocalCardLook provides look, LocalCardNodeEnv provides nodeEnv, LocalDropped provides dropped, LocalCardWords provides words(context)) {
         Box(
-            modifier.fillMaxSize().clip(shape).onPlaced { laidOut = true }
+            modifier.fillMaxSize().clip(shape).onPlaced { laidOut = true; if (squeezeState.holdUntilPlaced) squeezeState.placedAfterRelease = true }
                 .pointerInput(Unit) { detectTapGestures(onLongPress = { long() }) }
                 .then(if (focused) Modifier.focusRing() else Modifier)
                 .semantics {
@@ -262,6 +288,26 @@ internal fun CardTile(
             else if (fresh.stale) StaleCorner(staleSpoken, cue, backdrop)
             // 4. Size cue.
             if (cue) SizeCue()
+            if (squeezed && dropReport != null) {
+                val rc = restingCells
+                val restCellDp = if (bannerSqueezed && rc != null) minOf(rc.cellW, rc.restingCellH) else cellDp
+                val kRest = CardSizing.k(restCellDp.toDouble())
+                val restMetrics = remember(kRest, spec.w, spec.h, density.fontScale) { CardMetrics(kRest, CardSizing.width(spec.w), CardSizing.tall(spec.h), density.fontScale, spec.w, spec.h) }
+                val (curW, curH) = if (rc != null) HomeGeometry.widgetHostSizeDp(spec.w, spec.h, rc.cellW, rc.cellH) else (0f to 0f)
+                val (restW, restH) = if (bannerSqueezed && rc != null) HomeGeometry.widgetHostSizeDp(spec.w, spec.h, rc.cellW, rc.restingCellH) else (curW to curH)
+                val extraW = if (rc != null) (restW - curW).coerceAtLeast(0f) else 0f
+                val extraH = if (rc != null) (restH - curH).coerceAtLeast(0f) else 0f
+                RestingContentProbe(extraW, extraH, onMeasured = { restingLaidOut = true }) {
+                    CompositionLocalProvider(
+                        LocalCardMetrics provides restMetrics, LocalDropped provides restingDropped,
+                        LocalCardFocusTrack provides null, LocalListVisibleSpoken provides null,
+                    ) {
+                        Box(Modifier.fillMaxSize()) {
+                            ContentLayer(spec, resolved, summary, restingDropped, header, name, restMetrics.tokens, restMetrics, staleCorner = false, cue = cue)
+                        }
+                    }
+                }
+            }
             view.announce?.let { msg -> Box(Modifier.size(1.dp).semantics { liveRegion = LiveRegionMode.Polite; contentDescription = msg }) }
             // #440: last in the card's focus order; Tab arriving here goes on to the stop after the card.
             Box(Modifier.size(0.dp).then(tabTail))
@@ -328,7 +374,12 @@ private fun BoxScope.ContentLayer(spec: CardSpec.Spec, resolved: List<CardResolv
     val topPad = maxOf(top, if (staleCorner) 16.dp else 0.dp)
     // Title stays on the root (`card_a11y`); this region is the summary (or the nodes) plus dropped taps. They are not joined.
     val res = LocalResources.current
-    val droppedTaps = CardResolve.tappable(resolved).filter { n -> dropped.any { (p, d) -> d > 0 && (n.path == p || n.path.startsWith("$p.")) } }
+    // Recheck 22 slice 8 (Grace #566 row 460): a path is dropped when it is in the map, whatever its leaf count, so a
+    // dropped tappable list with empty data or a dropped tappable empty container still says "not shown". A list's own
+    // rows entry only counts rows hidden inside a list that is still shown, so it does not make the list dropped.
+    val droppedTaps = CardResolve.tappable(resolved).filter { n ->
+        dropped.keys.any { p -> !p.endsWith(".rows") && (n.path == p || n.path.startsWith("$p.")) }
+    }
     val hidden = droppedTaps.mapNotNull { n -> CardResolve.labelOf(n).takeIf { it.isNotBlank() }?.let { res.getString(R.string.card_hidden_a11y, it) } }
     val noValue = stringResource(R.string.card_no_value_a11y)
     // Layout-visible list speech (drawn rows + `card_more_a11y`); filled in by ListView after it knows what fits.
@@ -464,6 +515,34 @@ internal fun spokenNoValue(text: String, noValue: String): String {
             while (i < text.length && text[i].isWhitespace()) i++
             if (i < text.length && !punct(text[i])) append(", ")
         }
+    }
+}
+
+/** Grace #567 B3: squeeze transition state for the dropped-rows report (see [CardTile]). */
+private class SqueezeReportState {
+    var wasSqueezed = false
+    var holdUntilPlaced = false
+    var placedAfterRelease by androidx.compose.runtime.mutableStateOf(false)
+}
+
+/**
+ * Recheck 22 slice 8 (row 461): measures [content] at this card's size plus [extraWDp] x [extraHDp] (the resting size),
+ * without placing or drawing it, so it takes no space and is never seen. Its semantics are cleared.
+ */
+@Composable
+private fun RestingContentProbe(extraWDp: Float, extraHDp: Float, onMeasured: () -> Unit, content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    val extraW = with(density) { extraWDp.dp.roundToPx() }
+    val extraH = with(density) { extraHDp.dp.roundToPx() }
+    val measured by rememberUpdatedState(onMeasured)
+    androidx.compose.ui.layout.Layout(
+        content = content,
+        modifier = Modifier.clearAndSetSemantics { }.semantics { hideFromAccessibility() }.onPlaced { measured() },
+    ) { measurables, constraints ->
+        val w = if (constraints.hasBoundedWidth) constraints.maxWidth + extraW else constraints.maxWidth
+        val h = if (constraints.hasBoundedHeight) constraints.maxHeight + extraH else constraints.maxHeight
+        measurables.forEach { it.measure(Constraints.fixed(w, h)) }
+        layout(0, 0) {}
     }
 }
 

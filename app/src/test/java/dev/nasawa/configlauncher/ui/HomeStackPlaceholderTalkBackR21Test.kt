@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
@@ -89,7 +90,7 @@ class HomeStackPlaceholderTalkBackR21Test {
     /** Grace #553 N1: a consent placeholder member keeps its reason after the stack description. */
     @Test fun ConsentPlaceholderCarriesTheStackDescriptionAndItsReason() {
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true).performClick()
+        compose.onNodeWithTag(STACK_PILL_TAG, useUnmergedTree = true).performClick()
         compose.waitForIdle()
         val d = dump()
         val hit = d.filter { "widget stack, 2 of 2" in it && !it.startsWith("Widget stack") }

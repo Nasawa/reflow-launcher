@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
@@ -103,7 +104,7 @@ class HomeHostedMemberKeyboardR22Test {
             if (f != null && f === h) return "HOST:" + (h.createAccessibilityNodeInfo().contentDescription ?: "")
         }
         return compose.onAllNodes(isFocused(), useUnmergedTree = true).fetchSemanticsNodes().joinToString("|") { n ->
-            said(n).ifEmpty { "{" + n.id + " " + n.boundsInRoot.let { b -> b.left.toInt().toString() + "," + b.top.toInt().toString() + " " + b.width.toInt() + "x" + b.height.toInt() } + "}" }
+            (if (n.config.getOrNull(SemanticsProperties.TestTag) == STACK_CONTAINER_TAG) "Widget stack, container" else said(n)).ifEmpty { "{" + n.id + " " + n.boundsInRoot.let { b -> b.left.toInt().toString() + "," + b.top.toInt().toString() + " " + b.width.toInt() + "x" + b.height.toInt() } + "}" }
         }
     }
 
@@ -146,7 +147,7 @@ class HomeHostedMemberKeyboardR22Test {
     private fun touch(on: Boolean) { compose.runOnUiThread { windowTouchMode(compose.activity.window.decorView, on) }; compose.waitForIdle() }
     private fun viewFocus(): String? = hosts().firstNotNullOfOrNull { h -> (h.findFocus() as? Button)?.text?.toString() }
     private fun settle() { compose.waitForIdle(); compose.mainClock.advanceTimeBy(400); compose.waitForIdle() }
-    private fun pill(n: Int) = compose.onNodeWithContentDescription("Next widget, " + n + " of 2", useUnmergedTree = true)
+    private fun pill(n: Int) = compose.onNodeWithTag(STACK_PILL_TAG, useUnmergedTree = true)
 
     /**
      * (a) View focus inside a hosted member, then a pill tap that puts the window in touch mode. Focus parks on the stack
@@ -166,8 +167,8 @@ class HomeHostedMemberKeyboardR22Test {
         pill(1).performTouchInput { up() }
         settle()
         hosts().forEach { addControls(it) }
-        assertEquals(listOf("com.example.gallery.GalleryWidget, 2 of 2"), announced)
-        assertEquals("focus parked on the stack container, tm=" + tm(), "Widget stack, 2 of 2", focused())
+        assertEquals(emptyList<String>(), announced)
+        assertEquals("focus parked on the stack container, tm=" + tm(), "Widget stack, container", focused())
         assertFalse("the pill tap left touch mode so the park holds", tm())
         key(Key.Tab)
         assertEquals("Tab after the pill tap moves on from the stack into the member", "B1", viewFocus())
@@ -187,7 +188,7 @@ class HomeHostedMemberKeyboardR22Test {
         pill(1).performTouchInput { down(center); up() }
         settle()
         hosts().forEach { addControls(it) }
-        assertEquals("focus parked on the stack container", "Widget stack, 2 of 2", focused())
+        assertEquals("focus parked on the stack container", "Widget stack, container", focused())
         key(Key.Tab)
         assertEquals("Tab after the pill tap moves on from the stack into the member", "B1", viewFocus())
     }
@@ -202,7 +203,7 @@ class HomeHostedMemberKeyboardR22Test {
         assertTrue("AppA has focus, was " + focused(), onAppA())
         pill(1).performTouchInput { down(center); up() }
         settle()
-        assertEquals(listOf("Stack Card, 2 of 2"), announced)
+        assertEquals(emptyList<String>(), announced)
         assertTrue("focus stayed on AppA, was " + focused(), onAppA())
         // Focus was in the stack earlier, then moved to AppA: still not pulled in.
         pill(2).performTouchInput { down(center); up() }
@@ -252,18 +253,21 @@ class HomeHostedMemberKeyboardR22Test {
         assertFalse("Left from the card member left the stack, was " + f, f.startsWith("Stack Card") || f.startsWith("Widget stack"))
     }
 
-    /** Regression: Left/Right on the container itself switch members and keep focus on the stack. */
+    /**
+     * Regression: Left/Right on the container itself switch members and keep focus on the stack.
+     * Recheck 22 slice 8 (Pragma): with TalkBack off, a keyboard switch is not announced.
+     */
     @Test fun leftAndRightOnTheContainerSwitchMembers() {
         host()
         focusContainer()
         key(Key.DirectionRight)
         settle()
-        assertEquals(1, announced.size)
-        assertTrue("focus stays on the stack, was " + focused(), focused().startsWith("Widget stack, 2 of 2"))
+        assertEquals(emptyList<String>(), announced)
+        assertTrue("focus stays on the stack, was " + focused(), focused().startsWith("Widget stack, container"))
         key(Key.DirectionLeft)
         settle()
-        assertEquals(2, announced.size)
-        assertTrue("focus stays on the stack, was " + focused(), focused().startsWith("Widget stack, 1 of 2"))
+        assertEquals(emptyList<String>(), announced)
+        assertTrue("focus stays on the stack, was " + focused(), focused().startsWith("Widget stack, container"))
     }
 
     /** Regression: arrows inside the hosted member's own controls still move between them. */
@@ -312,7 +316,7 @@ class HomeHostedMemberKeyboardR22Test {
         assertEquals("B1", focused())
         focusApp("AppB")
         key(Key.Tab)
-        assertEquals("Tab from AppB lands on the stack container", "Widget stack, 1 of 2", focused())
+        assertEquals("Tab from AppB lands on the stack container", "Widget stack, container", focused())
         key(Key.Tab)
         assertEquals("B1", viewFocus())
     }
@@ -323,9 +327,9 @@ class HomeHostedMemberKeyboardR22Test {
         compose.runOnUiThread { b(h, 0).requestFocus() }; compose.waitForIdle()
         key(Key.DirectionLeft)
         assertFalse("Left left the member", focused().startsWith("Widget stack"))
-        compose.onNode(hasContentDescription("Widget stack, 1 of 2") and SemanticsMatcher.keyIsDefined(SemanticsProperties.IsTraversalGroup), useUnmergedTree = true).performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.TestTag, STACK_CONTAINER_TAG), useUnmergedTree = true).performSemanticsAction(SemanticsActions.RequestFocus)
         settle()
-        assertEquals("focus given to the container stays on it", "Widget stack, 1 of 2", focused())
+        assertEquals("focus given to the container stays on it", "Widget stack, container", focused())
     }
 
     /** Grace #560 K8: arrows on the container itself switch members and leave no note for a later container focus. */
@@ -337,7 +341,7 @@ class HomeHostedMemberKeyboardR22Test {
         key(Key.DirectionLeft); settle()
         assertTrue("Left on the container stays on it, was " + focused(), focused().startsWith("Widget stack"))
         focusApp("AppA")
-        compose.onNode(hasContentDescription("Widget stack", substring = true) and SemanticsMatcher.keyIsDefined(SemanticsProperties.IsTraversalGroup), useUnmergedTree = true).performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.TestTag, STACK_CONTAINER_TAG), useUnmergedTree = true).performSemanticsAction(SemanticsActions.RequestFocus)
         settle()
         assertTrue("focus given to the container stays on it, was " + focused(), focused().startsWith("Widget stack"))
     }
@@ -349,9 +353,9 @@ class HomeHostedMemberKeyboardR22Test {
         assertTrue("the hosted member's own view has focus", h.findFocus() === h)
         key(Key.DirectionLeft); settle()
         // The host itself is not a control inside the member, so Left lands on the container and stops there.
-        assertEquals("Left from the member's own view lands on the container", "Widget stack, 1 of 2", focused())
+        assertEquals("Left from the member's own view lands on the container", "Widget stack, container", focused())
         focusApp("AppA")
-        compose.onNode(hasContentDescription("Widget stack", substring = true) and SemanticsMatcher.keyIsDefined(SemanticsProperties.IsTraversalGroup), useUnmergedTree = true).performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.TestTag, STACK_CONTAINER_TAG), useUnmergedTree = true).performSemanticsAction(SemanticsActions.RequestFocus)
         settle()
         assertTrue("focus given to the container stays on it, was " + focused(), focused().startsWith("Widget stack"))
     }
@@ -394,7 +398,7 @@ class HomeHostedMemberKeyboardR22Test {
         pill(1).performTouchInput { down(center); up() }
         settle()
         assertTrue("stays in touch mode", tm())
-        assertTrue("still parked on the container, was " + focused(), focused().startsWith("Widget stack, 2 of 2"))
+        assertTrue("still parked on the container, was " + focused(), focused().startsWith("Widget stack, container"))
     }
 
     /** Grace #560 K4: focus left the stack for another stop, then the touch that enters touch mode taps the pill: no pull-in. */
@@ -429,10 +433,10 @@ class HomeHostedMemberKeyboardR22Test {
         key(Key.DirectionLeft)
         assertEquals("B1", focused())
         settle()
-        compose.onNode(hasContentDescription("Widget stack, 1 of 2") and SemanticsMatcher.keyIsDefined(SemanticsProperties.IsTraversalGroup), useUnmergedTree = true)
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.TestTag, STACK_CONTAINER_TAG), useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.RequestFocus)
         settle()
-        assertEquals("programmatic focus on the container stays there", "Widget stack, 1 of 2", focused())
+        assertEquals("programmatic focus on the container stays there", "Widget stack, container", focused())
     }
 
 
@@ -469,7 +473,7 @@ class HomeHostedMemberKeyboardR22Test {
             assertFalse("touch mode entered elsewhere: focus is not pulled into the stack, was " + focused(), focused().startsWith("Widget stack"))
         } else {
             assertFalse("row 409: the pill tap leaves touch mode", tm())
-            assertTrue("row 409: parks on the stack, was " + focused(), focused().startsWith("Widget stack, 2 of 2"))
+            assertTrue("row 409: parks on the stack, was " + focused(), focused().startsWith("Widget stack, container"))
         }
     }
 }

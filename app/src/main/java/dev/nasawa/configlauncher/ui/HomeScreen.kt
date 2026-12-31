@@ -47,6 +47,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -266,6 +267,60 @@ fun HomeScreen(vm: HomeViewModel) {
     fun bidi(@androidx.annotation.StringRes id: Int, vararg args: Any) = ResourceLocale.stringBidi(ctx, id, rtl, *args)
     // #440: Tab order links the page's stops (icons, cards) in TalkBack's order and then the dock.
     val homeTab = remember { HomeTab() }
+    // Recheck 22 slice 9 (ux §1.5): the stop that had keyboard focus, kept across a rotation or recreate. Empty when
+    // keyboard focus was not active (plain touch users), so no focus outline appears for them.
+    var rotationFocusKey by remember { mutableStateOf(vm.rotationFocusKey) }
+    /** Recheck 22 slice 9: the window was in touch mode when it last changed, so a recreate must not bring a focus outline back. */
+    var rotationTouchMode by remember { mutableStateOf(vm.rotationTouchMode) }
+    val rotationRestoreTouch = remember { rotationTouchMode }
+    val rotationRestoreKey = remember { rotationFocusKey }
+    val rotationRootView = androidx.compose.ui.platform.LocalView.current
+    val rotationFocusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    homeTab.keyboardFocusChanged = { k -> rotationFocusKey = k ?: ""; vm.rotationFocusKey = rotationFocusKey }
+    LaunchedEffect(Unit) {
+        val want = rotationRestoreKey
+        // Grace #567 B4: any key press after the recreate cancels the pending restore and its fallback.
+        val keysAtStart = homeTab.keyCount()
+        // Grace #567 B2: a touch after the recreate cancels the pending restore, so it never forces keyboard mode or
+        // moves focus after the user touched the screen.
+        val touchesAtStart = homeTab.touchCount()
+        val touchAtStart = rotationRootView.isInTouchMode
+        fun userTouched(): Boolean = homeTab.touchCount() != touchesAtStart || (rotationRootView.isInTouchMode && !touchAtStart) || homeTab.keyCount() != keysAtStart
+        if (want.isEmpty()) {
+            // Plain touch use: Android can hand input focus back to the touched item after a recreate. Clear it, so no
+            // focus outline appears for someone who never used the keyboard.
+            if (rotationRestoreTouch) {
+                repeat(FOCUS_RESTORE_FRAMES) {
+                    withFrameNanos { }
+                    rotationFocusManager.clearFocus(force = true)
+                }
+            }
+            return@LaunchedEffect
+        }
+        var target: String? = null
+        var n = 0
+        while (n++ < GONE_WAIT_FRAMES) {
+            withFrameNanos { }
+            if (userTouched()) return@LaunchedEffect
+            if (homeTab.hasRotationStop(want) && (homeTab.inputEntry(want) != null || homeTab.hostView(want) != null)) { target = want; break }
+        }
+        if (userTouched()) return@LaunchedEffect
+        if (target == null) {
+            // The item is gone: fall back to the first grid item, as §1.5 says, if it is there.
+            val first = homeTab.firstGridStop()
+            if (first != null && homeTab.has(first)) target = first else return@LaunchedEffect
+        }
+        homeTab.toKeyboardMode()
+        repeat(FOCUS_RESTORE_FRAMES) {
+            withFrameNanos { }
+            if (userTouched()) return@LaunchedEffect
+            val k = target!!
+            val widget = homeTab.hostView(k)
+            val got = (widget != null && focusHostItself(widget)) ||
+                homeTab.inputEntry(k)?.let { r -> runCatching { r.requestFocus() }.getOrDefault(false) } == true
+            if (got) return@LaunchedEffect
+        }
+    }
     // #505 (row 195): follow keyboard focus into a hosted widget's own views (see [HomeTab.noteGlobalFocus]).
     val homeRootView = androidx.compose.ui.platform.LocalView.current
     androidx.compose.runtime.DisposableEffect(homeRootView, homeTab) {
@@ -273,7 +328,7 @@ fun HomeScreen(vm: HomeViewModel) {
         val listener = android.view.ViewTreeObserver.OnGlobalFocusChangeListener { old, new -> homeTab.noteGlobalFocus(old, new) }
         // #509 / #510: the window entering touch mode (a finger going down) is told before the framework moves or drops the
         // keyboard focus it had, so what had focus is read right there (see [HomeTab.touchModeChanged]).
-        val touchMode = android.view.ViewTreeObserver.OnTouchModeChangeListener { inTouch -> homeTab.touchModeChanged(inTouch) }
+        val touchMode = android.view.ViewTreeObserver.OnTouchModeChangeListener { inTouch -> homeTab.touchModeChanged(inTouch); rotationTouchMode = inTouch; vm.rotationTouchMode = inTouch }
         // #512: remove the listeners from the observer they were added to, and from the current one; a view's observer can be
         // replaced (merged into the window's on attach), and a listener left behind on a long-running process fires again.
         val observer = homeRootView.viewTreeObserver
@@ -394,6 +449,8 @@ fun HomeScreen(vm: HomeViewModel) {
     }
     // #517: focus taken off a widget that a layout write removed goes on by the usual rules (next stop, previous, page label, top).
     homeTab.leavingFocusReturn = { fr -> scope.launch { restoreFocusTo(fr) } }
+    /** Recheck 22 slice 8 (row 461): height of the temporary banner slot above the pager, in px (0 when none). */
+    val restingHolder = remember { RestingCellsHolder() }
     // §1.4: the part of the system-gesture inset not already covered by safeDrawing padding.
     val density = androidx.compose.ui.platform.LocalDensity.current
     val gestureBottomPx = (WindowInsets.systemGestures.getBottom(density) - WindowInsets.navigationBars.getBottom(density)).coerceAtLeast(0).toFloat()
@@ -1015,7 +1072,9 @@ fun HomeScreen(vm: HomeViewModel) {
                 // §1.5: banner / notice / title are content-width centred in the page column (window − rail).
                 val b9 = ConsentUi.B9.visible(reviewCount, b9DismissedAt, otherBanner = ui.load.conflict || ui.load.issue != null)
                 val countChip = !b9 && reviewCount > 0
-                ContentWidthBox(chromeContent) {
+                // Recheck 22 slice 8 (row 461): the banner slot's height, so cards can tell their resting size while a
+                // temporary banner (needs-OK, conflict or issue) squeezes the grid.
+                ContentWidthBox(chromeContent, Modifier.onSizeChanged { restingHolder.bannerSlotPx = it.height }) {
                     if (ui.load.conflict) ConflictBanner(ui.load.pendingEdits, onUseFile = vm.store::useFile, onKeepMine = vm.store::keepMine)
                     // B9 is the lowest-priority notice: only when no other banner is up. `×` collapses it to the chip.
                     // #469: Review and × are Tab stops (HomeTab); × pressed from the keyboard hands focus on to the page.
@@ -1156,8 +1215,8 @@ fun HomeScreen(vm: HomeViewModel) {
             // Grace #516 should-fix 1: any keyboard focus inside home, so a focused control with no record of its own (edit mode's
             // + Page, a title-bar page button) is still seen as held.
             // #535 item 5: cards report the nodes their layout left out for space, for a status.json note.
-            androidx.compose.runtime.CompositionLocalProvider(LocalDroppedRowsReport provides vm.store.engine::reportDroppedRows) {
-            Box(Modifier.fillMaxSize().countTouches(homeTab).onPreviewKeyEvent { if (it.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) homeTab.keyStarted(); false }.onFocusChanged { homeTab.noteHomeFocus(it.hasFocus) }) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalDroppedRowsReport provides vm.store.engine::reportDroppedRows, LocalRestingCells provides restingHolder.cells, LocalRestingCellsHolder provides restingHolder) {
+            Box(Modifier.fillMaxSize().countTouches(homeTab).onPreviewKeyEvent { if (it.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) { homeTab.keyStarted(); homeTab.noteKeyboardKey() }; false }.onFocusChanged { homeTab.noteHomeFocus(it.hasFocus) }) {
             if (useRail) {
                 Row(rootMod) {
                     HomeBody(
@@ -1844,6 +1903,13 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
         val padDp = if (pitch.capped) 0f else 8f
         val cellWVal = if (pitch.capped) pitch.pitchW else ((pitch.blockW - 2 * padDp) / grid.columns)
         val cellHVal = if (pitch.capped) pitch.pitchH else ((pitch.blockH - 2 * padDp) / rows)
+        val restingCellsNow = if ((LocalRestingCellsHolder.current?.bannerSlotPx ?: 0) > 0) {
+            val restPitch = HomeGeometry.pitch(availW, availH + (LocalRestingCellsHolder.current?.bannerSlotPx ?: 0) / densityScale, grid.columns, rows, widthClass, densityScale)
+            val restH = if (restPitch.capped) restPitch.pitchH else ((restPitch.blockH - 2 * padDp) / rows)
+            RestingCells(cellWVal, cellHVal, restH)
+        } else null
+        val restingHolderHere = LocalRestingCellsHolder.current
+        androidx.compose.runtime.SideEffect { restingHolderHere?.let { it.cells = restingCellsNow } }
         val cardShapes by rememberUpdatedState(live.map { l ->
             val p = l.placement
             val (hostW, hostH) = HomeGeometry.widgetHostSizeDp(p.w, p.h, cellWVal, cellHVal)

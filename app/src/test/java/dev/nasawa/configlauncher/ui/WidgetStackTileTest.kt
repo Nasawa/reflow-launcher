@@ -12,6 +12,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -69,12 +70,12 @@ class WidgetStackTileTest {
                 )
             }
         }
-        rule.onNodeWithContentDescription("Next widget, 1 of 2").performClick()
+        rule.onNodeWithTag(STACK_PILL_TAG).performClick()
         rule.waitForIdle()
         assertEquals("m2", active)
 
         // Wraps around back to m1.
-        rule.onNodeWithContentDescription("Next widget, 2 of 2").performClick()
+        rule.onNodeWithTag(STACK_PILL_TAG).performClick()
         rule.waitForIdle()
         assertEquals("m1", active)
     }
@@ -92,7 +93,7 @@ class WidgetStackTileTest {
                 )
             }
         }
-        rule.onNodeWithContentDescription("Next widget, 1 of 1").assertDoesNotExist()
+        rule.onNodeWithTag(STACK_PILL_TAG).assertDoesNotExist()
     }
 
     @Test fun ws18And19TalkBackCopyActionsOrderPoliteSwitchAndHiddenMemberNotVisited() {
@@ -113,7 +114,7 @@ class WidgetStackTileTest {
         // WS-18: exact copy "%1$s, widget stack, %2$d of %3$d"
         val node = rule.onNodeWithContentDescription("Weather, widget stack, 1 of 2").fetchSemanticsNode()
         val actions = node.config[SemanticsActions.CustomActions].map { it.label }
-        assertEquals(listOf("Next widget", "Previous widget", "Move to…", "Remove from home"), actions)
+        assertEquals(listOf("Permissions", "Next widget", "Previous widget", "Move to…", "Remove from home"), actions)
 
         // WS-19: hidden member ("Calendar") is not in the semantics tree.
         rule.onAllNodesWithText("Calendar").assertCountEquals(0)
@@ -125,7 +126,8 @@ class WidgetStackTileTest {
         assertEquals("m2", active)
         rule.onNodeWithContentDescription("Calendar, widget stack, 2 of 2").assertExists()
         // Recheck 21 slice 5: the switch announcement is spoken with announceForAccessibility (seen through the test hook).
-        assertEquals(listOf("Calendar, 2 of 2"), announced)
+        // Recheck 22 slice 8: TalkBack focus was not on the stack, so the switch speaks nothing extra.
+        assertEquals(emptyList<String>(), announced)
     }
 
     @OptIn(ExperimentalTestApi::class)
@@ -143,13 +145,14 @@ class WidgetStackTileTest {
                 )
             }
         }
-        val stackNode = rule.onNodeWithContentDescription("Weather, widget stack, 1 of 2")
+        // Recheck 22 slice 8: the member carries the stack description; Left/Right switch only on the container.
+        val stackNode = rule.onNodeWithTag(STACK_CONTAINER_TAG, useUnmergedTree = true)
         stackNode.requestFocus()
         stackNode.assertIsFocused()
         stackNode.performKeyInput { pressKey(Key.DirectionRight) }
         rule.waitForIdle()
         assertEquals("m2", active)
-        rule.onNodeWithContentDescription("Calendar, widget stack, 2 of 2").assertIsFocused()
+        stackNode.assertIsFocused()
     }
 
     private fun placeholderStackFor(activeId: String, ids: List<String> = listOf("m1", "m2")): WidgetStackUi.StackTile {
@@ -189,14 +192,14 @@ class WidgetStackTileTest {
         inner.assertIsFocused()
 
         // Tap the pill to switch member while focus is inside the active member -> focus parks on stack container!
-        rule.onNodeWithContentDescription("Next widget, 1 of 2").performClick()
+        rule.onNodeWithTag(STACK_PILL_TAG).performClick()
         rule.waitForIdle()
         assertEquals("m2", active)
         // Recheck 21 slice 5: focus is parked on the stack container; the member node now carries the stack description.
         rule.onNode(hasContentDescription("Calendar, widget stack, 2 of 2", substring = true)).assertIsNotFocused()
         assertEquals(1, rule.onAllNodes(isFocused()).fetchSemanticsNodes().size)
-        // Grace #553 B1: the container is labelled "Widget stack, n of m".
-        rule.onNode(isFocused()).assert(hasContentDescription("Widget stack, 2 of 2"))
+        // Recheck 22 slice 8: the container is a keyboard Tab stop but hidden from TalkBack, found by its test tag.
+        rule.onNode(isFocused(), useUnmergedTree = true).assert(SemanticsMatcher.expectValue(SemanticsProperties.TestTag, STACK_CONTAINER_TAG))
         rule.onNode(isFocused()).assert(hasContentDescription("Neighbour").not())
     }
 
@@ -242,7 +245,7 @@ class WidgetStackTileTest {
         }
         rule.waitForIdle()
         rule.mainClock.autoAdvance = false
-        rule.onNodeWithContentDescription("Next widget, 1 of 2").performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithTag(STACK_PILL_TAG).performSemanticsAction(SemanticsActions.OnClick)
         androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
         rule.mainClock.advanceTimeByFrame()
         rule.mainClock.advanceTimeBy(50L)
@@ -290,7 +293,7 @@ class WidgetStackTileTest {
         }
         rule.waitForIdle()
         rule.mainClock.autoAdvance = false
-        rule.onNodeWithContentDescription("Next widget, 1 of 2").performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithTag(STACK_PILL_TAG).performSemanticsAction(SemanticsActions.OnClick)
         androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
         rule.mainClock.advanceTimeByFrame()
         rule.mainClock.advanceTimeBy(50L)
@@ -341,6 +344,8 @@ class WidgetStackTileTest {
 
     // ---- Grace #554 N3 (W1/W2): the stackCoords bounds fallback, used when there is no HomeTab holder ----
 
+    private fun a11yFocusedNoTab() = a11yNodesNoTab().first?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
+
     private fun a11yNodesNoTab(): Pair<android.view.accessibility.AccessibilityNodeProvider?, List<Pair<Int, android.view.accessibility.AccessibilityNodeInfo>>> {
         val root = rule.onAllNodes(isRoot()).onFirst().fetchSemanticsNode().root as android.view.View
         val p = root.accessibilityNodeProvider
@@ -388,10 +393,16 @@ class WidgetStackTileTest {
         val active = mutableStateOf("m1")
         fallbackSetup(active, mutableStateOf(false))
         focusA11y("Weather, widget stack, 1 of 2")
-        rule.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true).performClick()
+        rule.onNodeWithTag(STACK_PILL_TAG, useUnmergedTree = true).performClick()
         rule.waitForIdle()
         assertEquals("m2", active.value)
-        assertTrue("focus parked on the stack: " + focusedLabels(), focusedLabels().any { "widget stack" in it })
+        // Recheck 22 slice 8 (Pragma): TalkBack focus moves to the incoming member's own node; the container is not a
+        // TalkBack stop, and keyboard focus is not pulled onto the stack when nothing had keyboard focus.
+        rule.mainClock.advanceTimeBy(600)
+        rule.waitForIdle()
+        val f = a11yFocusedNoTab()
+        assertEquals("Calendar, widget stack, 2 of 2", f?.let(::a11yLabel))
+        assertTrue("no keyboard focus pulled in: " + focusedLabels(), rule.onAllNodes(isFocused(), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
     }
 
     @Test fun fallbackBoundsSeeTalkBackFocusOutsideTheStackSoAPillTapLeavesFocusAlone() {
@@ -400,7 +411,7 @@ class WidgetStackTileTest {
         rule.onNodeWithContentDescription("Outside target").requestFocus()
         rule.waitForIdle()
         focusA11y("Outside target")
-        rule.onNodeWithContentDescription("Next widget, 1 of 2", useUnmergedTree = true).performClick()
+        rule.onNodeWithTag(STACK_PILL_TAG, useUnmergedTree = true).performClick()
         rule.waitForIdle()
         assertEquals("m2", active.value)
         assertEquals("focus stayed outside: " + focusedLabels(), listOf("Outside target"), focusedLabels())

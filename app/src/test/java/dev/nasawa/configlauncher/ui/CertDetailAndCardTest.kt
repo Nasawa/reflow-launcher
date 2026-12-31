@@ -179,7 +179,13 @@ class CertDetailAndCardTest {
         rule.onNodeWithContentDescription("Review new certificate for https://ha.example.com:8123").assertExists()
 
         // §8.5 pinned block: fingerprint with TalkBack in pairs, Copy button, and Forget certificate button + TalkBack.
-        rule.onNodeWithContentDescription("SHA-256: ${CertFingerprint.spoken(fp1)!!}").assertExists()
+        // Recheck 22 slice 8 (row 462): a still-pinned changed certificate labels the pinned block "Previously trusted SHA-256".
+        rule.onNodeWithContentDescription("SHA-256: ${CertFingerprint.spoken(fp1)!!}").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Previously trusted SHA-256: ${CertFingerprint.spoken(fp1)!!}").assertExists()
+        rule.onNodeWithText("Previously trusted SHA-256").assertExists()
+        val waitTop = rule.onNodeWithText("Paused: certificate changed").fetchSemanticsNode().boundsInRoot.top
+        val pinTop = rule.onNodeWithText("Previously trusted SHA-256").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("the waiting row comes before the pinned block", waitTop < pinTop)
         rule.onNodeWithText("Copy fingerprint").performClick()
         assertEquals(listOf(CertFingerprint.display(fp1)!!), copied)
         rule.onNodeWithContentDescription("Forget certificate for https://ha.example.com:8123. Can't be undone.").assertExists()

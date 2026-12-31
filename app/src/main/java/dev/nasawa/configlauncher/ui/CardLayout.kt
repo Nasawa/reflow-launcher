@@ -1,4 +1,6 @@
 package dev.nasawa.configlauncher.ui
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -36,6 +38,14 @@ internal val LocalDroppedRowsReport = compositionLocalOf<((String, Int) -> Unit)
 /** Paths of nodes the layout had no room for. Written from layout, read by the card's TalkBack text. */
 /** Path -> 0 when the node is shown, else the leaf rows and items it hides (a leaf hides 1). */
 internal val LocalDropped = compositionLocalOf<SnapshotStateMap<String, Int>?> { null }
+
+/**
+ * Recheck 22 slice 8 (row 461): the grid's cell pitch as it is now, and the cell height it would have with no temporary
+ * banner (needs-OK, conflict or issue) above the pager. Null when no banner squeezes the grid. A card uses it to report
+ * the rows it would leave out at its resting size.
+ */
+internal data class RestingCells(val cellW: Float, val cellH: Float, val restingCellH: Float)
+internal val LocalRestingCells = compositionLocalOf<RestingCells?> { null }
 
 /**
  * A flow container: `column` (top to bottom) or `row` (start to end, weights). It never overlaps and never scales text
@@ -153,8 +163,10 @@ private fun report(ms: List<Measurable>, info: List<CardChild>, visible: List<In
     for (i in ms.indices) {
         val path = info[i].path.ifEmpty { continue }
         now += path
-        val drop = if (i !in visible) info[i].leaves else 0
-        if (dropped[path] != drop) dropped[path] = drop
+        // Recheck 22 slice 8 (Grace #566 row 460): a dropped path stays in the map even when it hides 0 leaves (an empty
+        // list or container), so "dropped" is decided by the path being present, not by its count.
+        if (i !in visible) { val drop = info[i].leaves; if (dropped[path] != drop) dropped[path] = drop }
+        else dropped.remove(path)
     }
     // Recheck 21 slice 4: a path this container reported before but no longer holds (removed content) is cleared, so it
     // doesn't keep the dropped-rows note. Only this container's own paths, so nested or sibling containers keep theirs.
@@ -166,3 +178,10 @@ private fun report(ms: List<Measurable>, info: List<CardChild>, visible: List<In
     reported.clear()
     reported += now
 }
+
+/** Recheck 22 slice 8 (row 461): shared between the home screen and its page grids (see [RestingCells]). */
+internal class RestingCellsHolder {
+    var bannerSlotPx by androidx.compose.runtime.mutableIntStateOf(0)
+    var cells by androidx.compose.runtime.mutableStateOf<RestingCells?>(null)
+}
+internal val LocalRestingCellsHolder = compositionLocalOf<RestingCellsHolder?> { null }

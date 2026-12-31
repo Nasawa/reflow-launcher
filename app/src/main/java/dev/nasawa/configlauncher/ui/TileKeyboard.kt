@@ -183,6 +183,9 @@ internal class HomeTab {
         val was = bannerHasFocus()
         if (review) reviewFocused = focused else dismissFocused = focused
         if (focused) { lost = null; lostHeld = null; lastHeld = HeldFocus(banner = true) }
+        // Grace #567 B1b: a banner button has no rotation key, so forget the saved stop; the restore then falls back to
+        // the first grid item instead of returning to the stop focused before the banner.
+        if (focused) clearSavedKeyboardStop()
         else if (was && nothingFocused()) { lost = LostFocus(null, downs); lostHeld = HeldFocus(banner = true); lostHeldAt = downs }
         else if (was) focusMaybeLost()
     }
@@ -235,6 +238,7 @@ internal class HomeTab {
     }
     internal fun innerRequesterCount(): Int = innerReqs.size
     fun noteInnerFocus(cardKey: String, id: String, req: FocusRequester, focused: Boolean) {
+        if (focused) reportKeyboardFocus(cardKey)
         if (focused) {
             focusedInner = InnerFocus(cardKey, id, req)
             lastHeld = HeldFocus(stop = req, ownerKey = cardKey)
@@ -320,8 +324,16 @@ internal class HomeTab {
     private var othersAtPress = 0
     /** A finger went down somewhere on the home screen (counted after the banner's own button has seen it, see [countTouches]). */
     fun touchStarted() { downs++; pointersDown++; touchesSinceTouchMode++; UserInput.pulse("touch") }
+
+    /** Recheck 22 slice 9 (Grace #567 B2): finger-downs so far, so a pending rotation restore can see a new touch. */
+    fun touchCount(): Int = downs
     /** A key reached the home screen's content (its root's onPreviewKeyEvent). */
-    fun keyStarted() { UserInput.pulse("key") }
+    fun keyStarted() { keysSeen++; UserInput.pulse("key") }
+
+    private var keysSeen = 0
+
+    /** Grace #567 B4: key presses seen by the home screen so far, so a pending rotation restore can see a new key. */
+    fun keyCount(): Int = keysSeen
     /** No finger is pressed any more: the count is 0 whatever ups were missed. */
     fun touchesAllUp() { if (pointersDown != 0) { pointersDown = 0; if (nothingFocused()) { lost = null; lostHeld = null } } }
     /** #504: a finger lifted or its touch was cancelled. When the last one is up and nothing has focus, a lost focus is stale. */
@@ -337,6 +349,7 @@ internal class HomeTab {
     private var focusedView: android.view.View? = null
     private var focusedViewOwner: FocusRequester? = null
     fun noteViewFocus(v: android.view.View?, owner: FocusRequester?) {
+        if (v != null && owner != null) reportKeyboardFocus(keyOfRequester(owner))
         if (v != null) { focusedView = v; focusedViewOwner = owner; lost = null }
         else if (focusedView != null) {
             val was = focusedView; val own = focusedViewOwner
@@ -347,7 +360,57 @@ internal class HomeTab {
     private var keptView: android.view.View? = null
     private var keptOwner: FocusRequester? = null
 
+    /**
+     * Recheck 22 slice 9 (ux §1.5): told the stop key that has keyboard focus, or null when keyboard focus is gone because
+     * the window went into touch mode. A plain focus loss (the activity being recreated) is not reported, so the last key
+     * survives the rotation.
+     */
+    var keyboardFocusChanged: ((String?) -> Unit)? = null
+
+    /**
+     * Recheck 22 slice 9: a hardware key was pressed since the window last entered touch mode. Focus that arrives without
+     * a key (a dialog closing, the window starting outside touch mode) is not keyboard focus, so it is not remembered.
+     */
+    var keyboardUsed = false
+        private set
+    private var lastKeyboardKey: String? = null
+
+    fun noteKeyboardKey() {
+        keyboardUsed = true
+        lastKeyboardKey?.let { keyboardFocusChanged?.invoke(it) }
+    }
+
+    private fun keyOfRequester(r: FocusRequester): String? {
+        for (c in pages.values) for (k in c.keys) if (c.entry(k) === r) return k
+        dockKeys.firstOrNull { dockReqs[it] === r }?.let { return it }
+        if (r === pageLabel) return PAGE
+        if (r === top) return TOP
+        if (r === headLast) return MORE
+        return null
+    }
+
+    /** Grace #567 B1b: keyboard focus is on a stop with no rotation key (More options is keyed; banner and snackbar are not). */
+    private fun clearSavedKeyboardStop() {
+        if (rootView?.isInTouchMode == true) return
+        lastKeyboardKey = null
+        if (!keyboardUsed) return
+        keyboardFocusChanged?.invoke(UNKEYED)
+    }
+
+    private fun reportKeyboardFocus(key: String?) {
+        if (key == null) return
+        if (rootView?.isInTouchMode == true) return
+        lastKeyboardKey = key
+        if (!keyboardUsed) return
+        keyboardFocusChanged?.invoke(key)
+    }
+
+    /** Recheck 22 slice 9: the first grid stop of the current page, for when the remembered item is gone. */
+    fun firstGridStop(): String? = currentPage()?.let { pages[it]?.keys?.firstOrNull() }
+
     fun noteFocus(r: FocusRequester, focused: Boolean) {
+        if (focused && keyOfRequester(r) == null) clearSavedKeyboardStop()
+        if (focused) reportKeyboardFocus(keyOfRequester(r))
         if (focused) { lastHeld = HeldFocus(stop = r, ownerKey = ownerKeyOfStop(r), banner = false); lostHeld = null }
         if (focused) { focusedStops.remove(r); focusedStops.add(r); lost = null }
         else if (focusedStops.remove(r) && nothingFocused()) lost = LostFocus(r, downs)
@@ -399,6 +462,9 @@ internal class HomeTab {
     fun touchModeChanged(inTouch: Boolean) {
         UserInput.pulse("touchmode")
         if (inTouch) {
+            keyboardUsed = false
+            lastKeyboardKey = null
+            keyboardFocusChanged?.invoke(null)
             touchModeAt = downs
             touchModeHeld = focusedNow()
             touchesSinceTouchMode = 0
@@ -876,6 +942,7 @@ internal class HomeTab {
         claimInputs == UserInput.count && claimKey == key && (v === claimView || (claimId != android.view.View.NO_ID && v.id == claimId))
 
     private fun hostItselfFocused(key: String) {
+        reportKeyboardFocus(key)
         lastHeld = HeldFocus(view = hostViews[key], stop = entry(key), ownerKey = key)
         lostHeld = null
     }
@@ -950,6 +1017,12 @@ internal class HomeTab {
     /** [key] is a stop of a page that is on screen. */
     fun has(key: String): Boolean = pages.values.any { key in it.keys } || key in dockKeys
 
+    /**
+     * Recheck 22 slice 9 (Grace #567 B1): [has], plus the top-bar stops that rotation can restore: the first top-bar button
+     * (Apps, [TOP]) and the page label ([PAGE]) while it is a stop.
+     */
+    fun hasRotationStop(key: String): Boolean = has(key) || key == TOP || key == MORE || (key == PAGE && (labelStop || pageSlot))
+
     /** The page label, as a focus-return fallback ([PAGE]) and with its semantics id. */
     /** #512: the page label had focus and left composition because it moved (count chip came or went); give it back. */
     var pageLabelRefocus = false
@@ -989,7 +1062,7 @@ internal class HomeTab {
     }
 
     /** What [restoreFocus] asks for input focus for: a stop, or the page label. */
-    fun inputEntry(key: String): FocusRequester? = entry(key) ?: when (key) { PAGE -> pageLabel; TOP -> top; else -> null }
+    fun inputEntry(key: String): FocusRequester? = entry(key) ?: when (key) { PAGE -> pageLabel; TOP -> top; MORE -> headLast; else -> null }
 
     /** The stops around [key] on its page, nearest first: those after it, then those before it, going back. */
     fun neighbours(key: String): List<String> {
@@ -1022,6 +1095,10 @@ internal class HomeTab {
         const val DOTS = "dots"
         /** #455: the last fallback, the top bar's first button (`Apps`), for TalkBack when a page has no label and no dots. */
         const val TOP = "top"
+        /** Grace #567 B1b: the last top-bar button (More options, or Done in the edit bar). */
+        const val MORE = "more"
+        /** Grace #567 B1b: saved in place of a key when keyboard focus is on a stop that has none. */
+        const val UNKEYED = "unkeyed"
         /** #449: prefix of a dock item's focus-return key. */
         const val DOCK = "d:"
     }

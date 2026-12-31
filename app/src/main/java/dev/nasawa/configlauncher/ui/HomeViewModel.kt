@@ -21,6 +21,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private val graph = app as ConfigLauncherApp
     val apps = graph.apps
     val store = graph.store
+
+    /**
+     * Recheck 22 slice 9 (Grace #567 N5): the keyboard stop and touch-mode flag kept across a rotation or recreate.
+     * Held here, not in rememberSaveable, so they survive a configuration change but not process death or a cold start.
+     */
+    var rotationFocusKey: String = ""
+    var rotationTouchMode: Boolean = false
     /** #367: the `secrets.import.json` prompt. */
     val secretImport = graph.secretImport
     val httpSecretPrompts = graph.httpSecretPrompts
