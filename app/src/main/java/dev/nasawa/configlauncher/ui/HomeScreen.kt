@@ -445,7 +445,11 @@ fun HomeScreen(vm: HomeViewModel) {
         val am = ctx.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager
         // Recheck 21 slice 2: input focus (and so the focus outline) comes back only for TalkBack touch exploration or a keyboard,
         // not for any other accessibility service that happens to be on.
-        homeTab.restoreFocus(fr, accessibility = am.isEnabled, inputFocus = am.isTouchExplorationEnabled || inputMode.inputMode == androidx.compose.ui.input.InputMode.Keyboard)
+        // Recheck 23 group 6 (Claw 451): after a keyboard was used earlier in this run, focus still goes back to the
+        // approved card after a touch on Allow, even though the window is in touch mode. The outline itself follows the
+        // current input mode (see CardTile), so touch mode shows none.
+        homeTab.restoreFocus(fr, accessibility = am.isEnabled, inputFocus = am.isTouchExplorationEnabled || inputMode.inputMode == androidx.compose.ui.input.InputMode.Keyboard ||
+            (homeTab.keyboardEverUsed && fr.key.startsWith("l:")))
     }
     // #517: focus taken off a widget that a layout write removed goes on by the usual rules (next stop, previous, page label, top).
     homeTab.leavingFocusReturn = { fr -> scope.launch { restoreFocusTo(fr) } }

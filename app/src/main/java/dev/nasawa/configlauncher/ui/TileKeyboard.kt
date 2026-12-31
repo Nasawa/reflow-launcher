@@ -405,8 +405,13 @@ internal class HomeTab {
         private set
     private var lastKeyboardKey: String? = null
 
+    /** Recheck 23 group 6 (Claw 451): a hardware key was used at some point in this run, even if touch mode came later. */
+    var keyboardEverUsed = false
+        private set
+
     fun noteKeyboardKey() {
         keyboardUsed = true
+        keyboardEverUsed = true
         lastKeyboardKey?.let { keyboardFocusChanged?.invoke(it) }
     }
 
