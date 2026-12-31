@@ -526,6 +526,8 @@ internal fun WidgetStackCell(
             .tabStop(stops, stackKey)
             .stopId(tab, stackKey)
             .focusable(enabled = !arrowPassThrough)
+            // Recheck 23 group 7 (Claw A): the container is a keyboard stop, so it shows the focus ring while it has focus.
+            .then(if (containerFocused) Modifier.focusRing() else Modifier)
             .testTag(STACK_CONTAINER_TAG)
             .semantics {
                 isTraversalGroup = true
