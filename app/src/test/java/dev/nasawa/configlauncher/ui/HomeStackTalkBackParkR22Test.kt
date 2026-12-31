@@ -327,6 +327,7 @@ class HomeStackTalkBackParkR22Test {
         val moved = setA11yFocus { it == "Folder" || it.startsWith("Folder") }
         settleFrames()
         assertEquals("TalkBack focus stays on the folder the user moved to (" + moved + ")", "Folder", a11yLabelNow())
+        assertEquals("no fallback announcement once the user moved TalkBack focus away: " + announced, emptyList<String>(), announced)
         assertFalse("fallback did not put accessibility focus on the member host", hosts().any { it.isAccessibilityFocused })
     }
 
@@ -362,6 +363,7 @@ class HomeStackTalkBackParkR22Test {
         val moved = setA11yFocus { it.startsWith("Other Card") }
         settleFrames()
         assertEquals("TalkBack focus stays on the other stack's member (" + moved + ")", moved, a11yLabelNow())
+        assertEquals("no fallback announcement once TalkBack focus moved to another stack: " + announced, emptyList<String>(), announced)
         assertFalse("the first stack's member did not take accessibility focus back", hosts().any { it.isAccessibilityFocused })
     }
 }

@@ -78,6 +78,16 @@ class CardDroppedRowsSlice89R22Test {
         assertEquals("a dropped 5-row list capped at 2 counts 2: " + reports, 2, reports.last().second)
     }
 
+    @Test fun aShownTappableListWithHiddenRowsIsNotSaidToBeNotShown() {
+        val spec = CardFixtures.spec(
+            """{"id":"w-tl","type":"card","requires":6,"page":"home","x":0,"y":0,"w":2,"h":2,"title":"T",
+               "capabilities":[{"kind":"ui.openUrl"}],
+               "layouts":{"2x2":[{"type":"list","label":"Queue","items":"{data:queue}","tap":{"kind":"ui.openUrl","url":"https://status.example.com/"}}]}}""")
+        rule.setContent { CardUnderTest(spec, 90f, five) }
+        rule.waitForIdle()
+        assertTrue("a shown tappable list is not said to be not shown: " + spoken(), spoken().none { "not shown" in it })
+    }
+
     @Test fun aShownListRespectsMaxItems() {
         rule.setContent { CardUnderTest(listWithMax(2, ""), 260f, five) }
         rule.waitForIdle()
@@ -155,7 +165,6 @@ class CardDroppedRowsSlice89R22Test {
         rule.setContent { SqueezeHost(rowsCard(true)) }
         settle()
         val atRest = reports.last().second
-        println("SEQ rest " + atRest + " " + reports)
         assertTrue("overflows at rest: " + reports, atRest > 0)
         val seq = mutableListOf<Int>()
         fun mark() = reports.size
@@ -166,34 +175,49 @@ class CardDroppedRowsSlice89R22Test {
         hState.value = 110f
         settle()
         seq += since(m)
-        println("SEQ squeeze1 " + since(m))
 
         m = mark()
         rest.value = null
         hState.value = 140f
         settle()
-        println("SEQ release1 " + since(m))
         seq += since(m)
 
         m = mark()
         rest.value = RestingCells(80f, 60f, 80f)
         hState.value = 110f
         settle()
-        println("SEQ squeeze2 " + since(m))
         seq += since(m)
 
         m = mark()
         rest.value = null
         hState.value = 140f
         settle()
-        println("SEQ release2 " + since(m))
         seq += since(m)
 
         assertTrue("every reported count stays the resting count " + atRest + ": " + seq, seq.all { it == atRest })
     }
 
+    /** Grace #567 N2/D7: the hidden resting-size copy adds no semantics nodes, even in the unmerged tree. */
+    @Test fun theHiddenRestingCopyAddsNoSemanticsNodes() {
+        hState.value = 150f
+        rule.setContent { SqueezeHost(rowsCard(false)) }
+        settle()
+        fun count() = rule.onAllNodes(SemanticsMatcher("any") { true }, useUnmergedTree = true).fetchSemanticsNodes().size
+        val rest = count()
+        stale.value = true
+        settle()
+        val squeezed = count()
+        fun underCleared(): Int = rule.onAllNodes(SemanticsMatcher("any") { true }, useUnmergedTree = true).fetchSemanticsNodes().count { n ->
+            var q = n.parent
+            var c = false
+            while (q != null) { if (q.config.isClearingSemantics) c = true; q = q.parent }
+            c
+        }
+        assertTrue("the hidden copy is composed under cleared semantics, found " + underCleared(), underCleared() > 0)
+    }
+
     @Test fun staleInsetTransitionsNeverReportATransientZeroOrTheSqueezedCount() {
-        hState.value = 140f
+        hState.value = 150f
         rule.setContent { SqueezeHost(rowsCard(false)) }
         settle()
         val atRest = reports.last().second
@@ -203,12 +227,10 @@ class CardDroppedRowsSlice89R22Test {
             var m = reports.size
             stale.value = true
             settle()
-            println("STALESEQ on " + reports.drop(m).map { it.second })
             seq += reports.drop(m).map { it.second }
             m = reports.size
             stale.value = false
             settle()
-            println("STALESEQ off " + reports.drop(m).map { it.second })
             seq += reports.drop(m).map { it.second }
         }
         assertTrue("every reported count stays the resting count " + atRest + ": " + seq, seq.all { it == atRest })

@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
 class HomeRotationFocusRestoreR22Test {
     private val compose = createAndroidComposeRule<dev.nasawa.configlauncher.MainActivity>()
     private val seed = HomeScreenSeed.rule(
-        extraPages = 1,
+                extraPages = 1,
         pageItems = listOf(
             HomeScreenSeed.app("a-b", "AppB", 0, 0, HomeScreenSeed.ABSENT),
             HomeScreenSeed.app("a-a", "AppA", 1, 0, HomeScreenSeed.ABSENT),
@@ -106,7 +106,7 @@ class HomeRotationFocusRestoreR22Test {
         kotlinx.coroutines.runBlocking { app.store.engine.poll(force = true) }
         recreate()
         assertTrue("AppA is gone", compose.onAllNodes(hasText("AppA")).fetchSemanticsNodes().isEmpty())
-        assertTrue("focus falls back to a real stop, not " + focused(), focused().none { "AppA" in it })
+        assertTrue("focus falls back to the first grid stop, AppB, not " + focused(), focused() == listOf("AppB"))
         assertTrue("at most one focused stop, not " + focused(), focused().size <= 1)
     }
 
@@ -138,13 +138,11 @@ class HomeRotationFocusRestoreR22Test {
         compose.activityRule.scenario.recreate()
         repeat(5) { compose.mainClock.advanceTimeByFrame(); org.robolectric.shadows.ShadowLooper.idleMainLooper() }
         compose.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(5f, 700f)) }
-        println("B2 after click touch=" + (compose.onRoot().fetchSemanticsNode().root as android.view.View).isInTouchMode)
         compose.runOnUiThread { windowTouchMode(compose.onRoot().fetchSemanticsNode().root as android.view.View, true) }
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
         repeat(GONE_WAIT_FRAMES + FOCUS_RESTORE_FRAMES + 4) { compose.waitForIdle() }
         val touch = (compose.onRoot().fetchSemanticsNode().root as android.view.View).isInTouchMode
-        println("B2 focused " + focused() + " touch=" + touch)
         assertTrue("the touch is not overridden by keyboard mode", touch)
     }
 }
