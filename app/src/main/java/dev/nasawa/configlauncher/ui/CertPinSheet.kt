@@ -85,7 +85,14 @@ fun CertPinSheet(
     val dontTrustFocus = rememberSafeInitialFocus()
     // Recheck 23 group 1 (Claw 431): while a key held before this sheet opened is still down, every key is ignored.
     val certGate = rememberPreHeldKeyGate(dontTrustFocus)
-    ModalBottomSheet(onDismissRequest = onDontTrust, sheetState = sheet, modifier = Modifier.semantics { paneTitle = pane }) {
+    ModalBottomSheet(
+        onDismissRequest = onDontTrust, sheetState = sheet, modifier = Modifier.semantics { paneTitle = pane },
+        // Recheck 23 group 2 (Claw 457): TalkBack landed on the sheet's Drag handle first. The handle stays visible and
+        // draggable, but is hidden from accessibility, so the first TalkBack stop is Don't trust.
+        dragHandle = {
+            Box(Modifier.clearAndSetSemantics { }) { androidx.compose.material3.BottomSheetDefaults.DragHandle() }
+        },
+    ) {
         Column(
             Modifier
                 // Recheck 22 slice 5: a key held before this sheet opened is ignored even if it reaches the sheet's views
