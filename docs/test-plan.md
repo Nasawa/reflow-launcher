@@ -601,6 +601,8 @@ Design: [design/widget-stacks.md](design/widget-stacks.md) §9–§10. UX: [ux.m
 
 **Recheck 21:** the device recheck ran on `main` `ebad89a`: 36 pass, 11 partial, 1 fail. Its findings were fixed in #549–#554 (default focus on the certificate sheets and the `Forget certificate` dialog, focus after `Allow`, stack card size, the dropped-rows note, stack keyboard and TalkBack, and polish). A device re-check of those fixes is pending.
 
+**Recheck 22:** the recheck 22 code is complete (#558–#564, #566 and #567): focus after `Allow`, certificate waits after `Forget approval`, stack pill and TalkBack focus, held keys on certificate prompts, the stack position readout (one spoken position per event), dropped-rows counts and the temporary squeeze, and keyboard focus restore after rotation. A device re-check is pending.
+
 | ID | Step | Check | Expected |
 |---|---|---|---|
 | WS-1 | S1 | Load a valid mixed stack (`appWidget` + `card`) | Shown; cells reserved; no warnings |
@@ -620,7 +622,7 @@ Design: [design/widget-stacks.md](design/widget-stacks.md) §9–§10. UX: [ux.m
 | WS-15 | S3 | Placeholder member (needs setup or consent) | Normal placeholder inside the stack; not auto-skipped |
 | WS-16 | S4 | Tap the pill repeatedly | Next member each tap, wraps; 150 ms crossfade; instant with reduced motion |
 | WS-17 | S4 | Pill size and placement at `h == 1` and `h >= 2`, font scale 2.0 | ux.md §18.1 sizes; inside the cells; readable over light and dark |
-| WS-18 | S4 | TalkBack on the stack | `%1$s, widget stack, %2$d of %3$d`; `Next widget`, `Previous widget` before `Move to…`; polite `%1$s, %2$d of %3$d` on switch |
+| WS-18 | S4 | TalkBack on the stack | `%1$s, widget stack, %2$d of %3$d`, spoken by the active member only (the container and the pill are not TalkBack stops); `Next widget`, `Previous widget` before `Move to…`; after a switch, TalkBack focus on the incoming member, whose focus speech is the announcement, or one announcement with the same string if it can't take focus, never both (#567) |
 | WS-19 | S4 | TalkBack swipe through the page | Hidden members never visited |
 | WS-20 | S4 | Keyboard Tab through the page | Hidden members never focused; Left/Right on the container switches and keeps focus on the stack |
 | WS-21 | S4 | Left/Right inside a bound widget's controls | Widget handles it; the sheet fallback switches |
