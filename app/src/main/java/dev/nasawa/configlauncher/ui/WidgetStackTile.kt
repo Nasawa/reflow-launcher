@@ -182,9 +182,6 @@ internal fun WidgetStackCell(
         androidx.compose.runtime.withFrameNanos { }
         arrowLeftMember = null
     }
-    /** Recheck 23 group 4: an arrow key is down while focus is inside the hosted member's controls. */
-    var arrowPassThrough by remember(stack.id) { mutableStateOf(false) }
-    val arrowKeys = setOf(Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown)
     var containerFocused by remember(stack.id) { mutableStateOf(false) }
     var hasFocus by remember(stack.id) { mutableStateOf(false) }
     var parkPending by remember(stack.id) { mutableStateOf(false) }
@@ -486,15 +483,6 @@ internal fun WidgetStackCell(
             }
             // Recheck 22 slice 3 (b): note an arrow key pressed while focus is inside the hosted member's own controls.
             .onPreviewKeyEvent { ev ->
-                // Recheck 23 group 4 (Claw 458/459): while an arrow is pressed inside the hosted member's controls, the
-                // container is not focusable, so the widget's own directional search skips it and leaves the member by the
-                // widget's geometry and layout direction, as for the same widget outside a stack.
-                if (ev.type == KeyEventType.KeyDown && ev.key in arrowKeys) {
-                    val f = memberHost?.findFocus()
-                    arrowPassThrough = f != null && f !== memberHost && insideView(memberHost, f)
-                } else if (ev.type == KeyEventType.KeyUp && ev.key in arrowKeys) {
-                    arrowPassThrough = false
-                }
                 if (ev.type == KeyEventType.KeyDown) {
                     val dir = when (ev.key) {
                         Key.DirectionLeft -> FocusDirection.Left
@@ -525,7 +513,7 @@ internal fun WidgetStackCell(
             }
             .tabStop(stops, stackKey)
             .stopId(tab, stackKey)
-            .focusable(enabled = !arrowPassThrough)
+            .focusable()
             // Recheck 23 group 7 (Claw A): the container is a keyboard stop, so it shows the focus ring while it has focus.
             .then(if (containerFocused) Modifier.focusRing() else Modifier)
             .testTag(STACK_CONTAINER_TAG)
