@@ -323,7 +323,11 @@ internal class HomeTab {
     /** #504: fingers that were already down when the banner button's own finger went down. */
     private var othersAtPress = 0
     /** A finger went down somewhere on the home screen (counted after the banner's own button has seen it, see [countTouches]). */
-    fun touchStarted() { downs++; pointersDown++; touchesSinceTouchMode++; UserInput.pulse("touch") }
+    fun touchStarted() {
+        downs++; pointersDown++; touchesSinceTouchMode++; UserInput.pulse("touch")
+        // Recheck 23 group 8 (Claw 441/486): a touch forgets the remembered rotation stop.
+        keyboardFocusChanged?.invoke(null)
+    }
 
     /** Recheck 22 slice 9 (Grace #567 B2): finger-downs so far, so a pending rotation restore can see a new touch. */
     fun touchCount(): Int = downs
@@ -411,6 +415,9 @@ internal class HomeTab {
 
     fun noteKeyboardKey() {
         keyboardUsed = true
+        // Recheck 23 group 8 (Claw 441/486): the very first Tab leaves touch mode and moves focus before this runs, and
+        // that focus was not recorded while the window was still in touch mode. Record the stop focused now.
+        if (lastKeyboardKey == null) focusedStops.lastOrNull()?.let { r -> keyOfRequester(r)?.let { lastKeyboardKey = it } }
         keyboardEverUsed = true
         lastKeyboardKey?.let { keyboardFocusChanged?.invoke(it) }
     }
@@ -434,7 +441,9 @@ internal class HomeTab {
 
     private fun reportKeyboardFocus(key: String?) {
         if (key == null) return
-        if (rootView?.isInTouchMode == true) return
+        // Recheck 23 group 8: the first key can focus a stop while the window still reports touch mode; remember it, and
+        // noteKeyboardKey reports it once the key is counted.
+        if (rootView?.isInTouchMode == true) { lastKeyboardKey = key; return }
         lastKeyboardKey = key
         if (!keyboardUsed) return
         keyboardFocusChanged?.invoke(key)
@@ -499,7 +508,8 @@ internal class HomeTab {
         if (inTouch) {
             keyboardUsed = false
             lastKeyboardKey = null
-            keyboardFocusChanged?.invoke(null)
+            // Recheck 23 group 8 (Claw 441/486): a rotation can put the new window in touch mode without any touch, which
+            // forgot the remembered stop after the first restore. Only a touch or a new key press forgets it.
             touchModeAt = downs
             touchModeHeld = focusedNow()
             touchesSinceTouchMode = 0

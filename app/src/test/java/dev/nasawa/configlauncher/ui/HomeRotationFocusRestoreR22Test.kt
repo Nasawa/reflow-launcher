@@ -216,4 +216,22 @@ class HomeRotationFocusRestoreR22Test {
         assertTrue("touch mode is not overridden by keyboard mode", touchModeNow())
         assertTrue("the fallback does not move focus to AppB, focus is " + focused(), focused() != listOf("AppB"))
     }
+
+    /** 441/486: rotating back after the first rotation keeps keyboard focus on the same stop. */
+    @Test fun twoRecreatesInARowKeepKeyboardFocusOnTheSameAppIcon() {
+        tabUntil("AppA")
+        recreate()
+        assertTrue("first recreate restores AppA, not " + focused(), focused().any { "AppA" in it })
+        recreate()
+        assertTrue("second recreate restores AppA, not " + focused(), focused().any { "AppA" in it })
+    }
+
+    /** 486: Apps reached by the very first Tab is restored after a recreate. */
+    @Test fun recreateRestoresTheStopReachedByTheVeryFirstTab() {
+        compose.onRoot().performKeyInput { pressKey(Key.Tab) }
+        compose.waitForIdle()
+        val first = focused()
+        recreate()
+        assertEquals("the stop reached by the very first Tab is restored, was " + first, first, focused())
+    }
 }
