@@ -36,5 +36,6 @@ internal class HeldEnterGuard {
 /** Apply to a long-press sheet's content: see [HeldEnterGuard]. */
 internal fun Modifier.ignoreHeldEnter(): Modifier = composed {
     val guard = remember { HeldEnterGuard() }
-    onPreviewKeyEvent(guard::consume)
+    // Recheck 23 group 1: a release delivered to a sheet window is recorded, so it is not taken for a key still held.
+    onPreviewKeyEvent { e -> KeysDown.record(e.nativeKeyEvent); guard.consume(e) }
 }

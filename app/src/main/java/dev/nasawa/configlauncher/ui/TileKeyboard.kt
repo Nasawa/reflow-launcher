@@ -327,6 +327,36 @@ internal class HomeTab {
 
     /** Recheck 22 slice 9 (Grace #567 B2): finger-downs so far, so a pending rotation restore can see a new touch. */
     fun touchCount(): Int = downs
+    /**
+     * Recheck 23 group 1 (Claw G): holding Enter on home with nothing focused opened the app drawer (the press left touch
+     * mode and activated the focused top-bar Apps), and held longer it could launch the first app in the drawer.
+     * With no keyboard focus on home, the first key down only leaves touch mode and puts focus on the first grid item of
+     * the current page. That press and its repeats and up are consumed, so nothing is activated.
+     */
+    private var revealPress: Pair<Int, Long>? = null
+    fun revealFocusOnFirstKey(e: android.view.KeyEvent): Boolean {
+        val press = revealPress
+        if (press != null && press.first == e.keyCode && press.second == e.downTime) {
+            if (e.action == android.view.KeyEvent.ACTION_UP) revealPress = null
+            return true
+        }
+        if (e.action != android.view.KeyEvent.ACTION_DOWN || e.repeatCount != 0) return false
+        // Only keys that act (Enter, numpad Enter, centre, Space): Tab and arrows only move focus.
+        if (!HeldActivationKeys.isActivation(e.keyCode)) return false
+        if (!noKeyboardFocusOnHome()) return false
+        val first = firstGridStop() ?: return false
+        val target = inputEntry(first) ?: return false
+        revealPress = e.keyCode to e.downTime
+        toKeyboardMode?.invoke()
+        if (!runCatching { target.requestFocus() }.getOrDefault(false)) {
+            // Leaving touch mode is applied after this event: ask again on the next frame.
+            rootView?.post { runCatching { target.requestFocus() } }
+        }
+        return true
+    }
+
+    private fun noKeyboardFocusOnHome(): Boolean = rootView?.isInTouchMode == true || !anythingFocused()
+
     /** A key reached the home screen's content (its root's onPreviewKeyEvent). */
     fun keyStarted() { keysSeen++; UserInput.pulse("key") }
 

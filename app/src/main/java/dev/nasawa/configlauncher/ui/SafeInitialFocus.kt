@@ -17,6 +17,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalInputModeManager
 
@@ -106,7 +107,15 @@ fun rememberSafeInitialFocus(): SafeInitialFocusState = remember {
 @Composable
 internal fun SafeInitialFocusEffect(state: SafeInitialFocusState) {
     GuardPromptHeldKeys(state)
-    val touch = LocalInputModeManager.current.inputMode == InputMode.Touch
+    val inputModes = LocalInputModeManager.current
+    // Recheck 23 group 1 (Claw C): a prompt opened by a key must show its focus highlight right away. Its window can
+    // start in touch mode, where the safe button's wrapper holds focus without a highlight. When the last input on home
+    // was a key, put the prompt's window in keyboard mode so the button itself shows its focus state.
+    val openedByKey = androidx.compose.runtime.remember { UserInput.lastKind == "key" }
+    androidx.compose.runtime.LaunchedEffect(openedByKey) {
+        if (openedByKey) runCatching { inputModes.requestInputMode(InputMode.Keyboard) }
+    }
+    val touch = inputModes.inputMode == InputMode.Touch
     // Also re-run once a press held across leaving touch mode is released: the wrapper then leaves composition.
     val held = state.pressed != null
     LaunchedEffect(touch, held) {
@@ -145,6 +154,48 @@ internal fun SafeInitialFocusEffect(state: SafeInitialFocusState) {
  * event is delivered as a down with repeatCount 0. A press that starts after the prompt has a downTime at or after
  * composition, so it is not ignored. Nothing is remembered across windows, so a missed up cannot stick.
  */
+/**
+ * Recheck 23 group 1 (Claw 431): keys that are down right now, by key code, with the downTime of the press.
+ * Recorded from every window callback the app wraps (the activity, and each prompt, sheet or drawer window), so a
+ * surface that opens while a key is held knows it even before that hold's next event reaches the new window.
+ * A canceled up (FLAG_CANCELED, sent to the window that loses focus when another window opens) does not release the
+ * key: the hold continues into the new window. The activity clears the record when it stops, so a release that no
+ * wrapped window saw cannot stick.
+ */
+internal object KeysDown {
+    private val down = HashMap<Int, Long>()
+    fun record(e: android.view.KeyEvent) {
+        when (e.action) {
+            android.view.KeyEvent.ACTION_DOWN -> if (e.repeatCount == 0) down[e.keyCode] = e.downTime
+            android.view.KeyEvent.ACTION_UP ->
+                if (e.flags and android.view.KeyEvent.FLAG_CANCELED == 0) down.remove(e.keyCode)
+        }
+    }
+    fun clear() = down.clear()
+    /** Key codes whose press began before [composedAtUptime] and that are still down. */
+    fun heldSince(composedAtUptime: Long): Set<Int> =
+        down.filterValues { it in 1 until composedAtUptime }.keys.toSet()
+}
+
+/**
+ * Recheck 23 group 1 (Claw 431): while any key that was already down when this surface opened is still held, the surface
+ * ignores every key (Tab, arrows, Enter, ...) until that key is released. The held key's own events are ignored too.
+ * A fresh down (repeat 0) of a pre-held key stamped at or after the surface opened means its release was missed, so that
+ * hold is over and the press is a new one.
+ */
+internal class PreHeldKeyGate(private val composedAtUptime: Long) {
+    private val held = KeysDown.heldSince(composedAtUptime).toMutableSet()
+
+    fun consume(e: android.view.KeyEvent): Boolean {
+        val pre = e.downTime in 1 until composedAtUptime
+        if (pre && e.action == android.view.KeyEvent.ACTION_DOWN) held += e.keyCode
+        if (!pre && e.action == android.view.KeyEvent.ACTION_DOWN && e.repeatCount == 0 && !e.isLongPress) held -= e.keyCode
+        val blocking = held.isNotEmpty()
+        if (e.action == android.view.KeyEvent.ACTION_UP && e.flags and android.view.KeyEvent.FLAG_CANCELED == 0) held -= e.keyCode
+        return blocking || pre
+    }
+}
+
 internal object HeldActivationKeys {
     fun isActivation(keyCode: Int): Boolean =
         keyCode == android.view.KeyEvent.KEYCODE_ENTER || keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER ||
@@ -166,8 +217,11 @@ internal object HeldActivationKeys {
 internal fun trackHeldActivationKeys(window: android.view.Window, composedAtUptime: Long): () -> Unit {
     val original = window.callback ?: return {}
     val wrapper = object : android.view.Window.Callback by original {
+        private val gate = PreHeldKeyGate(composedAtUptime)
         override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-            if (HeldActivationKeys.beganBefore(composedAtUptime, event)) return true
+            val consumed = gate.consume(event) || HeldActivationKeys.beganBefore(composedAtUptime, event)
+            KeysDown.record(event)
+            if (consumed) return true
             return original.dispatchKeyEvent(event)
         }
         override fun onProvideKeyboardShortcuts(data: MutableList<android.view.KeyboardShortcutGroup>?, menu: android.view.Menu?, deviceId: Int) {
@@ -201,4 +255,47 @@ internal fun GuardPromptHeldKeys(state: SafeInitialFocusState) {
         val restore = if (dialog != null) trackHeldActivationKeys(dialog, state.composedAtUptime) else ({})
         onDispose { restore() }
     }
+}
+
+/** Recheck 23 group 1: a preview-key gate for a surface, sharing nothing with the window wrapper but the same rule. */
+@androidx.compose.runtime.Composable
+internal fun rememberPreHeldKeyGate(state: SafeInitialFocusState): PreHeldKeyGate =
+    androidx.compose.runtime.remember(state) { PreHeldKeyGate(state.composedAtUptime) }
+
+/**
+ * Recheck 23 group 1: the app drawer ignores every key while a key held before it opened is still down (Tab during a
+ * held Enter must not move focus, and the hold must not reach the search field, where Enter launches the first app).
+ * Also records keys released in the drawer window.
+ */
+@androidx.compose.runtime.Composable
+internal fun Modifier.guardPreHeldKeys(): Modifier {
+    val composedAt = androidx.compose.runtime.remember { android.os.SystemClock.uptimeMillis() }
+    val gate = androidx.compose.runtime.remember { PreHeldKeyGate(composedAt) }
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(view) {
+        var parent: Any? = view.parent
+        var dialog: android.view.Window? = null
+        while (parent != null && dialog == null) {
+            if (parent is androidx.compose.ui.window.DialogWindowProvider) dialog = parent.window
+            parent = (parent as? android.view.View)?.parent
+        }
+        val original = dialog?.callback
+        val wrapper = if (dialog != null && original != null) object : android.view.Window.Callback by original {
+            override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+                val consumed = gate.consume(event)
+                KeysDown.record(event)
+                if (consumed) return true
+                return original.dispatchKeyEvent(event)
+            }
+            override fun onProvideKeyboardShortcuts(data: MutableList<android.view.KeyboardShortcutGroup>?, menu: android.view.Menu?, deviceId: Int) {
+                original.onProvideKeyboardShortcuts(data, menu, deviceId)
+            }
+            override fun onPointerCaptureChanged(hasCapture: Boolean) {
+                original.onPointerCaptureChanged(hasCapture)
+            }
+        } else null
+        if (wrapper != null) dialog!!.callback = wrapper
+        onDispose { if (wrapper != null && dialog!!.callback === wrapper) dialog.callback = original }
+    }
+    return this.onPreviewKeyEvent { e -> gate.consume(e.nativeKeyEvent) }
 }

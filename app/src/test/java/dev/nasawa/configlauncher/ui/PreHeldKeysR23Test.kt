@@ -1,0 +1,213 @@
+package dev.nasawa.configlauncher.ui
+
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.isRoot
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.nasawa.configlauncher.fetch.CertPinPrompts
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * Recheck 23 group 1 (Claw 431): while a key that was already down when a prompt opened is still held, the prompt ignores
+ * every key, Tab included, until that key is released.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w360dp-h740dp-xhdpi")
+class PreHeldKeysR23Test {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private val fp1 = "A1B2C3D4".repeat(8)
+    private val fp2 = "11223344".repeat(8)
+    private val origin = "https://ha.example.com:8123"
+
+    private var trusted = 0
+    private var dontTrusted = 0
+    private var forgotten = 0
+    private var cancelled = 0
+    private var showPrompt by mutableStateOf(false)
+    /** Deliver the continuing hold to the prompt before Tab (a window that records keys, like MainActivity, needs no such event). */
+    private var deliverHold = true
+    private var mode = CertPinPrompts.Mode.FirstPin
+    private var forget = false
+
+    private fun viewOf(root: Any): View =
+        root.javaClass.methods.first { it.name == "getView" && it.parameterCount == 0 }.invoke(root) as View
+
+    private fun roots(): List<View> = rule.onAllNodes(isRoot()).fetchSemanticsNodes().map { viewOf(it.root!! as Any).rootView }
+
+    private fun findCompose(v: View): View? {
+        if (v.javaClass.simpleName == "AndroidComposeView") return v
+        if (v is ViewGroup) for (i in 0 until v.childCount) findCompose(v.getChildAt(i))?.let { return it }
+        return null
+    }
+
+    private fun promptWindow(): android.view.Window {
+        val cv = findCompose(roots().last())!!
+        var p: Any? = cv.parent
+        while (p != null) {
+            if (p is DialogWindowProvider) return p.window
+            p = (p as? View)?.parent
+        }
+        error("prompt is not in a dialog window")
+    }
+
+    private fun send(window: android.view.Window, keyCode: Int, action: Int, repeat: Int = 0, downTime: Long? = null) {
+        rule.runOnUiThread {
+            val now = android.os.SystemClock.uptimeMillis()
+            window.callback.dispatchKeyEvent(KeyEvent(downTime ?: now, now, action, keyCode, repeat))
+        }
+        rule.waitForIdle()
+    }
+
+    private fun focusedTexts(): List<String> =
+        rule.onAllNodes(isFocused()).fetchSemanticsNodes().map { it.config.getOrNull(SemanticsProperties.Text)?.joinToString().orEmpty() }
+
+    private fun startHome() {
+        KeysDown.clear()
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
+        rule.setContent {
+            Box(Modifier.fillMaxSize())
+            if (showPrompt) MaterialTheme {
+                if (forget) ForgetCertDialog(origin, onForget = { forgotten++ }, onCancel = { cancelled++ })
+                else {
+                    val p = CertPinPrompts.Prompt(origin, if (mode == CertPinPrompts.Mode.FirstPin) fp1 else fp2, mode,
+                        previousFingerprint = if (mode == CertPinPrompts.Mode.RePin) fp1 else null)
+                    CertPinSheet(p, onTrust = { trusted++ }, onDontTrust = { dontTrusted++ })
+                }
+            }
+        }
+        rule.waitForIdle()
+    }
+
+    private var heldDownTime = 0L
+
+    /** Enter goes down on home and stays held; the prompt opens; no event of the hold reaches the prompt before [during]. */
+    private fun holdEnterThenOpenPrompt(during: (android.view.Window) -> Unit) {
+        startHome()
+        heldDownTime = android.os.SystemClock.uptimeMillis()
+        send(rule.activity.window, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, downTime = heldDownTime)
+        showPrompt = true
+        rule.waitForIdle()
+        assertTrue("prompt window opened", roots().size > 1)
+        if (deliverHold) send(promptWindow(), KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, repeat = 0, downTime = heldDownTime)
+        // Keyboard mode: in touch mode a Tab press does not move focus between buttons on Robolectric.
+        rule.runOnUiThread { roots().forEach { windowTouchMode(it, false) } }
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        rule.waitForIdle()
+        during(promptWindow())
+    }
+
+    private fun tabDuringHoldThenReleaseAndPressEnter(prompt: android.view.Window) {
+        send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_DOWN)
+        send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_UP)
+        send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP, downTime = heldDownTime)
+        send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN)
+        send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP)
+    }
+
+    @Test fun forgetDialogIgnoresTabWhileEnterHeldFromBefore() {
+        forget = true
+        holdEnterThenOpenPrompt { prompt ->
+            send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_DOWN)
+            send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_UP)
+            assertEquals("Tab during the hold does not move focus off Cancel", listOf("Cancel"), focusedTexts())
+            send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP, downTime = heldDownTime)
+            assertEquals(listOf(0, 0), listOf(forgotten, cancelled))
+        }
+    }
+
+    @Test fun firstPinSheetIgnoresTabWhileEnterHeldFromBefore() {
+        holdEnterThenOpenPrompt { prompt ->
+            send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_DOWN)
+            send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_UP)
+            assertEquals("Tab during the hold does not move focus to Trust certificate", listOf("Don't trust"), focusedTexts())
+        }
+    }
+
+    @Test fun rePinSheetIgnoresTabWhileEnterHeldFromBefore() {
+        mode = CertPinPrompts.Mode.RePin
+        holdEnterThenOpenPrompt { prompt ->
+            send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_DOWN)
+            send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_UP)
+            assertEquals("Tab during the hold does not move focus to Trust new certificate", listOf("Don't trust"), focusedTexts())
+        }
+    }
+
+    @Test fun forgetDialogIgnoresArrowsWhileEnterHeldFromBefore() {
+        forget = true
+        holdEnterThenOpenPrompt { prompt ->
+            send(prompt, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.ACTION_DOWN)
+            send(prompt, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.ACTION_UP)
+            assertEquals(listOf("Cancel"), focusedTexts())
+        }
+    }
+
+    @Test fun tabAfterTheHeldKeyIsReleasedMovesFocus() {
+        forget = true
+        holdEnterThenOpenPrompt { prompt ->
+            send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP, downTime = heldDownTime)
+            send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_DOWN)
+            send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_UP)
+            assertEquals("after the release Tab works again", listOf("Forget"), focusedTexts())
+            assertEquals(listOf(0, 0), listOf(forgotten, cancelled))
+        }
+    }
+
+    /**
+     * The activity window recorded the hold (MainActivity records every key its window gets), so Tab is ignored even
+     * before any event of the hold reaches the prompt. This test's activity is a plain ComponentActivity, so it records
+     * the same way here.
+     */
+    @Test fun recordedHoldBlocksTabBeforeTheHoldReachesThePrompt() {
+        forget = true
+        deliverHold = false
+        startHome()
+        val w = rule.activity.window
+        val original = w.callback
+        w.callback = object : android.view.Window.Callback by original {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                KeysDown.record(event)
+                return original.dispatchKeyEvent(event)
+            }
+        }
+        heldDownTime = android.os.SystemClock.uptimeMillis()
+        send(w, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, downTime = heldDownTime)
+        showPrompt = true
+        rule.waitForIdle()
+        rule.runOnUiThread { roots().forEach { windowTouchMode(it, false) } }
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        rule.waitForIdle()
+        promptWindow().let { prompt ->
+            send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_DOWN)
+            send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_UP)
+            assertEquals(listOf("Cancel"), focusedTexts())
+        }
+    }
+
+    @Test fun freshEnterAfterReleaseStillPressesTheSafeButton() {
+        holdEnterThenOpenPrompt { prompt ->
+            tabDuringHoldThenReleaseAndPressEnter(prompt)
+            assertEquals("a fresh Enter after the hold presses Don't trust once", listOf(0, 1), listOf(trusted, dontTrusted))
+        }
+    }
+}

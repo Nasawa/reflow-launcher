@@ -1216,7 +1216,12 @@ fun HomeScreen(vm: HomeViewModel) {
             // + Page, a title-bar page button) is still seen as held.
             // #535 item 5: cards report the nodes their layout left out for space, for a status.json note.
             androidx.compose.runtime.CompositionLocalProvider(LocalDroppedRowsReport provides vm.store.engine::reportDroppedRows, LocalRestingCells provides restingHolder.cells, LocalRestingCellsHolder provides restingHolder) {
-            Box(Modifier.fillMaxSize().countTouches(homeTab).onPreviewKeyEvent { if (it.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) { homeTab.keyStarted(); homeTab.noteKeyboardKey() }; false }.onFocusChanged { homeTab.noteHomeFocus(it.hasFocus) }) {
+            Box(Modifier.fillMaxSize().countTouches(homeTab).onPreviewKeyEvent { e ->
+                if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) { homeTab.keyStarted(); homeTab.noteKeyboardKey() }
+                // Recheck 23 group 1 (Claw G): on home with nothing focused, the first key press only shows focus on the
+                // first grid item and never acts; the rest of that press (repeats, up) is consumed too.
+                homeTab.revealFocusOnFirstKey(e.nativeKeyEvent)
+            }.onFocusChanged { homeTab.noteHomeFocus(it.hasFocus) }) {
             if (useRail) {
                 Row(rootMod) {
                     HomeBody(
@@ -1675,6 +1680,8 @@ fun HomeScreen(vm: HomeViewModel) {
         if (drawerOpen) {
             // §12.1: the drawer is drawn on `surface` (#141218 dark, #FEF7FF light), not the sheet default surfaceContainerLow.
             AppDrawerSheet({ drawerOpen = false }, containerColor = MaterialTheme.colorScheme.surface) {
+                // Recheck 23 group 1 (Claw 431): keys held before the drawer opened are ignored until released.
+                Column(Modifier.weight(1f).guardPreHeldKeys()) {
                 var query by remember { mutableStateOf("") }
                 val shown = remember(query, ui.layout.drawer) { DrawerSearch.filter(ui.layout.drawer, query) }
                 val focus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -1715,6 +1722,7 @@ fun HomeScreen(vm: HomeViewModel) {
                         val ri = ResolvedItem(AppItem("drawer", app.packageName, app.activityName), app)
                         with(drag) { Tile(ri, vm.apps, Modifier.tile(ri, canDrag = false, onClick = { drawerOpen = false; launchApp(app) }, onLongClick = { drawerSheet = app }), onWallpaper = false) }
                     }
+                }
                 }
             }
         }
