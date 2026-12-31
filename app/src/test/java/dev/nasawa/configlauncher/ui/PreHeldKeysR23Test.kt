@@ -100,16 +100,41 @@ class PreHeldKeysR23Test {
     }
 
     private var heldDownTime = 0L
+    private var recordedCanceledUp = false
 
     /** Enter goes down on home and stays held; the prompt opens; no event of the hold reaches the prompt before [during]. */
     private fun holdEnterThenOpenPrompt(during: (android.view.Window) -> Unit) {
         startHome()
+        if (recordedCanceledUp) {
+            val w = rule.activity.window
+            val original = w.callback
+            w.callback = object : android.view.Window.Callback by original {
+                override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                    KeysDown.record(event)
+                    return original.dispatchKeyEvent(event)
+                }
+            }
+        }
         heldDownTime = android.os.SystemClock.uptimeMillis()
         send(rule.activity.window, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, downTime = heldDownTime)
         showPrompt = true
         rule.waitForIdle()
         assertTrue("prompt window opened", roots().size > 1)
         if (deliverHold) send(promptWindow(), KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, repeat = 0, downTime = heldDownTime)
+        if (recordedCanceledUp) {
+            val w = rule.activity.window
+            val original = w.callback
+            w.callback = object : android.view.Window.Callback by original {
+                override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                    KeysDown.record(event)
+                    return original.dispatchKeyEvent(event)
+                }
+            }
+            rule.runOnUiThread {
+                w.callback.dispatchKeyEvent(KeyEvent(heldDownTime, heldDownTime, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, 0, 0, 0, 0, KeyEvent.FLAG_CANCELED))
+            }
+            rule.waitForIdle()
+        }
         // Keyboard mode: in touch mode a Tab press does not move focus between buttons on Robolectric.
         rule.runOnUiThread { roots().forEach { windowTouchMode(it, false) } }
         InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
@@ -225,11 +250,21 @@ class PreHeldKeysR23Test {
     private fun holdThenOpenForget(keyCode: Int, during: (android.view.Window) -> Unit) {
         forget = true
         startHome()
+        val w = rule.activity.window
+        val original = w.callback
+        w.callback = object : android.view.Window.Callback by original {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                KeysDown.record(event)
+                return original.dispatchKeyEvent(event)
+            }
+        }
         heldDownTime = android.os.SystemClock.uptimeMillis()
-        send(rule.activity.window, keyCode, KeyEvent.ACTION_DOWN, downTime = heldDownTime)
+        send(w, keyCode, KeyEvent.ACTION_DOWN, downTime = heldDownTime)
         showPrompt = true
         rule.waitForIdle()
         assertTrue("prompt window opened", roots().size > 1)
+        // The hold continues into the prompt: its next down reaches the prompt with the original downTime.
+        send(promptWindow(), keyCode, KeyEvent.ACTION_DOWN, downTime = heldDownTime)
         rule.runOnUiThread { roots().forEach { windowTouchMode(it, false) } }
         InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
         rule.waitForIdle()
@@ -257,11 +292,10 @@ class PreHeldKeysR23Test {
     /** Grace #569 N1: a canceled key-up releases the hold. */
     @Test fun aCanceledKeyUpReleasesTheHold() {
         forget = true
+        deliverHold = false
+        recordedCanceledUp = true
         holdEnterThenOpenPrompt { prompt ->
-            rule.runOnUiThread {
-                prompt.callback.dispatchKeyEvent(KeyEvent(heldDownTime, heldDownTime, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, 0, 0, 0, 0, KeyEvent.FLAG_CANCELED))
-            }
-            rule.waitForIdle()
+            // The canceled up went to the activity window only; the prompt never sees it.
             send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_DOWN)
             send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_UP)
             assertEquals("after the canceled up Tab works again", listOf("Forget"), focusedTexts())
