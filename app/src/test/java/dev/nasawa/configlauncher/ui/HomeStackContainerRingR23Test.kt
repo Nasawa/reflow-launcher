@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.nasawa.configlauncher.MainActivity
@@ -65,6 +66,7 @@ class HomeStackContainerRingR23Test {
 
     @Test fun theStackContainerShowsTheFocusRingWhenItHasKeyboardFocus() {
         compose.waitForIdle()
+        touchMode(false)
         val before = edgeDark()
         var n = 0
         while (!containerFocused() && n++ < 15) {
@@ -75,5 +77,43 @@ class HomeStackContainerRingR23Test {
         compose.waitForIdle()
         val after = edgeDark()
         assertTrue("focus ring drawn on the focused container: before=" + before + " after=" + after, after > before + 20)
+    }
+
+    private fun touchMode(on: Boolean) {
+        compose.runOnUiThread { windowTouchMode(compose.activity.window.decorView, on) }
+        compose.waitForIdle()
+    }
+
+    private fun tabToContainer() {
+        var n = 0
+        while (!containerFocused() && n++ < 15) {
+            compose.onAllNodes(isRoot()).onFirst().performKeyInput { pressKey(Key.Tab) }
+            compose.waitForIdle()
+        }
+        assertTrue("reached the stack container", containerFocused())
+    }
+
+    /** Grace #569 B2: entering touch mode while the container has focus removes its ring. */
+    @Test fun enteringTouchModeWhileTheContainerIsFocusedRemovesTheRing() {
+        compose.waitForIdle()
+        touchMode(false)
+        val before = edgeDark()
+        tabToContainer()
+        assertTrue("ring while focused in keyboard mode", edgeDark() > before + 20)
+        touchMode(true)
+        val after = edgeDark()
+        assertTrue("no ring in touch mode: before=" + before + " after=" + after, after <= before + 20)
+    }
+
+    /** Grace #569 B2: a focus request made in touch mode draws no ring on the container. */
+    @Test fun aFocusRequestInTouchModeDrawsNoRingOnTheContainer() {
+        compose.waitForIdle()
+        val before = edgeDark()
+        touchMode(true)
+        compose.onNodeWithTag(STACK_CONTAINER_TAG, useUnmergedTree = true)
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus)
+        compose.waitForIdle()
+        val after = edgeDark()
+        assertTrue("no ring for a focus request in touch mode: before=" + before + " after=" + after, after <= before + 20)
     }
 }
