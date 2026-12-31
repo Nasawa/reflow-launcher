@@ -321,6 +321,9 @@ internal class HomeTab {
     private var othersAtPress = 0
     /** A finger went down somewhere on the home screen (counted after the banner's own button has seen it, see [countTouches]). */
     fun touchStarted() { downs++; pointersDown++; touchesSinceTouchMode++; UserInput.pulse("touch") }
+
+    /** Recheck 22 slice 9 (Grace #567 B2): finger-downs so far, so a pending rotation restore can see a new touch. */
+    fun touchCount(): Int = downs
     /** A key reached the home screen's content (its root's onPreviewKeyEvent). */
     fun keyStarted() { UserInput.pulse("key") }
     /** No finger is pressed any more: the count is 0 whatever ups were missed. */
@@ -995,6 +998,12 @@ internal class HomeTab {
 
     /** [key] is a stop of a page that is on screen. */
     fun has(key: String): Boolean = pages.values.any { key in it.keys } || key in dockKeys
+
+    /**
+     * Recheck 22 slice 9 (Grace #567 B1): [has], plus the top-bar stops that rotation can restore: the first top-bar button
+     * (Apps, [TOP]) and the page label ([PAGE]) while it is a stop.
+     */
+    fun hasRotationStop(key: String): Boolean = has(key) || key == TOP || (key == PAGE && (labelStop || pageSlot))
 
     /** The page label, as a focus-return fallback ([PAGE]) and with its semantics id. */
     /** #512: the page label had focus and left composition because it moved (count chip came or went); give it back. */

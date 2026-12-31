@@ -22,6 +22,7 @@ import org.robolectric.annotation.Config
 class HomeRotationFocusRestoreR22Test {
     private val compose = createAndroidComposeRule<dev.nasawa.configlauncher.MainActivity>()
     private val seed = HomeScreenSeed.rule(
+        extraPages = 1,
         pageItems = listOf(
             HomeScreenSeed.app("a-b", "AppB", 0, 0, HomeScreenSeed.ABSENT),
             HomeScreenSeed.app("a-a", "AppA", 1, 0, HomeScreenSeed.ABSENT),
@@ -107,5 +108,43 @@ class HomeRotationFocusRestoreR22Test {
         assertTrue("AppA is gone", compose.onAllNodes(hasText("AppA")).fetchSemanticsNodes().isEmpty())
         assertTrue("focus falls back to a real stop, not " + focused(), focused().none { "AppA" in it })
         assertTrue("at most one focused stop, not " + focused(), focused().size <= 1)
+    }
+
+    @Test fun recreateRestoresKeyboardFocusToTopBarApps() {
+        tabUntil("Apps")
+        assertEquals(listOf("Apps"), focused())
+        recreate()
+        assertEquals("keyboard focus is back on Apps, not " + focused(), listOf("Apps"), focused())
+    }
+
+    @Test fun recreateRestoresKeyboardFocusToThePageLabel() {
+        tabUntil("page 1 of 2")
+        recreate()
+        assertTrue("keyboard focus is back on the page label, not " + focused(), focused().any { "page 1 of 2" in it })
+    }
+
+    /** Grace #567 B2: a touch while the restore waits for a removed item cancels it; no keyboard focus is forced back. */
+    @Test fun aTouchDuringTheRestoreWaitCancelsTheRestore() {
+        tabUntil("AppA")
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<dev.nasawa.configlauncher.ConfigLauncherApp>()
+        val source = java.io.File(app.filesDir, "config/source/launcher.json")
+        val root = kotlinx.serialization.json.Json.parseToJsonElement(source.readText()) as kotlinx.serialization.json.JsonObject
+        val pages = root["pages"] as kotlinx.serialization.json.JsonArray
+        val p0 = pages[0] as kotlinx.serialization.json.JsonObject
+        val items = (p0["items"] as kotlinx.serialization.json.JsonArray).filter { (it as kotlinx.serialization.json.JsonObject)["id"].toString() != "\"a-a\"" }
+        source.writeText(kotlinx.serialization.json.JsonObject(root + ("pages" to kotlinx.serialization.json.JsonArray(listOf(kotlinx.serialization.json.JsonObject(p0 + ("items" to kotlinx.serialization.json.JsonArray(items)))) + pages.drop(1)))).toString())
+        kotlinx.coroutines.runBlocking { app.store.engine.poll(force = true) }
+        compose.mainClock.autoAdvance = false
+        compose.activityRule.scenario.recreate()
+        repeat(5) { compose.mainClock.advanceTimeByFrame(); org.robolectric.shadows.ShadowLooper.idleMainLooper() }
+        compose.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(5f, 700f)) }
+        println("B2 after click touch=" + (compose.onRoot().fetchSemanticsNode().root as android.view.View).isInTouchMode)
+        compose.runOnUiThread { windowTouchMode(compose.onRoot().fetchSemanticsNode().root as android.view.View, true) }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        repeat(GONE_WAIT_FRAMES + FOCUS_RESTORE_FRAMES + 4) { compose.waitForIdle() }
+        val touch = (compose.onRoot().fetchSemanticsNode().root as android.view.View).isInTouchMode
+        println("B2 focused " + focused() + " touch=" + touch)
+        assertTrue("the touch is not overridden by keyboard mode", touch)
     }
 }

@@ -147,4 +147,70 @@ class CardDroppedRowsSlice89R22Test {
         settle()
         assertTrue("a card that overflows at rest still reports while squeezed: " + reports, reports.isEmpty() || reports.last().second > 0)
     }
+
+
+    /** Grace #567 B3: record every reported count, including repeats, across squeeze start, release and a second squeeze. */
+    @Test fun squeezeTransitionsNeverReportATransientZeroOrTheSqueezedCount() {
+        hState.value = 140f
+        rule.setContent { SqueezeHost(rowsCard(true)) }
+        settle()
+        val atRest = reports.last().second
+        println("SEQ rest " + atRest + " " + reports)
+        assertTrue("overflows at rest: " + reports, atRest > 0)
+        val seq = mutableListOf<Int>()
+        fun mark() = reports.size
+        fun since(m: Int) = reports.drop(m).map { it.second }
+
+        var m = mark()
+        rest.value = RestingCells(80f, 60f, 80f)
+        hState.value = 110f
+        settle()
+        seq += since(m)
+        println("SEQ squeeze1 " + since(m))
+
+        m = mark()
+        rest.value = null
+        hState.value = 140f
+        settle()
+        println("SEQ release1 " + since(m))
+        seq += since(m)
+
+        m = mark()
+        rest.value = RestingCells(80f, 60f, 80f)
+        hState.value = 110f
+        settle()
+        println("SEQ squeeze2 " + since(m))
+        seq += since(m)
+
+        m = mark()
+        rest.value = null
+        hState.value = 140f
+        settle()
+        println("SEQ release2 " + since(m))
+        seq += since(m)
+
+        assertTrue("every reported count stays the resting count " + atRest + ": " + seq, seq.all { it == atRest })
+    }
+
+    @Test fun staleInsetTransitionsNeverReportATransientZeroOrTheSqueezedCount() {
+        hState.value = 140f
+        rule.setContent { SqueezeHost(rowsCard(false)) }
+        settle()
+        val atRest = reports.last().second
+        assertTrue("overflows at rest: " + reports, atRest > 0)
+        val seq = mutableListOf<Int>()
+        repeat(2) {
+            var m = reports.size
+            stale.value = true
+            settle()
+            println("STALESEQ on " + reports.drop(m).map { it.second })
+            seq += reports.drop(m).map { it.second }
+            m = reports.size
+            stale.value = false
+            settle()
+            println("STALESEQ off " + reports.drop(m).map { it.second })
+            seq += reports.drop(m).map { it.second }
+        }
+        assertTrue("every reported count stays the resting count " + atRest + ": " + seq, seq.all { it == atRest })
+    }
 }

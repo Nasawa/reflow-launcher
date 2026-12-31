@@ -269,16 +269,21 @@ fun HomeScreen(vm: HomeViewModel) {
     val homeTab = remember { HomeTab() }
     // Recheck 22 slice 9 (ux §1.5): the stop that had keyboard focus, kept across a rotation or recreate. Empty when
     // keyboard focus was not active (plain touch users), so no focus outline appears for them.
-    var rotationFocusKey by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var rotationFocusKey by remember { mutableStateOf(vm.rotationFocusKey) }
     /** Recheck 22 slice 9: the window was in touch mode when it last changed, so a recreate must not bring a focus outline back. */
-    var rotationTouchMode by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var rotationTouchMode by remember { mutableStateOf(vm.rotationTouchMode) }
     val rotationRestoreTouch = remember { rotationTouchMode }
     val rotationRestoreKey = remember { rotationFocusKey }
     val rotationRootView = androidx.compose.ui.platform.LocalView.current
     val rotationFocusManager = androidx.compose.ui.platform.LocalFocusManager.current
-    homeTab.keyboardFocusChanged = { k -> rotationFocusKey = k ?: "" }
+    homeTab.keyboardFocusChanged = { k -> rotationFocusKey = k ?: ""; vm.rotationFocusKey = rotationFocusKey }
     LaunchedEffect(Unit) {
         val want = rotationRestoreKey
+        // Grace #567 B2: a touch after the recreate cancels the pending restore, so it never forces keyboard mode or
+        // moves focus after the user touched the screen.
+        val touchesAtStart = homeTab.touchCount()
+        val touchAtStart = rotationRootView.isInTouchMode
+        fun userTouched(): Boolean = homeTab.touchCount() != touchesAtStart || (rotationRootView.isInTouchMode && !touchAtStart)
         if (want.isEmpty()) {
             // Plain touch use: Android can hand input focus back to the touched item after a recreate. Clear it, so no
             // focus outline appears for someone who never used the keyboard.
@@ -294,8 +299,10 @@ fun HomeScreen(vm: HomeViewModel) {
         var n = 0
         while (n++ < GONE_WAIT_FRAMES) {
             withFrameNanos { }
-            if (homeTab.has(want) && (homeTab.inputEntry(want) != null || homeTab.hostView(want) != null)) { target = want; break }
+            if (userTouched()) return@LaunchedEffect
+            if (homeTab.hasRotationStop(want) && (homeTab.inputEntry(want) != null || homeTab.hostView(want) != null)) { target = want; break }
         }
+        if (userTouched()) return@LaunchedEffect
         if (target == null) {
             // The item is gone: fall back to the first grid item, as §1.5 says, if it is there.
             val first = homeTab.firstGridStop()
@@ -304,6 +311,7 @@ fun HomeScreen(vm: HomeViewModel) {
         homeTab.toKeyboardMode()
         repeat(FOCUS_RESTORE_FRAMES) {
             withFrameNanos { }
+            if (userTouched()) return@LaunchedEffect
             val k = target!!
             val widget = homeTab.hostView(k)
             val got = (widget != null && focusHostItself(widget)) ||
@@ -318,7 +326,7 @@ fun HomeScreen(vm: HomeViewModel) {
         val listener = android.view.ViewTreeObserver.OnGlobalFocusChangeListener { old, new -> homeTab.noteGlobalFocus(old, new) }
         // #509 / #510: the window entering touch mode (a finger going down) is told before the framework moves or drops the
         // keyboard focus it had, so what had focus is read right there (see [HomeTab.touchModeChanged]).
-        val touchMode = android.view.ViewTreeObserver.OnTouchModeChangeListener { inTouch -> homeTab.touchModeChanged(inTouch); rotationTouchMode = inTouch }
+        val touchMode = android.view.ViewTreeObserver.OnTouchModeChangeListener { inTouch -> homeTab.touchModeChanged(inTouch); rotationTouchMode = inTouch; vm.rotationTouchMode = inTouch }
         // #512: remove the listeners from the observer they were added to, and from the current one; a view's observer can be
         // replaced (merged into the window's on attach), and a listener left behind on a long-running process fires again.
         val observer = homeRootView.viewTreeObserver

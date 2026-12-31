@@ -217,7 +217,22 @@ internal fun CardTile(
     val squeezed = staleCornerInset || bannerSqueezed
     val restingDropped = remember(spec, layout) { mutableStateMapOf<String, Int>() }
     var restingLaidOut by remember(spec, layout) { mutableStateOf(false) }
-    if (dropReport != null && laidOut && (!squeezed || restingLaidOut)) {
+    // Grace #567 B3: transitions. Entering a squeeze resets the resting gate, so a gate left true by an earlier squeeze
+    // never lets the empty resting map report 0. Leaving a squeeze holds the last report until the card has been placed
+    // again at its resting size, so the squeezed count is never reported in between.
+    val squeezeState = remember(spec, layout) { SqueezeReportState() }
+    if (squeezed != squeezeState.wasSqueezed) {
+        if (squeezed) {
+            restingLaidOut = false
+            restingDropped.clear()
+        } else {
+            squeezeState.holdUntilPlaced = true
+            squeezeState.placedAfterRelease = false
+        }
+        squeezeState.wasSqueezed = squeezed
+    }
+    if (squeezeState.holdUntilPlaced && !squeezed && squeezeState.placedAfterRelease) squeezeState.holdUntilPlaced = false
+    if (dropReport != null && laidOut && (!squeezed || restingLaidOut) && (squeezed || !squeezeState.holdUntilPlaced)) {
         val leftOut = if (squeezed) droppedLeftOut(restingDropped) else droppedLeftOut(dropped)
         LaunchedEffect(spec.id, leftOut) { dropReport(spec.id, leftOut) }
     }
@@ -234,7 +249,7 @@ internal fun CardTile(
     val backdrop = remember(drawn, dark, look) { chromeBackdrop(drawn, dark, look) }
     CompositionLocalProvider(LocalCardFocusTrack provides focusTrack, LocalCardMetrics provides metrics, LocalCardLook provides look, LocalCardNodeEnv provides nodeEnv, LocalDropped provides dropped, LocalCardWords provides words(context)) {
         Box(
-            modifier.fillMaxSize().clip(shape).onPlaced { laidOut = true }
+            modifier.fillMaxSize().clip(shape).onPlaced { laidOut = true; if (squeezeState.holdUntilPlaced) squeezeState.placedAfterRelease = true }
                 .pointerInput(Unit) { detectTapGestures(onLongPress = { long() }) }
                 .then(if (focused) Modifier.focusRing() else Modifier)
                 .semantics {
@@ -501,6 +516,13 @@ internal fun spokenNoValue(text: String, noValue: String): String {
             if (i < text.length && !punct(text[i])) append(", ")
         }
     }
+}
+
+/** Grace #567 B3: squeeze transition state for the dropped-rows report (see [CardTile]). */
+private class SqueezeReportState {
+    var wasSqueezed = false
+    var holdUntilPlaced = false
+    var placedAfterRelease by androidx.compose.runtime.mutableStateOf(false)
 }
 
 /**

@@ -244,10 +244,9 @@ internal fun WidgetStackCell(
     }
 
     /** Park focus on the stack container before the active member leaves (keyboard, and TalkBack when it was inside). */
-    fun parkOnContainer(a11y: Boolean) {
+    fun parkOnContainer() {
         parkPending = true
         runCatching { containerFocus.requestFocus() }
-        if (a11y) a11yParkSeq++
     }
 
     /** Grace #553 B1: TalkBack focus is somewhere inside this stack (the container, the member, or a control inside it). */
@@ -295,7 +294,7 @@ internal fun WidgetStackCell(
         // Recheck 22 slice 8 (Pragma): TalkBack focus is not parked on the container any more. After a TalkBack switch it
         // goes to the incoming member's own node, whose focus speech is the switch announcement.
         val a11y = fromA11yAction || a11yFocusInStack()
-        if (parkFocus || focusInStack()) parkOnContainer(false)
+        if (parkFocus || focusInStack()) parkOnContainer()
         (stack.active as? WidgetStackUi.ActiveMember.Hosted)?.let { h ->
             if (insideView(memberHost, memberHost?.findFocus())) tab?.releaseHostFocus("h:" + h.tile.id)
         }
@@ -422,8 +421,9 @@ internal fun WidgetStackCell(
                 if (memberHasA11yFocus(want)) { landed = true; break }
             }
         }
-        if (!memberHasA11yFocus(want)) {
-            landed = false
+        // N1 (Grace #567): once the incoming member took TalkBack focus, the switch was spoken by that focus. A later loss
+        // within the crossfade window must not add the fallback announcement, so never both.
+        if (!landed && !memberHasA11yFocus(want)) {
             // Fallback: leave focus where it is and say the position once, only while focus is unset or still on this stack.
             if (a11yFocusUnsetOrOnStack()) announce(want)
         }
