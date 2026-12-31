@@ -288,7 +288,7 @@ Confirm dialog (initial focus on \`Cancel\`, no Undo, no History row):
 
 As built (#562), the held-key rule in §8.1 also covers this dialog: an Enter held before the dialog opened does not press a button when it is released, even after Tab has moved focus. At 200 % font scale and high display density the dialog may stack its buttons (Material stacks \`Forget\` above \`Cancel\`); \`Cancel\` is still first in Tab order, and the first Tab lands on \`Cancel\`.
 
-\`Forget approval\` leaves pins alone, because pins are shared per origin across widgets. As built (#554), after \`Forget approval\` the pinned SHA-256 block stays on the detail page under its origin, now under \`This widget can:\`, with \`Copy fingerprint\` and \`Forget certificate\`, so a pin shared with other widgets can still be seen and forgotten. When nothing is approved, the waiting state and the pinned block also show under \`This widget can:\`, even on a card that was never approved.
+\`Forget approval\` leaves pins alone, because pins are shared per origin across widgets. As built (#554), after \`Forget approval\` the pinned SHA-256 block stays on the detail page under its origin, now under \`This widget can:\`, with \`Copy fingerprint\` and \`Forget certificate\`, so a pin shared with other widgets can still be seen and forgotten. As built (#567), when a still-pinned origin is waiting because its certificate changed, the waiting row (\`Paused: certificate changed\`, \`Review certificate…\`) comes first and the pinned block below it is labelled \`Previously trusted SHA-256\` instead of \`SHA-256\`. When nothing is approved, the waiting state and the pinned block also show under \`This widget can:\`, even on a card that was never approved.
 
 ### 8.6 Fingerprint display
 
