@@ -163,18 +163,42 @@ internal fun SafeInitialFocusEffect(state: SafeInitialFocusState) {
  * wrapped window saw cannot stick.
  */
 internal object KeysDown {
-    private val down = HashMap<Int, Long>()
+    /** Grace #569 N1: a hold with no key-down or auto-repeat for this long is treated as released (its up was missed). */
+    const val HOLD_TIMEOUT_MS = 600L
+    /** Uptime clock (ms). Tests inject their own and never read the real clock. */
+    @JvmField var clock: () -> Long = { android.os.SystemClock.uptimeMillis() }
+    private class Press(val downTime: Long, var lastDownAt: Long)
+    private val down = HashMap<Int, Press>()
+
+    /** Grace #569 N1: modifiers and volume, mute and media keys never count as a pre-held key and never block other keys. */
+    fun ignored(keyCode: Int): Boolean = android.view.KeyEvent.isModifierKey(keyCode) || keyCode in setOf(
+        android.view.KeyEvent.KEYCODE_CAPS_LOCK, android.view.KeyEvent.KEYCODE_NUM_LOCK, android.view.KeyEvent.KEYCODE_SCROLL_LOCK,
+        android.view.KeyEvent.KEYCODE_VOLUME_UP, android.view.KeyEvent.KEYCODE_VOLUME_DOWN, android.view.KeyEvent.KEYCODE_VOLUME_MUTE,
+        android.view.KeyEvent.KEYCODE_MUTE,
+        android.view.KeyEvent.KEYCODE_MEDIA_PLAY, android.view.KeyEvent.KEYCODE_MEDIA_PAUSE, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+        android.view.KeyEvent.KEYCODE_MEDIA_STOP, android.view.KeyEvent.KEYCODE_MEDIA_NEXT, android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+        android.view.KeyEvent.KEYCODE_MEDIA_REWIND, android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, android.view.KeyEvent.KEYCODE_MEDIA_RECORD,
+        android.view.KeyEvent.KEYCODE_MEDIA_CLOSE, android.view.KeyEvent.KEYCODE_MEDIA_EJECT, android.view.KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK,
+    )
+
     fun record(e: android.view.KeyEvent) {
         when (e.action) {
-            android.view.KeyEvent.ACTION_DOWN -> if (e.repeatCount == 0) down[e.keyCode] = e.downTime
-            android.view.KeyEvent.ACTION_UP ->
-                if (e.flags and android.view.KeyEvent.FLAG_CANCELED == 0) down.remove(e.keyCode)
+            // Repeats count too: they show the hold is still going.
+            android.view.KeyEvent.ACTION_DOWN -> {
+                val p = down[e.keyCode]
+                if (e.repeatCount == 0 || p == null) down[e.keyCode] = Press(e.downTime, clock()) else p.lastDownAt = clock()
+            }
+            // Grace #569 N1: a canceled up releases the key too.
+            android.view.KeyEvent.ACTION_UP -> down.remove(e.keyCode)
         }
     }
     fun clear() = down.clear()
+    private fun live(p: Press) = clock() - p.lastDownAt <= HOLD_TIMEOUT_MS
     /** Key codes whose press began before [composedAtUptime] and that are still down. */
     fun heldSince(composedAtUptime: Long): Set<Int> =
-        down.filterValues { it in 1 until composedAtUptime }.keys.toSet()
+        down.filter { (k, p) -> !ignored(k) && p.downTime in 1 until composedAtUptime && live(p) }.keys.toSet()
+    /** True when [keyCode] is still recorded as down, with a down or repeat within the timeout. */
+    fun stillDown(keyCode: Int): Boolean = down[keyCode]?.let { live(it) } == true
 }
 
 /**
@@ -182,16 +206,21 @@ internal object KeysDown {
  * ignores every key (Tab, arrows, Enter, ...) until that key is released. The held key's own events are ignored too.
  * A fresh down (repeat 0) of a pre-held key stamped at or after the surface opened means its release was missed, so that
  * hold is over and the press is a new one.
+ *
+ * Grace #569 N1: modifier, volume and media keys neither count as pre-held nor block. A canceled up releases the hold.
+ * A hold whose key is no longer recorded as down, or that had no down or repeat for [KeysDown.HOLD_TIMEOUT_MS], is over.
  */
 internal class PreHeldKeyGate(private val composedAtUptime: Long) {
     private val held = KeysDown.heldSince(composedAtUptime).toMutableSet()
 
     fun consume(e: android.view.KeyEvent): Boolean {
+        if (KeysDown.ignored(e.keyCode)) return false
+        held.retainAll { KeysDown.stillDown(it) }
         val pre = e.downTime in 1 until composedAtUptime
         if (pre && e.action == android.view.KeyEvent.ACTION_DOWN) held += e.keyCode
         if (!pre && e.action == android.view.KeyEvent.ACTION_DOWN && e.repeatCount == 0 && !e.isLongPress) held -= e.keyCode
         val blocking = held.isNotEmpty()
-        if (e.action == android.view.KeyEvent.ACTION_UP && e.flags and android.view.KeyEvent.FLAG_CANCELED == 0) held -= e.keyCode
+        if (e.action == android.view.KeyEvent.ACTION_UP) held -= e.keyCode
         return blocking || pre
     }
 }

@@ -210,4 +210,94 @@ class PreHeldKeysR23Test {
             assertEquals("a fresh Enter after the hold presses Don't trust once", listOf(0, 1), listOf(trusted, dontTrusted))
         }
     }
+
+    private var fakeNow = 10_000L
+    @org.junit.After fun restoreClock() { KeysDown.clock = { android.os.SystemClock.uptimeMillis() } }
+
+    private fun sendMeta(window: android.view.Window, keyCode: Int, action: Int, meta: Int, downTime: Long) {
+        rule.runOnUiThread {
+            window.callback.dispatchKeyEvent(KeyEvent(downTime, downTime, action, keyCode, 0, meta))
+        }
+        rule.waitForIdle()
+    }
+
+    /** Hold [keyCode] on home, open the Forget dialog, and hand the prompt to [during]. */
+    private fun holdThenOpenForget(keyCode: Int, during: (android.view.Window) -> Unit) {
+        forget = true
+        startHome()
+        heldDownTime = android.os.SystemClock.uptimeMillis()
+        send(rule.activity.window, keyCode, KeyEvent.ACTION_DOWN, downTime = heldDownTime)
+        showPrompt = true
+        rule.waitForIdle()
+        assertTrue("prompt window opened", roots().size > 1)
+        rule.runOnUiThread { roots().forEach { windowTouchMode(it, false) } }
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        rule.waitForIdle()
+        during(promptWindow())
+    }
+
+    /** Grace #569 N1: a held Shift does not block Shift+Tab. */
+    @Test fun aHeldShiftDoesNotBlockShiftTab() {
+        holdThenOpenForget(KeyEvent.KEYCODE_SHIFT_LEFT) { prompt ->
+            sendMeta(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_DOWN, KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON, android.os.SystemClock.uptimeMillis())
+            sendMeta(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_UP, KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON, android.os.SystemClock.uptimeMillis())
+            assertTrue("Shift+Tab moved focus off Cancel, focus is " + focusedTexts(), focusedTexts() != listOf("Cancel"))
+        }
+    }
+
+    /** Grace #569 N1: a held Volume key does not block Tab. */
+    @Test fun aHeldVolumeKeyDoesNotBlockTab() {
+        holdThenOpenForget(KeyEvent.KEYCODE_VOLUME_UP) { prompt ->
+            send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_DOWN)
+            send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_UP)
+            assertEquals("Tab moved focus to Forget", listOf("Forget"), focusedTexts())
+        }
+    }
+
+    /** Grace #569 N1: a canceled key-up releases the hold. */
+    @Test fun aCanceledKeyUpReleasesTheHold() {
+        forget = true
+        holdEnterThenOpenPrompt { prompt ->
+            rule.runOnUiThread {
+                prompt.callback.dispatchKeyEvent(KeyEvent(heldDownTime, heldDownTime, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, 0, 0, 0, 0, KeyEvent.FLAG_CANCELED))
+            }
+            rule.waitForIdle()
+            send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_DOWN)
+            send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_UP)
+            assertEquals("after the canceled up Tab works again", listOf("Forget"), focusedTexts())
+            assertEquals(listOf(0, 0), listOf(forgotten, cancelled))
+        }
+    }
+
+    /** Grace #569 N1: a hold whose up was missed ends after 600 ms without a repeat, and nothing is activated. */
+    @Test fun theTimeoutReleasesAMissedKeyUpWithoutActivatingAnything() {
+        KeysDown.clock = { fakeNow }
+        forget = true
+        deliverHold = false
+        startHome()
+        val w = rule.activity.window
+        val original = w.callback
+        w.callback = object : android.view.Window.Callback by original {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                KeysDown.record(event)
+                return original.dispatchKeyEvent(event)
+            }
+        }
+        heldDownTime = android.os.SystemClock.uptimeMillis()
+        send(w, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, downTime = heldDownTime)
+        showPrompt = true
+        rule.waitForIdle()
+        rule.runOnUiThread { roots().forEach { windowTouchMode(it, false) } }
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        rule.waitForIdle()
+        val prompt = promptWindow()
+        send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_DOWN)
+        send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_UP)
+        assertEquals("before the timeout the missed hold still blocks Tab", listOf("Cancel"), focusedTexts())
+        fakeNow += KeysDown.HOLD_TIMEOUT_MS + 1
+        send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_DOWN)
+        send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_UP)
+        assertEquals("after the timeout Tab works again", listOf("Forget"), focusedTexts())
+        assertEquals(listOf(0, 0), listOf(forgotten, cancelled))
+    }
 }
