@@ -83,12 +83,21 @@ fun CertPinSheet(
         CertPinPrompts.Mode.RePin -> title
     }
     val dontTrustFocus = rememberSafeInitialFocus()
-    ModalBottomSheet(onDismissRequest = onDontTrust, sheetState = sheet, modifier = Modifier.semantics { paneTitle = pane }) {
+    // Recheck 23 group 1 (Claw 431): while a key held before this sheet opened is still down, every key is ignored.
+    val certGate = rememberPreHeldKeyGate(dontTrustFocus)
+    ModalBottomSheet(
+        onDismissRequest = onDontTrust, sheetState = sheet, modifier = Modifier.semantics { paneTitle = pane },
+        // Recheck 23 group 2 (Claw 457): TalkBack landed on the sheet's Drag handle first. The handle stays visible and
+        // draggable, but is hidden from accessibility, so the first TalkBack stop is Don't trust.
+        dragHandle = {
+            Box(Modifier.clearAndSetSemantics { }) { androidx.compose.material3.BottomSheetDefaults.DragHandle() }
+        },
+    ) {
         Column(
             Modifier
                 // Recheck 22 slice 5: a key held before this sheet opened is ignored even if it reaches the sheet's views
                 // without passing the window callback, and after focus has moved off the safe button.
-                .onPreviewKeyEvent { e -> HeldActivationKeys.beganBefore(dontTrustFocus.composedAtUptime, e.nativeKeyEvent) }
+                .onPreviewKeyEvent { e -> certGate.consume(e.nativeKeyEvent) || HeldActivationKeys.beganBefore(dontTrustFocus.composedAtUptime, e.nativeKeyEvent) }
                 .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp),
         ) {
             // Inside the sheet's own window, so it sees that window's input mode (touch mode on a phone).
@@ -198,6 +207,8 @@ fun FingerprintBlock(
 @Composable
 fun ForgetCertDialog(origin: String, onForget: () -> Unit, onCancel: () -> Unit) {
     val cancelFocus = rememberSafeInitialFocus()
+    // Recheck 23 group 1 (Claw 431): while a key held before this dialog opened is still down, every key is ignored.
+    val forgetGate = rememberPreHeldKeyGate(cancelFocus)
     val forgetFocus = remember { FocusRequester() }
     var cancelFocused by remember { mutableStateOf(false) }
     var forgetFocused by remember { mutableStateOf(false) }
@@ -209,7 +220,7 @@ fun ForgetCertDialog(origin: String, onForget: () -> Unit, onCancel: () -> Unit)
         modifier = Modifier.onPreviewKeyEvent { e ->
             // Recheck 22 slice 5: Enter held before the dialog opened, then Tab, then release: the up must not press
             // whichever button Tab moved focus to.
-            if (HeldActivationKeys.beganBefore(cancelFocus.composedAtUptime, e.nativeKeyEvent)) return@onPreviewKeyEvent true
+            if (forgetGate.consume(e.nativeKeyEvent) || HeldActivationKeys.beganBefore(cancelFocus.composedAtUptime, e.nativeKeyEvent)) return@onPreviewKeyEvent true
             if (e.key == Key.Tab && !(cancelFocused || forgetFocused)) {
                 if (e.type == KeyEventType.KeyDown) runCatching { cancelFocus.requester.requestFocus() }
                 true

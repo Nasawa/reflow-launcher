@@ -32,6 +32,8 @@ class MainActivity : ComponentActivity() {
         window.callback = object : android.view.Window.Callback by activityCallback {
             override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
                 if (event.action == android.view.KeyEvent.ACTION_DOWN) dev.nasawa.configlauncher.ui.UserInput.pulse("key")
+                // Recheck 23 group 1: remember which keys are down, so a surface opened during a hold knows it.
+                dev.nasawa.configlauncher.ui.KeysDown.record(event)
                 return activityCallback.dispatchKeyEvent(event)
             }
             override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
@@ -66,6 +68,6 @@ class MainActivity : ComponentActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         (application as ConfigLauncherApp).widgets.onActivityResult(this, requestCode, resultCode)
     }
-    override fun onStop() { vm.store.stop(); (application as ConfigLauncherApp).widgetHost.stop(); super.onStop() }
+    override fun onStop() { dev.nasawa.configlauncher.ui.KeysDown.clear(); vm.store.stop(); (application as ConfigLauncherApp).widgetHost.stop(); super.onStop() }
 
 }

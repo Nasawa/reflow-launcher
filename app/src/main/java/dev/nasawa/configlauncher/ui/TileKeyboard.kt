@@ -323,10 +323,44 @@ internal class HomeTab {
     /** #504: fingers that were already down when the banner button's own finger went down. */
     private var othersAtPress = 0
     /** A finger went down somewhere on the home screen (counted after the banner's own button has seen it, see [countTouches]). */
-    fun touchStarted() { downs++; pointersDown++; touchesSinceTouchMode++; UserInput.pulse("touch") }
+    fun touchStarted() {
+        downs++; pointersDown++; touchesSinceTouchMode++; UserInput.pulse("touch")
+        // Recheck 23 group 8 (Claw 441/486): a touch forgets the remembered rotation stop.
+        keyboardFocusChanged?.invoke(null)
+    }
 
     /** Recheck 22 slice 9 (Grace #567 B2): finger-downs so far, so a pending rotation restore can see a new touch. */
     fun touchCount(): Int = downs
+    /**
+     * Recheck 23 group 1 (Claw G): holding Enter on home with nothing focused opened the app drawer (the press left touch
+     * mode and activated the focused top-bar Apps), and held longer it could launch the first app in the drawer.
+     * With no keyboard focus on home, the first key down only leaves touch mode and puts focus on the first grid item of
+     * the current page. That press and its repeats and up are consumed, so nothing is activated.
+     */
+    private var revealPress: Pair<Int, Long>? = null
+    fun revealFocusOnFirstKey(e: android.view.KeyEvent): Boolean {
+        val press = revealPress
+        if (press != null && press.first == e.keyCode && press.second == e.downTime) {
+            if (e.action == android.view.KeyEvent.ACTION_UP) revealPress = null
+            return true
+        }
+        if (e.action != android.view.KeyEvent.ACTION_DOWN || e.repeatCount != 0) return false
+        // Only keys that act (Enter, numpad Enter, centre, Space): Tab and arrows only move focus.
+        if (!HeldActivationKeys.isActivation(e.keyCode)) return false
+        if (!noKeyboardFocusOnHome()) return false
+        val first = firstGridStop() ?: return false
+        val target = inputEntry(first) ?: return false
+        revealPress = e.keyCode to e.downTime
+        toKeyboardMode?.invoke()
+        if (!runCatching { target.requestFocus() }.getOrDefault(false)) {
+            // Leaving touch mode is applied after this event: ask again on the next frame.
+            rootView?.post { runCatching { target.requestFocus() } }
+        }
+        return true
+    }
+
+    private fun noKeyboardFocusOnHome(): Boolean = rootView?.isInTouchMode == true || !anythingFocused()
+
     /** A key reached the home screen's content (its root's onPreviewKeyEvent). */
     fun keyStarted() { keysSeen++; UserInput.pulse("key") }
 
@@ -375,8 +409,16 @@ internal class HomeTab {
         private set
     private var lastKeyboardKey: String? = null
 
+    /** Recheck 23 group 6 (Claw 451): a hardware key was used at some point in this run, even if touch mode came later. */
+    var keyboardEverUsed = false
+        private set
+
     fun noteKeyboardKey() {
         keyboardUsed = true
+        // Recheck 23 group 8 (Claw 441/486): the very first Tab leaves touch mode and moves focus before this runs, and
+        // that focus was not recorded while the window was still in touch mode. Record the stop focused now.
+        if (lastKeyboardKey == null) focusedStops.lastOrNull()?.let { r -> keyOfRequester(r)?.let { lastKeyboardKey = it } }
+        keyboardEverUsed = true
         lastKeyboardKey?.let { keyboardFocusChanged?.invoke(it) }
     }
 
@@ -399,7 +441,9 @@ internal class HomeTab {
 
     private fun reportKeyboardFocus(key: String?) {
         if (key == null) return
-        if (rootView?.isInTouchMode == true) return
+        // Recheck 23 group 8: the first key can focus a stop while the window still reports touch mode; remember it, and
+        // noteKeyboardKey reports it once the key is counted.
+        if (rootView?.isInTouchMode == true) { lastKeyboardKey = key; return }
         lastKeyboardKey = key
         if (!keyboardUsed) return
         keyboardFocusChanged?.invoke(key)
@@ -464,7 +508,8 @@ internal class HomeTab {
         if (inTouch) {
             keyboardUsed = false
             lastKeyboardKey = null
-            keyboardFocusChanged?.invoke(null)
+            // Recheck 23 group 8 (Claw 441/486): a rotation can put the new window in touch mode without any touch, which
+            // forgot the remembered stop after the first restore. Only a touch or a new key press forgets it.
             touchModeAt = downs
             touchModeHeld = focusedNow()
             touchesSinceTouchMode = 0
@@ -658,6 +703,9 @@ internal class HomeTab {
     }
     fun setHostView(key: String, v: android.view.View?) {
         if (v == null) {
+            // Recheck 23 group 5: a stack's crossfade can release an older view of the same member after the current one
+            // registered. That late release must not drop the view that is still on screen.
+            if (hostViews[key]?.isAttachedToWindow == true) return
             // The widget's view is gone: drop references to views inside it.
             hostViews.remove(key)?.let { forgetViewsInside(it); watchHostSize(it, false) }
         } else {
@@ -702,12 +750,23 @@ internal class HomeTab {
                 ran = true
                 if (g.viewTreeObserver.isAlive) g.viewTreeObserver.removeOnGlobalLayoutListener(layoutWatch)
                 if (current() && g.isAttachedToWindow && hostViews[key] === g && !isLeaving(g)) restoreAfterRebuild(g, key, id, v)
-                else FocusTrace.log { "rebuild restore " + key + " skipped: " + (if (!current()) "superseded or input since" else "widget gone or leaving") }
+                else {
+                    FocusTrace.log { "rebuild restore " + key + " skipped: " + (if (!current()) "superseded or input since" else "widget gone or leaving") }
+                    // Recheck 23 group 5 (Claw 463): a reload replaced or removed the focused hosted member of a stack. If the
+                    // stack is still there, focus goes to its container instead of wherever the framework moved it.
+                    if (current()) stackMemberGone?.invoke(key)
+                }
             }
             layoutWatch = android.view.ViewTreeObserver.OnGlobalLayoutListener { go() }
             // Recheck 18: as for the relayout restore, the widget may be laid out again inside Compose with no window layout
             // pass, so the next frame counts as that pass too.
-            g.postOnAnimation { g.post { go() } }
+            // Recheck 23 group 5 (Claw 463): a reload that removes the focused member detaches this widget before the next
+            // frame, and a detached view drops what is posted on it, so the check never ran. Once detached, run it on the
+            // main handler instead; while attached, the order is unchanged.
+            g.postOnAnimation {
+                if (g.isAttachedToWindow) g.post { go() }
+                else android.os.Handler(android.os.Looper.getMainLooper()).post { go() }
+            }
             g.viewTreeObserver.addOnGlobalLayoutListener(layoutWatch)
             g.requestLayout()
         }
@@ -982,6 +1041,8 @@ internal class HomeTab {
     }
     /** #517: set by the home screen: give focus back by the usual rules after a leaving widget's focus was released. */
     var leavingFocusReturn: (FocusReturn) -> Unit = {}
+    /** Recheck 23 group 5 (Claw 463): a rebuild restore found its hosted widget gone or leaving; [key] is its stop key. */
+    var stackMemberGone: ((String) -> Unit)? = null
     /** #517: leaving widgets' views whose descendants are blocked from focus, with the value to put back once they detach. */
     private val blockedHosts = HashMap<android.view.View, Int>()
     internal fun isLeaving(v: android.view.View): Boolean = v in blockedHosts

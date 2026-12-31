@@ -216,4 +216,38 @@ class HomeRotationFocusRestoreR22Test {
         assertTrue("touch mode is not overridden by keyboard mode", touchModeNow())
         assertTrue("the fallback does not move focus to AppB, focus is " + focused(), focused() != listOf("AppB"))
     }
+
+    /** 441/486: rotating back after the first rotation keeps keyboard focus on the same stop. */
+    @Test fun twoRecreatesInARowKeepKeyboardFocusOnTheSameAppIcon() {
+        tabUntil("AppA")
+        recreate()
+        assertTrue("first recreate restores AppA, not " + focused(), focused().any { "AppA" in it })
+        recreate()
+        assertTrue("second recreate restores AppA, not " + focused(), focused().any { "AppA" in it })
+    }
+
+    /** 486: Apps reached by the very first Tab is restored after a recreate. */
+    @Test fun recreateRestoresTheStopReachedByTheVeryFirstTab() {
+        compose.onRoot().performKeyInput { pressKey(Key.Tab) }
+        compose.waitForIdle()
+        val first = focused()
+        recreate()
+        assertEquals("the stop reached by the very first Tab is restored, was " + first, first, focused())
+    }
+
+    private fun savedStop() = androidx.lifecycle.ViewModelProvider(compose.activity)[HomeViewModel::class.java].rotationFocusKey
+
+    /** Grace #569 G8: entering touch mode without a touch on home keeps the remembered rotation stop; a touch forgets it. */
+    @Test fun onlyATouchForgetsTheRememberedRotationStop() {
+        tabUntil("AppA")
+        assertEquals("i:a-a", savedStop())
+        compose.runOnUiThread { windowTouchMode(compose.onRoot().fetchSemanticsNode().root as android.view.View, true) }
+        compose.waitForIdle()
+        assertEquals("touch mode without a touch keeps the stop", "i:a-a", savedStop())
+        compose.runOnUiThread { windowTouchMode(compose.onRoot().fetchSemanticsNode().root as android.view.View, false) }
+        compose.waitForIdle()
+        compose.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(5f, 700f)) }
+        compose.waitForIdle()
+        assertEquals("a touch forgets the stop", "", savedStop())
+    }
 }
