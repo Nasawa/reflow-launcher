@@ -601,7 +601,7 @@ Design: [design/widget-stacks.md](design/widget-stacks.md) §9–§10. UX: [ux.m
 
 **Recheck 21:** the device recheck ran on `main` `ebad89a`: 36 pass, 11 partial, 1 fail. Its findings were fixed in #549–#554 (default focus on the certificate sheets and the `Forget certificate` dialog, focus after `Allow`, stack card size, the dropped-rows note, stack keyboard and TalkBack, and polish). A device re-check of those fixes is pending.
 
-**Recheck 22:** the recheck 22 code is complete (#558–#564, #566 and #567): focus after `Allow`, certificate waits after `Forget approval`, stack pill and TalkBack focus, held keys on certificate prompts, the stack position readout (one spoken position per event), dropped-rows counts and the temporary squeeze, and keyboard focus restore after rotation. A device re-check is pending.
+**Recheck 22:** the recheck 22 code is complete (#558–#564, #566 and #567): focus after `Allow`, certificate waits after `Forget approval`, stack pill and TalkBack focus, held keys on certificate prompts, the stack position readout (one spoken position per event), dropped-rows counts and the temporary squeeze, and keyboard focus restore after rotation. Recheck 23 ran on `e063a5c`; its fixes are in #569, and a device re-check is pending. #569's arrow-key fix for stacked hosted members was reverted before merge, so that gap is still open (widget-stacks.md §7.4).
 
 | ID | Step | Check | Expected |
 |---|---|---|---|
