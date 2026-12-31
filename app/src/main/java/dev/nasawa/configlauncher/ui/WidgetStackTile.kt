@@ -298,8 +298,11 @@ internal fun WidgetStackCell(
         (stack.active as? WidgetStackUi.ActiveMember.Hosted)?.let { h ->
             if (insideView(memberHost, memberHost?.findFocus())) tab?.releaseHostFocus("h:" + h.tile.id)
         }
-        val cue = if ((stack.active as? WidgetStackUi.ActiveMember.Hosted)?.tile?.range != null) res.getString(R.string.hosted_size_cue_a11y) else ""
-        val memberDesc = res.getString(R.string.stack_a11y, memberLabel(nextId), nextIdx + 1, shownCount) + cue
+        // Recheck 23 group 3 (Claw 437/438, 442/467): the description names the incoming member without a size cue. The
+        // cue, if that member has one, is part of the member's own node text, which its focus speech reads. Taking the cue
+        // from the outgoing member made the park look for a label the incoming member does not have (or miss its cue), so
+        // the park counted as failed and the fallback spoke the position a second time, with the wrong cue.
+        val memberDesc = res.getString(R.string.stack_a11y, memberLabel(nextId), nextIdx + 1, shownCount)
         if (fromKeyboard) {
             // Keyboard Left/Right on the container: focus stays on the container, and TalkBack users hear the position once.
             if (talkBackOn()) announce(memberDesc)
