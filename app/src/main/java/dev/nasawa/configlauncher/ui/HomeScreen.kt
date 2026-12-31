@@ -449,6 +449,35 @@ fun HomeScreen(vm: HomeViewModel) {
     }
     // #517: focus taken off a widget that a layout write removed goes on by the usual rules (next stop, previous, page label, top).
     homeTab.leavingFocusReturn = { fr -> scope.launch { restoreFocusTo(fr) } }
+    // Recheck 23 group 5 (Claw 463): the focused hosted member of a stack was replaced or removed by a reload. Park focus on
+    // the stack container while the stack is still on the page.
+    val stacksNow by rememberUpdatedState(ui.load.config)
+    // Member id -> stack id, kept for members a reload removed or replaced (never pruned).
+    val memberStacks = remember { HashMap<String, String>() }
+    androidx.compose.runtime.SideEffect {
+        val c = stacksNow
+        // Read the members straight from the config: WidgetStackUi.stacks drops a stack whose active hosted member has no tile.
+        c.elements.orEmpty().filter { (it["type"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "widgetStack" }.forEach { e ->
+            val sid = (e["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return@forEach
+            (e["members"] as? kotlinx.serialization.json.JsonArray).orEmpty().forEach { m ->
+                ((m as? kotlinx.serialization.json.JsonObject)?.get("id") as? kotlinx.serialization.json.JsonPrimitive)?.content?.let { memberStacks[it] = sid }
+            }
+        }
+    }
+    homeTab.stackMemberGone = { key ->
+        val memberId = key.removePrefix("h:")
+        // The reload already dropped the member from the config, so look it up in the members seen before it.
+        val stackId = memberStacks[memberId]
+        val stack = stackId?.takeIf { sid -> stacksNow.elements.orEmpty().any { (it["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content == sid &&
+            (it["type"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "widgetStack" } }
+        val container = stack?.let { homeTab.inputEntry("s:" + it) }
+        if (container != null) scope.launch {
+            repeat(FOCUS_RESTORE_FRAMES) {
+                withFrameNanos { }
+                if (runCatching { container.requestFocus() }.getOrDefault(false)) return@launch
+            }
+        }
+    }
     /** Recheck 22 slice 8 (row 461): height of the temporary banner slot above the pager, in px (0 when none). */
     val restingHolder = remember { RestingCellsHolder() }
     // §1.4: the part of the system-gesture inset not already covered by safeDrawing padding.
@@ -721,7 +750,9 @@ fun HomeScreen(vm: HomeViewModel) {
     }
     val elementActions: (String, ElementKind) -> List<CustomAccessibilityAction> = { id, kind ->
         val noRoom = ElementInfo.pagesWithRoom(ui.load.config, id).isEmpty()
-        val key = when (kind) { ElementKind.LIVE_CARD -> "l:$id"; ElementKind.APP_WIDGET -> "h:$id"; ElementKind.CONSENT_TILE -> "t:$id" }
+        // Recheck 23 group 5 (Claw D): a stack's stop is s:<id>, whatever its active member is. With the member's key the
+        // return found no stop, so after TalkBack's Remove from home focus fell to the folder or the page label.
+        val key = if (homeTab.has("s:$id")) "s:$id" else when (kind) { ElementKind.LIVE_CARD -> "l:$id"; ElementKind.APP_WIDGET -> "h:$id"; ElementKind.CONSENT_TILE -> "t:$id" }
         ElementActionList.of(kind).map { a ->
             when (a) {
                 ElementAction.RESIZE -> CustomAccessibilityAction(res.getString(R.string.action_resize)) { focusReturn = homeTab.focusReturnFor(key); elementResize = id to removedName(id); true }
@@ -1847,6 +1878,9 @@ internal fun PageGrid(page: ResolvedPage, grid: Grid, apps: InstalledApps, drag:
     if (tab != null) {
         val shownHere = remember { HashSet<String>() }
         val nowHere = hosted.mapTo(HashSet()) { it.id }
+        // Recheck 23 group 5 (Claw 463): a stack's active hosted member is a hosted view too; release it before a reload
+        // removes or replaces it, so its focused views don't leave the tree while focused.
+        stacks.forEach { s -> (s.active as? WidgetStackUi.ActiveMember.Hosted)?.tile?.let { nowHere.add(it.id) } }
         // #517: all leaving widgets at once, so focus released in one can't move into another that is leaving too.
         tab.releaseLeavingHosts(shownHere.filter { it !in nowHere }.map { "h:$it" })
         shownHere.clear(); shownHere.addAll(nowHere)

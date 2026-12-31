@@ -688,6 +688,9 @@ internal class HomeTab {
     }
     fun setHostView(key: String, v: android.view.View?) {
         if (v == null) {
+            // Recheck 23 group 5: a stack's crossfade can release an older view of the same member after the current one
+            // registered. That late release must not drop the view that is still on screen.
+            if (hostViews[key]?.isAttachedToWindow == true) return
             // The widget's view is gone: drop references to views inside it.
             hostViews.remove(key)?.let { forgetViewsInside(it); watchHostSize(it, false) }
         } else {
@@ -732,12 +735,23 @@ internal class HomeTab {
                 ran = true
                 if (g.viewTreeObserver.isAlive) g.viewTreeObserver.removeOnGlobalLayoutListener(layoutWatch)
                 if (current() && g.isAttachedToWindow && hostViews[key] === g && !isLeaving(g)) restoreAfterRebuild(g, key, id, v)
-                else FocusTrace.log { "rebuild restore " + key + " skipped: " + (if (!current()) "superseded or input since" else "widget gone or leaving") }
+                else {
+                    FocusTrace.log { "rebuild restore " + key + " skipped: " + (if (!current()) "superseded or input since" else "widget gone or leaving") }
+                    // Recheck 23 group 5 (Claw 463): a reload replaced or removed the focused hosted member of a stack. If the
+                    // stack is still there, focus goes to its container instead of wherever the framework moved it.
+                    if (current()) stackMemberGone?.invoke(key)
+                }
             }
             layoutWatch = android.view.ViewTreeObserver.OnGlobalLayoutListener { go() }
             // Recheck 18: as for the relayout restore, the widget may be laid out again inside Compose with no window layout
             // pass, so the next frame counts as that pass too.
-            g.postOnAnimation { g.post { go() } }
+            // Recheck 23 group 5 (Claw 463): a reload that removes the focused member detaches this widget before the next
+            // frame, and a detached view drops what is posted on it, so the check never ran. Once detached, run it on the
+            // main handler instead; while attached, the order is unchanged.
+            g.postOnAnimation {
+                if (g.isAttachedToWindow) g.post { go() }
+                else android.os.Handler(android.os.Looper.getMainLooper()).post { go() }
+            }
             g.viewTreeObserver.addOnGlobalLayoutListener(layoutWatch)
             g.requestLayout()
         }
@@ -1012,6 +1026,8 @@ internal class HomeTab {
     }
     /** #517: set by the home screen: give focus back by the usual rules after a leaving widget's focus was released. */
     var leavingFocusReturn: (FocusReturn) -> Unit = {}
+    /** Recheck 23 group 5 (Claw 463): a rebuild restore found its hosted widget gone or leaving; [key] is its stop key. */
+    var stackMemberGone: ((String) -> Unit)? = null
     /** #517: leaving widgets' views whose descendants are blocked from focus, with the value to put back once they detach. */
     private val blockedHosts = HashMap<android.view.View, Int>()
     internal fun isLeaving(v: android.view.View): Boolean = v in blockedHosts
