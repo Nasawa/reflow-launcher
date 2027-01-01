@@ -355,11 +355,9 @@ internal class HomeTab {
         val down = e.action == android.view.KeyEvent.ACTION_DOWN
         showingPress?.let { (key, time) ->
             // A release carries the down time of the last key that went down, which need not be its own: match it by the key.
-            if (e.keyCode == key) {
-                if (down && e.downTime == time) return true
-                showingPress = null
-                if (!down) return true
-                // A new press of the same key: the first one's release went to another window (a touch opened the drawer).
+            if (e.keyCode == key && (!down || e.downTime == time)) {
+                if (!down) showingPress = null
+                return true
             }
         }
         if (!down || !nothingFocused) return false

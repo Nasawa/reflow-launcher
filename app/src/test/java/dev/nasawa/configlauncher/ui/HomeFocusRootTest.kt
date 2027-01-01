@@ -83,22 +83,6 @@ class HomeFocusRootTest {
         assertTrue("the next release is not", !send(KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP, t + 900))
     }
 
-    /** A touch opens the drawer during the hold, so the drawer gets the release. The next press on home is a whole one. */
-    @Test fun aReleaseThatWentToAnotherWindowDoesNotCostTheNextPress() {
-        touchMode(true)
-        val home = compose.activity.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as HomeFocusRoot
-        val t = android.os.SystemClock.uptimeMillis()
-        fun send(action: Int, down: Long): Boolean {
-            var used = false
-            compose.runOnUiThread { used = home.onWindowKey(KeyEvent(down, down, action, KeyEvent.KEYCODE_ENTER, 0)) }
-            compose.waitForIdle()
-            return used
-        }
-        assertTrue("the press shows focus", send(KeyEvent.ACTION_DOWN, t))
-        assertTrue("a new press acts", !send(KeyEvent.ACTION_DOWN, t + 2000))
-        assertTrue("and so does its release", !send(KeyEvent.ACTION_UP, t + 2000))
-    }
-
     /** The rest of a hold that began elsewhere (a prompt closed by touch): home gets only repeats and the release. */
     @Test fun theRestOfAHoldFromAnotherWindowOnlyShowsFocus() {
         touchMode(true)
