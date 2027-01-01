@@ -20,6 +20,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -228,6 +229,39 @@ class CertPromptFirstStopR24Test {
         rule.onNode(hasContentDescription("Review new certificate for https://ha.example.com:8123")).assertIsFocused()
     }
 
+
+    private fun detailPageWithPrompt() {
+        val c = cfg()
+        val consent = allowedConsent(c)
+        val pins = CertPins(tmp.newFolder(), clock = { 10L })
+        val waits = CertWaits()
+        val actions = CertPinActions(pins, waits) { }
+        val prompts = CertPinPrompts(pins, waits, actions)
+        waits.record(origin, fp1, CertWaits.Why.NeedsPin)
+        rule.setContent {
+            MaterialTheme {
+                val wv by waits.version.collectAsState()
+                val pv by actions.version.collectAsState()
+                val cur by prompts.current.collectAsState()
+                val d = ConsentUi.detail(
+                    c, consent.report(c).single(), consent.entry("w-1"),
+                    featureLevel = Elements.FL_FETCH,
+                    certWait = { o -> wv.let { waits.seen(o)?.why } },
+                    certPin = { o -> pv.let { pins.pin(o) } },
+                )!!
+                DetailScreen(
+                    d, { it }, onTurnOff = { null }, onAllow = {}, onForget = {}, onRemoveSite = { null }, onDismiss = {},
+                    snack = null, onSnack = {}, onUndo = {},
+                    onReviewCert = prompts::askFromWait,
+                    onForgetCert = { o -> actions.forget(o) },
+                    certPromptShowing = cur != null,
+                )
+                cur?.let { p -> CertPinSheet(p, onTrust = prompts::trust, onDontTrust = prompts::dontTrust) }
+            }
+        }
+        rule.waitForIdle()
+    }
+
     private fun detailOnly(changed: Boolean) {
         val c = cfg()
         val consent = allowedConsent(c)
@@ -257,35 +291,81 @@ class CertPromptFirstStopR24Test {
         rule.waitForIdle()
     }
 
-    private fun tabVisits(row: String): Pair<Int, List<String>> {
+    /** One Tab stop: the focused semantics node id, or null when the stop exposes no focused semantics node. */
+    private data class TabStop(val id: Int?, val label: String)
+
+    private fun focusedStop(): TabStop {
+        val f = rule.onAllNodes(isFocused(), useUnmergedTree = true).fetchSemanticsNodes()
+        val n = f.firstOrNull() ?: return TabStop(null, "<none>")
+        fun text(node: SemanticsNode): String = label(node).ifEmpty { node.children.firstNotNullOfOrNull { c -> text(c).ifEmpty { null } }.orEmpty() }
+        return TabStop(n.id, text(n).ifEmpty { "<none>" })
+    }
+
+    private fun pressTab() {
+        val roots = rule.onAllNodes(isRoot())
+        roots.get(roots.fetchSemanticsNodes().size - 1).performKeyInput { pressKey(Key.Tab) }
+        rule.waitForIdle()
+    }
+
+    private fun pressEnterOnFocused() {
+        rule.onAllNodes(isFocused(), useUnmergedTree = true).onFirst().performKeyInput { pressKey(Key.Enter) }
+        rule.waitForIdle()
+    }
+
+    private fun promptOpen(): Boolean =
+        rule.onAllNodes(androidx.compose.ui.test.hasText("Don't trust")).fetchSemanticsNodes().isNotEmpty()
+
+    private fun leaveTouchMode() {
         rule.runOnUiThread { rootsForTab().forEach { windowTouchMode(it, false) } }
         rule.waitForIdle()
-        val seen = ArrayList<String>()
-        repeat(24) {
-            val roots = rule.onAllNodes(isRoot())
-            roots.get(roots.fetchSemanticsNodes().size - 1).performKeyInput { pressKey(Key.Tab) }
-            rule.waitForIdle()
-            seen += focusedLabel()
-        }
-        return seen.count { row in it } to seen
+    }
+
+    /** Tab until [row] is the focused stop. */
+    private fun tabToRow(row: String): TabStop {
+        var n = 0
+        while (row !in focusedStop().label && n++ < 16) pressTab()
+        val here = focusedStop()
+        assertTrue("Tab reached the row: " + here, row in here.label)
+        return here
     }
 
     private fun rootsForTab() = rule.onAllNodes(isRoot()).fetchSemanticsNodes().map { n ->
         (n.root!! as Any).let { it.javaClass.methods.first { m -> m.name == "getView" && m.parameterCount == 0 }.invoke(it) as android.view.View }.rootView
     }
 
-    @Test fun tabVisitsTheReviewCertificateRowOncePerCycle() {
-        detailOnly(false)
+    /**
+     * Grace #571 B3: the Review certificate row is one Tab stop. Count every stop in one cycle, including stops
+     * that expose no name, and check Enter on that stop opens the prompt, including after focus returns to it.
+     */
+    @Test fun tabCycleHasFiveStopsAndEnterOnTheReviewRowOpensThePrompt() {
+        detailPageWithPrompt()
+        leaveTouchMode()
         val row = "Trust certificate for https://ha.example.com:8123"
-        val (n, seen) = tabVisits(row)
-        val first = seen.indexOfFirst { row in it }
-        assertTrue("Tab reached the row: " + seen, first >= 0)
-        val cycle = seen.drop(first + 1)
-        val next = cycle.indexOfFirst { row in it }
-        assertTrue("the row comes round again: " + seen, next >= 0)
-        val between = cycle.take(next)
-        assertTrue("Tab visits the row once per cycle, stops between visits: " + between, between.isNotEmpty())
-        // Two stops on the same row show up as the row focused twice in a row.
-        assertFalse("the row is not two Tab stops in a row: " + seen, seen.zipWithNext().any { (a, b) -> row in a && row in b })
+        val onRow = tabToRow(row)
+        val cycle = ArrayList<TabStop>()
+        cycle += onRow
+        var guard = 0
+        do {
+            pressTab()
+            cycle += focusedStop()
+            guard++
+        } while (guard < 16 && !(cycle.last().id != null && cycle.last().id == onRow.id && cycle.size > 1))
+        // The last entry is the row again, so the cycle length is the stops before it.
+        val stops = cycle.dropLast(1)
+        assertEquals("detail page Tab cycle stops, nameless included: " + stops, 5, stops.size)
+        assertEquals("the row appears once in the cycle: " + stops, 1, stops.count { row in it.label })
+
+        pressEnterOnFocused()
+        // We are back on the row after the cycle closed.
+        assertTrue("Enter on the row opens the prompt", promptOpen())
+        rule.onNodeWithText("Don't trust").performClick()
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(500)
+        rule.waitForIdle()
+        val back = focusedStop()
+        assertEquals("focus returns to the same row stop: " + back + " was " + onRow, onRow.id, back.id)
+        assertTrue("the returned stop is the row: " + back, row in back.label)
+        pressEnterOnFocused()
+        assertTrue("Enter on the returned row opens the prompt again", promptOpen())
     }
 }
