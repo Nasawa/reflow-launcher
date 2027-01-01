@@ -1,6 +1,5 @@
 package dev.nasawa.configlauncher.ui
 
-import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -40,7 +39,7 @@ class HomeRotationBannerFocusR22Test {
     private fun tabUntil(want: String) {
         var n = 0
         while (focused().none { it.startsWith(want) } && n++ < 20) {
-            compose.onRoot().performKeyInput { pressKey(Key.Tab) }
+            compose.runOnUiThread { windowPress(compose.activity, android.view.KeyEvent.KEYCODE_TAB) }
             compose.waitForIdle()
         }
         assertTrue("Tab reached " + want + ", focus is " + focused(), focused().any { it.startsWith(want) })

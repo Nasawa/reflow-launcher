@@ -270,12 +270,8 @@ fun HomeScreen(vm: HomeViewModel) {
     // Recheck 22 slice 9 (ux §1.5): the stop that had keyboard focus, kept across a rotation or recreate. Empty when
     // keyboard focus was not active (plain touch users), so no focus outline appears for them.
     var rotationFocusKey by remember { mutableStateOf(vm.rotationFocusKey) }
-    /** Recheck 22 slice 9: the window was in touch mode when it last changed, so a recreate must not bring a focus outline back. */
-    var rotationTouchMode by remember { mutableStateOf(vm.rotationTouchMode) }
-    val rotationRestoreTouch = remember { rotationTouchMode }
     val rotationRestoreKey = remember { rotationFocusKey }
     val rotationRootView = androidx.compose.ui.platform.LocalView.current
-    val rotationFocusManager = androidx.compose.ui.platform.LocalFocusManager.current
     homeTab.keyboardFocusChanged = { k -> rotationFocusKey = k ?: ""; vm.rotationFocusKey = rotationFocusKey }
     LaunchedEffect(Unit) {
         val want = rotationRestoreKey
@@ -286,17 +282,8 @@ fun HomeScreen(vm: HomeViewModel) {
         val touchesAtStart = homeTab.touchCount()
         val touchAtStart = rotationRootView.isInTouchMode
         fun userTouched(): Boolean = homeTab.touchCount() != touchesAtStart || (rotationRootView.isInTouchMode && !touchAtStart) || homeTab.keyCount() != keysAtStart
-        if (want.isEmpty()) {
-            // Plain touch use: Android can hand input focus back to the touched item after a recreate. Clear it, so no
-            // focus outline appears for someone who never used the keyboard.
-            if (rotationRestoreTouch) {
-                repeat(FOCUS_RESTORE_FRAMES) {
-                    withFrameNanos { }
-                    rotationFocusManager.clearFocus(force = true)
-                }
-            }
-            return@LaunchedEffect
-        }
+        // Plain touch use: nothing to restore, and [HomeFocusRoot] keeps Android from focusing something by itself.
+        if (want.isEmpty()) return@LaunchedEffect
         var target: String? = null
         var n = 0
         while (n++ < GONE_WAIT_FRAMES) {
@@ -318,17 +305,19 @@ fun HomeScreen(vm: HomeViewModel) {
             val widget = homeTab.hostView(k)
             val got = (widget != null && focusHostItself(widget)) ||
                 homeTab.inputEntry(k)?.let { r -> runCatching { r.requestFocus() }.getOrDefault(false) } == true
-            if (got) return@LaunchedEffect
+            if (got) { homeTab.keyboardRestored(); return@LaunchedEffect }
         }
     }
     // #505 (row 195): follow keyboard focus into a hosted widget's own views (see [HomeTab.noteGlobalFocus]).
     val homeRootView = androidx.compose.ui.platform.LocalView.current
     androidx.compose.runtime.DisposableEffect(homeRootView, homeTab) {
         homeTab.rootView = homeRootView
+        val focusRoot = generateSequence(homeRootView.parent) { it.parent }.filterIsInstance<HomeFocusRoot>().firstOrNull()
+        focusRoot?.tab = homeTab
         val listener = android.view.ViewTreeObserver.OnGlobalFocusChangeListener { old, new -> homeTab.noteGlobalFocus(old, new) }
         // #509 / #510: the window entering touch mode (a finger going down) is told before the framework moves or drops the
         // keyboard focus it had, so what had focus is read right there (see [HomeTab.touchModeChanged]).
-        val touchMode = android.view.ViewTreeObserver.OnTouchModeChangeListener { inTouch -> homeTab.touchModeChanged(inTouch); rotationTouchMode = inTouch; vm.rotationTouchMode = inTouch }
+        val touchMode = android.view.ViewTreeObserver.OnTouchModeChangeListener { inTouch -> homeTab.touchModeChanged(inTouch) }
         // #512: remove the listeners from the observer they were added to, and from the current one; a view's observer can be
         // replaced (merged into the window's on attach), and a listener left behind on a long-running process fires again.
         val observer = homeRootView.viewTreeObserver
@@ -340,6 +329,7 @@ fun HomeScreen(vm: HomeViewModel) {
                 it.removeOnTouchModeChangeListener(touchMode)
             }
             if (homeTab.rootView === homeRootView) homeTab.rootView = null
+            if (focusRoot?.tab === homeTab) focusRoot.tab = null
         }
     }
     val homeFocusManager = androidx.compose.ui.platform.LocalFocusManager.current
@@ -1289,12 +1279,7 @@ fun HomeScreen(vm: HomeViewModel) {
             // + Page, a title-bar page button) is still seen as held.
             // #535 item 5: cards report the nodes their layout left out for space, for a status.json note.
             androidx.compose.runtime.CompositionLocalProvider(LocalDroppedRowsReport provides vm.store.engine::reportDroppedRows, LocalRestingCells provides restingHolder.cells, LocalRestingCellsHolder provides restingHolder) {
-            Box(Modifier.fillMaxSize().countTouches(homeTab).onPreviewKeyEvent { e ->
-                if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) { homeTab.keyStarted(); homeTab.noteKeyboardKey() }
-                // Recheck 23 group 1 (Claw G): on home with nothing focused, the first key press only shows focus on the
-                // first grid item and never acts; the rest of that press (repeats, up) is consumed too.
-                homeTab.revealFocusOnFirstKey(e.nativeKeyEvent)
-            }.onFocusChanged { homeTab.noteHomeFocus(it.hasFocus) }) {
+            Box(Modifier.fillMaxSize().countTouches(homeTab).onFocusChanged { homeTab.noteHomeFocus(it.hasFocus) }) {
             if (useRail) {
                 Row(rootMod) {
                     HomeBody(

@@ -305,6 +305,96 @@ class PreHeldKeysR23Test {
         }
     }
 
+    private fun tab(w: android.view.Window) {
+        send(w, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_DOWN)
+        send(w, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_UP)
+    }
+
+    /**
+     * Recheck 24 H: Android stops repeating a held Enter once Tab goes down, so the hold goes silent while it lasts. Later Tabs
+     * still don't reach the risky button, and the release, which carries the last Tab's down time, presses nothing.
+     */
+    @Test fun aHoldThePromptSawLastsUntilItsReleaseHoweverManyKeysComeInBetween() {
+        KeysDown.clock = { fakeNow }
+        for (kind in listOf("forget", "firstPin", "rePin")) {
+            forget = kind == "forget"
+            mode = if (kind == "rePin") CertPinPrompts.Mode.RePin else CertPinPrompts.Mode.FirstPin
+            val (safe, risky) = when (kind) { "forget" -> "Cancel" to "Forget"; "firstPin" -> "Don't trust" to "Trust certificate"; else -> "Don't trust" to "Trust new certificate" }
+            val check: (android.view.Window) -> Unit = { prompt ->
+                repeat(3) {
+                    tab(prompt)
+                    assertEquals(kind + ": Tab " + (it + 1) + " during the hold", listOf(safe), focusedTexts())
+                    fakeNow += KeysDown.HOLD_TIMEOUT_MS + 100
+                }
+                send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP)
+                assertEquals(kind + ": nothing pressed", listOf(0, 0, 0, 0), listOf(forgotten, cancelled, trusted, dontTrusted))
+                tab(prompt)
+                assertEquals(kind + ": after the release Tab works", listOf(risky), focusedTexts())
+            }
+            if (kind == "forget") holdEnterThenOpenPrompt(check) else {
+                showPrompt = false
+                rule.waitForIdle()
+                InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
+                heldDownTime = android.os.SystemClock.uptimeMillis()
+                send(rule.activity.window, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, downTime = heldDownTime)
+                org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(5))
+                showPrompt = true
+                rule.waitForIdle()
+                send(promptWindow(), KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, repeat = 1, downTime = heldDownTime)
+                rule.runOnUiThread { roots().forEach { windowTouchMode(it, false) } }
+                InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+                rule.waitForIdle()
+                check(promptWindow())
+            }
+        }
+    }
+
+    /**
+     * Recheck 24 H: Tab before the hold's first repeat. Nothing tells the prompt that Enter is held, so the Tab gets through;
+     * the release puts focus back on the safe button, and the next Enter presses that one.
+     */
+    @Test fun aHoldThePromptCouldNotNoticeEndsOnTheSafeButton() {
+        forget = true
+        deliverHold = false
+        holdEnterThenOpenPrompt { prompt ->
+            tab(prompt)
+            assertEquals("the hold is unknown, so Tab moves", listOf("Forget"), focusedTexts())
+            send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP)
+            assertEquals("the release goes back to the safe button", listOf("Cancel"), focusedTexts())
+            assertEquals(listOf(0, 0), listOf(forgotten, cancelled))
+            send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN)
+            send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP)
+            assertEquals("the next Enter presses Cancel", listOf(0, 1), listOf(forgotten, cancelled))
+        }
+    }
+
+    /** A press that starts in the prompt acts on the button that has focus, the risky one included. */
+    @Test fun aPressThatStartsInThePromptActsWhereFocusIs() {
+        forget = true
+        deliverHold = false
+        holdEnterThenOpenPrompt { prompt ->
+            send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP)
+            tab(prompt)
+            send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN)
+            send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_UP)
+            assertEquals(listOf(1, 0), listOf(forgotten, cancelled))
+        }
+    }
+
+    /** Recheck 24 H: once the prompt lost window focus the release may have gone elsewhere, so the timeout ends the hold again. */
+    @Test fun aHoldThePromptSawEndsWithTheTimeoutOnceThePromptLostWindowFocus() {
+        KeysDown.clock = { fakeNow }
+        forget = true
+        holdEnterThenOpenPrompt { prompt ->
+            tab(prompt)
+            assertEquals(listOf("Cancel"), focusedTexts())
+            rule.runOnUiThread { prompt.callback.onWindowFocusChanged(false); prompt.callback.onWindowFocusChanged(true) }
+            fakeNow += KeysDown.HOLD_TIMEOUT_MS + 100
+            tab(prompt)
+            assertEquals("the keyboard is not stuck", listOf("Forget"), focusedTexts())
+        }
+    }
+
     /** Grace #569 N1: a hold whose up was missed ends after 600 ms without a repeat, and nothing is activated. */
     @Test fun theTimeoutReleasesAMissedKeyUpWithoutActivatingAnything() {
         KeysDown.clock = { fakeNow }

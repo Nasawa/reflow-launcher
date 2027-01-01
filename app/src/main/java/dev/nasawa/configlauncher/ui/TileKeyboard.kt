@@ -341,37 +341,34 @@ internal class HomeTab {
 
     /** Recheck 22 slice 9 (Grace #567 B2): finger-downs so far, so a pending rotation restore can see a new touch. */
     fun touchCount(): Int = downs
+
+    /** The key press that only showed focus ([firstKey]): its key code and down time. */
+    private var showingPress: Pair<Int, Long>? = null
+
     /**
-     * Recheck 23 group 1 (Claw G): holding Enter on home with nothing focused opened the app drawer (the press left touch
-     * mode and activated the focused top-bar Apps), and held longer it could launch the first app in the drawer.
-     * With no keyboard focus on home, the first key down only leaves touch mode and puts focus on the first grid item of
-     * the current page. That press and its repeats and up are consumed, so nothing is activated.
+     * The first key on home while nothing has focus only shows focus. Enter, numpad Enter, centre and Space: on the first
+     * grid item of the current page, and that press, its repeats and its release do nothing else, however long it is held.
+     * Tab and the arrows: on the first top-bar button, and holding them goes on from there; Shift+Tab goes back from there.
+     * True when [e] is used up. [HomeFocusRoot] calls this for every key the window gets.
      */
-    private var revealPress: Pair<Int, Long>? = null
-    fun revealFocusOnFirstKey(e: android.view.KeyEvent): Boolean {
-        val press = revealPress
-        if (press != null && press.first == e.keyCode && press.second == e.downTime) {
-            if (e.action == android.view.KeyEvent.ACTION_UP) revealPress = null
-            return true
+    fun firstKey(e: android.view.KeyEvent, nothingFocused: Boolean): Boolean {
+        val down = e.action == android.view.KeyEvent.ACTION_DOWN
+        showingPress?.let { (key, time) ->
+            // A release carries the down time of the last key that went down, which need not be its own: match it by the key.
+            if (e.keyCode == key && (!down || e.downTime == time)) {
+                if (!down) showingPress = null
+                return true
+            }
         }
-        if (e.action != android.view.KeyEvent.ACTION_DOWN || e.repeatCount != 0) return false
-        // Only keys that act (Enter, numpad Enter, centre, Space): Tab and arrows only move focus.
-        if (!HeldActivationKeys.isActivation(e.keyCode)) return false
-        if (!noKeyboardFocusOnHome()) return false
-        val first = firstGridStop() ?: return false
-        val target = inputEntry(first) ?: return false
-        revealPress = e.keyCode to e.downTime
-        toKeyboardMode?.invoke()
-        if (!runCatching { target.requestFocus() }.getOrDefault(false)) {
-            // Leaving touch mode is applied after this event: ask again on the next frame.
-            rootView?.post { runCatching { target.requestFocus() } }
-        }
+        if (!down || !nothingFocused) return false
+        fun show(r: FocusRequester?) = r != null && runCatching { r.requestFocus() }.getOrDefault(false)
+        if (!HeldActivationKeys.isActivation(e.keyCode)) return isFocusMove(e.keyCode) && show(top) && !e.isShiftPressed
+        if (!show(firstGridStop()?.let(::inputEntry))) return false
+        showingPress = e.keyCode to e.downTime
         return true
     }
 
-    private fun noKeyboardFocusOnHome(): Boolean = rootView?.isInTouchMode == true || !anythingFocused()
-
-    /** A key reached the home screen's content (its root's onPreviewKeyEvent). */
+    /** A key went down in home's window ([HomeFocusRoot]). */
     fun keyStarted() { keysSeen++; UserInput.pulse("key") }
 
     private var keysSeen = 0
@@ -412,8 +409,9 @@ internal class HomeTab {
     var keyboardFocusChanged: ((String?) -> Unit)? = null
 
     /**
-     * Recheck 22 slice 9: a hardware key was pressed since the window last entered touch mode. Focus that arrives without
-     * a key (a dialog closing, the window starting outside touch mode) is not keyboard focus, so it is not remembered.
+     * Recheck 22 slice 9: a hardware key was pressed since the window last entered touch mode, or a rotation gave keyboard
+     * focus back. Focus that arrives without a key (a dialog closing) is not keyboard focus, so it is not remembered, and
+     * the window's default focus is refused until then (see [HomeFocusRoot]).
      */
     var keyboardUsed = false
         private set
@@ -423,10 +421,13 @@ internal class HomeTab {
     var keyboardEverUsed = false
         private set
 
+    /** A rotation put keyboard focus back on its stop: the keyboard is still what is in use. */
+    fun keyboardRestored() { keyboardUsed = true }
+
+    /** A key went down that moves focus or acts on what has it ([HomeFocusRoot]). */
     fun noteKeyboardKey() {
         keyboardUsed = true
-        // Recheck 23 group 8 (Claw 441/486): the very first Tab leaves touch mode and moves focus before this runs, and
-        // that focus was not recorded while the window was still in touch mode. Record the stop focused now.
+        // A stop can hold focus from before the window entered touch mode, which forgot it: record the stop focused now.
         if (lastKeyboardKey == null) focusedStops.lastOrNull()?.let { r -> keyOfRequester(r)?.let { lastKeyboardKey = it } }
         keyboardEverUsed = true
         lastKeyboardKey?.let { keyboardFocusChanged?.invoke(it) }
@@ -451,8 +452,7 @@ internal class HomeTab {
 
     private fun reportKeyboardFocus(key: String?) {
         if (key == null) return
-        // Recheck 23 group 8: the first key can focus a stop while the window still reports touch mode; remember it, and
-        // noteKeyboardKey reports it once the key is counted.
+        // Focus given in touch mode (the approved card after a touch on Allow): noteKeyboardKey reports it if a key follows.
         if (rootView?.isInTouchMode == true) { lastKeyboardKey = key; return }
         lastKeyboardKey = key
         if (!keyboardUsed) return
@@ -1179,6 +1179,10 @@ internal class HomeTab {
         const val UNKEYED = "unkeyed"
         /** #449: prefix of a dock item's focus-return key. */
         const val DOCK = "d:"
+
+        /** A key that moves keyboard focus: Tab or an arrow. */
+        fun isFocusMove(keyCode: Int): Boolean = keyCode == android.view.KeyEvent.KEYCODE_TAB ||
+            keyCode in android.view.KeyEvent.KEYCODE_DPAD_UP..android.view.KeyEvent.KEYCODE_DPAD_RIGHT
     }
 
     fun register(pageId: String, chain: TabChain) {

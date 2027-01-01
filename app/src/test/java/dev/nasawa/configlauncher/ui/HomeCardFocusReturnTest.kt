@@ -68,6 +68,7 @@ class HomeCardFocusReturnTest {
         compose.activityRule.scenario.recreate()
         compose.waitForIdle()
         home = compose.onRoot().fetchSemanticsNode().root as View
+        focusHomeForA11yTests(compose.activity)
     }
 
     /**
