@@ -227,4 +227,65 @@ class CertPromptFirstStopR24Test {
         detailWithPrompt(true, "Review new certificate for https://ha.example.com:8123", "Don't trust", a11yClick = true)
         rule.onNode(hasContentDescription("Review new certificate for https://ha.example.com:8123")).assertIsFocused()
     }
+
+    private fun detailOnly(changed: Boolean) {
+        val c = cfg()
+        val consent = allowedConsent(c)
+        val pins = CertPins(tmp.newFolder(), clock = { 10L })
+        val waits = CertWaits()
+        val actions = CertPinActions(pins, waits) { }
+        if (changed) { pins.trust(origin, fp1); waits.record(origin, fp2, CertWaits.Why.CertChanged) }
+        else waits.record(origin, fp1, CertWaits.Why.NeedsPin)
+        rule.setContent {
+            MaterialTheme {
+                val wv by waits.version.collectAsState()
+                val pv by actions.version.collectAsState()
+                val d = ConsentUi.detail(
+                    c, consent.report(c).single(), consent.entry("w-1"),
+                    featureLevel = Elements.FL_FETCH,
+                    certWait = { o -> wv.let { waits.seen(o)?.why } },
+                    certPin = { o -> pv.let { pins.pin(o) } },
+                )!!
+                DetailScreen(
+                    d, { it }, onTurnOff = { null }, onAllow = {}, onForget = {}, onRemoveSite = { null }, onDismiss = {},
+                    snack = null, onSnack = {}, onUndo = {},
+                    onReviewCert = { },
+                    onForgetCert = { o -> actions.forget(o) },
+                )
+            }
+        }
+        rule.waitForIdle()
+    }
+
+    private fun tabVisits(row: String): Pair<Int, List<String>> {
+        rule.runOnUiThread { rootsForTab().forEach { windowTouchMode(it, false) } }
+        rule.waitForIdle()
+        val seen = ArrayList<String>()
+        repeat(24) {
+            val roots = rule.onAllNodes(isRoot())
+            roots.get(roots.fetchSemanticsNodes().size - 1).performKeyInput { pressKey(Key.Tab) }
+            rule.waitForIdle()
+            seen += focusedLabel()
+        }
+        return seen.count { row in it } to seen
+    }
+
+    private fun rootsForTab() = rule.onAllNodes(isRoot()).fetchSemanticsNodes().map { n ->
+        (n.root!! as Any).let { it.javaClass.methods.first { m -> m.name == "getView" && m.parameterCount == 0 }.invoke(it) as android.view.View }.rootView
+    }
+
+    @Test fun tabVisitsTheReviewCertificateRowOncePerCycle() {
+        detailOnly(false)
+        val row = "Trust certificate for https://ha.example.com:8123"
+        val (n, seen) = tabVisits(row)
+        val first = seen.indexOfFirst { row in it }
+        assertTrue("Tab reached the row: " + seen, first >= 0)
+        val cycle = seen.drop(first + 1)
+        val next = cycle.indexOfFirst { row in it }
+        assertTrue("the row comes round again: " + seen, next >= 0)
+        val between = cycle.take(next)
+        assertTrue("Tab visits the row once per cycle, stops between visits: " + between, between.isNotEmpty())
+        // Two stops on the same row show up as the row focused twice in a row.
+        assertFalse("the row is not two Tab stops in a row: " + seen, seen.zipWithNext().any { (a, b) -> row in a && row in b })
+    }
 }
