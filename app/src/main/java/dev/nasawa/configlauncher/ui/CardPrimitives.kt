@@ -325,7 +325,12 @@ private fun ListView(r: CardResolve.ListR) {
                     }
                     Spacer(Modifier.height(m.tokens.gapS.dp))
                 }
-                if (show < total) {
+                // New F: the `+N more` line is drawn only when it fits whole below the rows shown (it is caption-high,
+                // like the label). When no row fits and the leftover is shorter than that line, it is left out rather
+                // than cut at the card's bottom edge. `show` is unchanged, so the left-out count stays as it was.
+                val moreTop = (if (r.label != null) labelPx else 0) + show * rowPx
+                val moreFits = avail == Int.MAX_VALUE || avail - moreTop >= labelPx
+                if (show < total && moreFits) {
                     val n = total - show
                     val ctx = LocalContext.current
                     val moreText = ResourceLocale.wrapEnglishCardMore(
