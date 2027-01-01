@@ -395,7 +395,10 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
                     // Recheck 24 group 2 (L): the row the first-pin or changed sheet was opened from, to return focus to it.
                     TextButton({ certPromptRow = certOrigin; onReviewCert(certOrigin) }, Modifier.padding(start = 4.dp)
                         .focusRequester(focusOf("cert-review" to certOrigin)).focusable().semanticsId(semanticsOf("cert-review" to certOrigin)).clearAndSetSemantics {
-                        contentDescription = btnA11y; role = Role.Button; onClick { onReviewCert(certOrigin); true }
+                        contentDescription = btnA11y; role = Role.Button
+                        // Grace #571 B2: an accessibility click (TalkBack, Switch Access) runs this action, not the button's onClick,
+                        // so the row is recorded here too.
+                        onClick { certPromptRow = certOrigin; onReviewCert(certOrigin); true }
                     }) { Text(stringResource(btnRes)) }
                 }
                 if (certOrigin != null && certPin != null) {

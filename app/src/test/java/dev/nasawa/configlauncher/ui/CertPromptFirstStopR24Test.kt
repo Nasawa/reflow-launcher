@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -165,7 +167,7 @@ class CertPromptFirstStopR24Test {
             it.allow("w-1", it.report(c).single().lines, c)
         }
 
-    private fun detailWithPrompt(changed: Boolean, row: String, answer: String) {
+    private fun detailWithPrompt(changed: Boolean, row: String, answer: String, a11yClick: Boolean = false) {
         val c = cfg()
         val consent = allowedConsent(c)
         val pins = CertPins(tmp.newFolder(), clock = { 10L })
@@ -196,7 +198,8 @@ class CertPromptFirstStopR24Test {
             }
         }
         rule.waitForIdle()
-        rule.onNodeWithContentDescription(row).performClick()
+        if (a11yClick) rule.onNodeWithContentDescription(row).performSemanticsAction(SemanticsActions.OnClick)
+        else rule.onNodeWithContentDescription(row).performClick()
         rule.waitForIdle()
         rule.onNodeWithText(answer).performClick()
         rule.waitForIdle()
@@ -211,6 +214,17 @@ class CertPromptFirstStopR24Test {
 
     @Test fun trustingFromTheChangedPromptReturnsFocusToItsRow() {
         detailWithPrompt(true, "Review new certificate for https://ha.example.com:8123", "Don't trust")
+        rule.onNode(hasContentDescription("Review new certificate for https://ha.example.com:8123")).assertIsFocused()
+    }
+
+    /** Grace #571 B2: an accessibility click (TalkBack, Switch Access) on the row also returns focus to it afterwards. */
+    @Test fun answeringTheFirstPinPromptOpenedByAnAccessibilityClickReturnsFocusToItsRow() {
+        detailWithPrompt(false, "Trust certificate for https://ha.example.com:8123", "Don't trust", a11yClick = true)
+        rule.onNode(hasContentDescription("Trust certificate for https://ha.example.com:8123")).assertIsFocused()
+    }
+
+    @Test fun answeringTheChangedPromptOpenedByAnAccessibilityClickReturnsFocusToItsRow() {
+        detailWithPrompt(true, "Review new certificate for https://ha.example.com:8123", "Don't trust", a11yClick = true)
         rule.onNode(hasContentDescription("Review new certificate for https://ha.example.com:8123")).assertIsFocused()
     }
 }
