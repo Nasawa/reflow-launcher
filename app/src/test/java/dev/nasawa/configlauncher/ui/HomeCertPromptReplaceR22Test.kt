@@ -30,6 +30,9 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xhdpi")
 class HomeCertPromptReplaceR22Test {
     private val compose = createAndroidComposeRule<MainActivity>()
+    // Recheck 24 group 0: this test sends keys through a window callback that records held keys in the shared KeysDown.
+    @org.junit.Before fun clearKeysDownBefore() { KeysDown.clear() }
+    @org.junit.After fun clearKeysDownAfter() { KeysDown.clear() }
     private val seed = HomeScreenSeed.rule(pageItems = listOf(HomeScreenSeed.app("a-a", "AppA", 0, 1)))
     @get:Rule val chain: RuleChain = RuleChain.outerRule(seed).around(compose)
 

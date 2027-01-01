@@ -39,6 +39,9 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w360dp-h740dp-xhdpi")
 class HeldEnterAcrossPromptR22Test {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    // Recheck 24 group 0: this test sends keys through a window callback that records held keys in the shared KeysDown.
+    @org.junit.Before fun clearKeysDownBefore() { KeysDown.clear() }
+    @org.junit.After fun clearKeysDownAfter() { KeysDown.clear() }
 
     private val fp1 = "A1B2C3D4".repeat(8)
     private val fp2 = "11223344".repeat(8)

@@ -237,7 +237,9 @@ class PreHeldKeysR23Test {
     }
 
     private var fakeNow = 10_000L
-    @org.junit.After fun restoreClock() { KeysDown.clock = { android.os.SystemClock.uptimeMillis() } }
+    // Recheck 24 group 0: KeysDown is shared by the whole test process, so no hold recorded here leaks into a later test.
+    @org.junit.Before fun clearKeysDownBefore() { KeysDown.clear() }
+    @org.junit.After fun restoreClock() { KeysDown.clock = { android.os.SystemClock.uptimeMillis() }; KeysDown.clear() }
 
     private fun sendMeta(window: android.view.Window, keyCode: Int, action: Int, meta: Int, downTime: Long) {
         rule.runOnUiThread {
@@ -332,6 +334,39 @@ class PreHeldKeysR23Test {
         send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_DOWN)
         send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_UP)
         assertEquals("after the timeout Tab works again", listOf("Forget"), focusedTexts())
+        assertEquals(listOf(0, 0), listOf(forgotten, cancelled))
+    }
+
+    /** Recheck 24 group 0 (Grace #569 N1): auto-repeats refresh the hold, so a key held past 600 ms by repeats still blocks Tab. */
+    @Test fun autoRepeatsKeepTheHoldAlivePastTheTimeout() {
+        KeysDown.clock = { fakeNow }
+        forget = true
+        deliverHold = false
+        startHome()
+        val w = rule.activity.window
+        val original = w.callback
+        w.callback = object : android.view.Window.Callback by original {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                KeysDown.record(event)
+                return original.dispatchKeyEvent(event)
+            }
+        }
+        heldDownTime = android.os.SystemClock.uptimeMillis()
+        send(w, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, downTime = heldDownTime)
+        showPrompt = true
+        rule.waitForIdle()
+        rule.runOnUiThread { roots().forEach { windowTouchMode(it, false) } }
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        rule.waitForIdle()
+        val prompt = promptWindow()
+        // Repeats every 400 ms: each gap is within the timeout, but the hold lasts well past 600 ms in total.
+        for (r in 1..4) {
+            fakeNow += 400
+            send(prompt, KeyEvent.KEYCODE_ENTER, KeyEvent.ACTION_DOWN, repeat = r, downTime = heldDownTime)
+        }
+        send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_DOWN)
+        send(prompt, KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_UP)
+        assertEquals("a hold kept alive by repeats past 600 ms still blocks Tab", listOf("Cancel"), focusedTexts())
         assertEquals(listOf(0, 0), listOf(forgotten, cancelled))
     }
 }

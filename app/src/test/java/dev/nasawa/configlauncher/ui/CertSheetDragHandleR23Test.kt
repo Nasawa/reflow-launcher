@@ -33,6 +33,9 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w360dp-h740dp-xhdpi")
 class CertSheetDragHandleR23Test {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    // Recheck 24 group 0: this test sends keys through a window callback that records held keys in the shared KeysDown.
+    @org.junit.Before fun clearKeysDownBefore() { KeysDown.clear() }
+    @org.junit.After fun clearKeysDownAfter() { KeysDown.clear() }
 
     private var dontTrusted = 0
     private var show by mutableStateOf(false)
