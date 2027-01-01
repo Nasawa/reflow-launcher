@@ -185,8 +185,9 @@ input, never about state.
 - If an agent reorder moves members, the shown member follows its id.
 - **Only the active member is composed.** Hidden members have no views, so they can't take Tab focus, TalkBack
   focus or taps. A hidden hosted member's `AppWidgetHostView` is not attached while hidden; its binding stays.
-- **Member switch and focus (#511 discipline):** before the old member leaves composition, if focus (keyboard or
-  accessibility) is on the stack or inside the active member, park it on the **stack container**. Then compose the
+- **Member switch and focus (#511 discipline):** before the old member leaves composition, if keyboard focus
+  is on the stack or inside the active member, park it on the **stack container**. TalkBack focus is not parked there:
+  it goes to the incoming member's own node (ux.md §18), and a TalkBack switch asks for no keyboard focus. Then compose the
   new member and hand focus back: to the stack container when the switch came from the container, the dots, a
   TalkBack action or the sheet; never to a neighbouring widget or the page label. A switch never moves focus to W2
   or any other element, and never bounces.

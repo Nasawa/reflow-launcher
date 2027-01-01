@@ -218,9 +218,8 @@ internal fun WidgetStackCell(
         return walk(host)
     }
 
-    /** Recheck 21 slice 5 (§6): keyboard or TalkBack focus is on the stack or inside its active member. */
-    fun focusInStack(): Boolean = hasFocus || containerFocused ||
-        insideView(memberHost, memberHost?.findFocus()) || a11yInsideMember()
+    /** Recheck 21 slice 5 (§6): keyboard focus is on the stack or inside its active member. TalkBack focus is not meant. */
+    fun focusInStack(): Boolean = hasFocus || containerFocused || insideView(memberHost, memberHost?.findFocus())
 
     /**
      * Recheck 22 slice 3: focus (keyboard or TalkBack) was in the stack, and nothing else has taken it since. A touch puts the
@@ -292,7 +291,9 @@ internal fun WidgetStackCell(
         // #511 focus-parking discipline (§6): before the old member leaves composition, park keyboard focus on the stack
         // container so removing/replacing the active member never drops focus to a neighbouring widget or the page label.
         // Recheck 22 slice 8 (Pragma): TalkBack focus is not parked on the container any more. After a TalkBack switch it
-        // goes to the incoming member's own node, whose focus speech is the switch announcement.
+        // goes to the incoming member's own node, whose focus speech is the switch announcement. So a TalkBack switch parks
+        // nothing unless keyboard focus is in the stack: asking for keyboard focus here, when nothing on home had it, gave it
+        // to the whole Compose view, and TalkBack followed it to the first grid item (437/438).
         val a11y = fromA11yAction || a11yFocusInStack()
         if (parkFocus || focusInStack()) parkOnContainer()
         (stack.active as? WidgetStackUi.ActiveMember.Hosted)?.let { h ->
@@ -442,8 +443,8 @@ internal fun WidgetStackCell(
     }
     val stackActions = buildList {
         if (shownCount > 1) {
-            add(CustomAccessibilityAction(nextActionLabel) { switchMember(+1, parkFocus = true, fromA11yAction = true); true })
-            add(CustomAccessibilityAction(prevActionLabel) { switchMember(-1, parkFocus = true, fromA11yAction = true); true })
+            add(CustomAccessibilityAction(nextActionLabel) { switchMember(+1, parkFocus = false, fromA11yAction = true); true })
+            add(CustomAccessibilityAction(prevActionLabel) { switchMember(-1, parkFocus = false, fromA11yAction = true); true })
         }
         addAll(elementActions(stack.id, activeKind))
     }

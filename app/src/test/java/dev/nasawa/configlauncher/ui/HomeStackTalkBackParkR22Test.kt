@@ -251,6 +251,37 @@ class HomeStackTalkBackParkR22Test {
         assertEquals("a successful park speaks through the member's focus, with no extra announcement", emptyList<String>(), announced)
     }
 
+    /**
+     * Recheck 24 (437/438): a TalkBack switch gives no keyboard focus when nothing has it. Asking for it on the container gave
+     * it to the whole Compose view the first time, and TalkBack followed it to the folder.
+     */
+    @Test fun aTalkBackSwitchGivesNoKeyboardFocusToAHomeWithoutIt() {
+        val h = host()
+        compose.runOnUiThread { windowTouchMode(compose.activity.window.decorView, true); compose.activity.window.decorView.findFocus()?.clearFocus() }
+        compose.waitForIdle()
+        for (action in listOf("Next widget", "Previous widget")) {
+            hosts().firstOrNull()?.let(::setHostA11yFocus) ?: setA11yFocus { it.startsWith("Stack Card, widget stack, 2 of 2") }
+            if (action == "Next widget") {
+                val next = h.createAccessibilityNodeInfo().actionList.first { it.label?.toString() == action }
+                compose.runOnUiThread { h.performAccessibilityAction(next.id, null) }
+            } else runStackAction(action)
+            settleFrames()
+            assertEquals("no view has keyboard focus after " + action, null, compose.activity.window.decorView.findFocus())
+            assertTrue("TalkBack focus is on the incoming member, was " + a11yLabelNow(), onMember())
+        }
+    }
+
+    /** With keyboard focus on the stack, a TalkBack switch keeps it there. */
+    @Test fun aTalkBackSwitchKeepsKeyboardFocusOnTheStack() {
+        val h = host()
+        tabTo({ "Widget stack, container" in it }, "the container")
+        setHostA11yFocus(h)
+        val next = h.createAccessibilityNodeInfo().actionList.first { it.label?.toString() == "Next widget" }
+        compose.runOnUiThread { h.performAccessibilityAction(next.id, null) }
+        settleFrames()
+        assertTrue("keyboard focus stays on the container, was " + focused(), "Widget stack, container" in focused())
+    }
+
     /** First Next widget after a fresh start, from a card member. */
     @Test fun firstNextWidgetFromCardMemberParksOnTheStack() {
         host()
