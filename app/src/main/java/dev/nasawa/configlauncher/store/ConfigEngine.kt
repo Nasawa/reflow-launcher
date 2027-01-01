@@ -191,6 +191,13 @@ class ConfigEngine(
     /** #125: the phone's current theme (dark?, token → `#RRGGBB`) for the phone-only contrast check; null until the UI sets it. */
     /** #125: the loaded config at the status hash, for [phoneWarnings] (null when rejected). */
     private var statusConfig: LauncherConfig? = null
+    private val _statusConfigLoads = MutableStateFlow(0)
+    /**
+     * Counts the loads that set [statusConfig] to a config (a file loaded ok, or the echo of the one already showing). [consentReport]
+     * is empty until the first such load, so a reader that builds from it at startup, before the folder's file has been read, must
+     * read it again when this changes: the file read may leave `state.config` equal to the last good copy, and then nothing else says so.
+     */
+    val statusConfigLoads: StateFlow<Int> = _statusConfigLoads.asStateFlow()
     private var phoneTheme: Pair<Boolean, Map<String, String>>? = null
     /** §17 Q4: last backup-copy failure (null once a later save succeeds). */
     private var backupError: String? = null
@@ -732,6 +739,7 @@ class ConfigEngine(
     /** §16/§17: `.configlauncher/status.json` so an agent can see why an edit was rejected. Best effort. */
     private fun writeStatus(result: String, errors: List<String>, hash: String, revision: Long? = null, warnings: List<String> = emptyList(), config: LauncherConfig? = null) {
         statusResult = Triple(result, errors, hash); statusRevision = revision; statusWarnings = warnings; statusConfig = config; tapWarnings.clear()
+        if (config != null) _statusConfigLoads.update { it + 1 }
         if (config != null) { consent?.settle(config); bindings?.settle(config) }
         emitStatus()
     }

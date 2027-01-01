@@ -86,7 +86,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         if (Elements.FEATURE_LEVEL >= Elements.FL_FETCH) {
             store.engine.refetch = { id -> refresh.reload(id) }
             store.engine.fetched = { refresh.snapshots.value }
-            viewModelScope.launch(Dispatchers.IO) { store.state.map { it.config }.distinctUntilChanged().collect { refreshSources() } }
+            viewModelScope.launch(Dispatchers.IO) { combine(store.state.map { it.config }.distinctUntilChanged(), store.engine.statusConfigLoads) { config, _ -> config }.collect { refreshSources() } }
             viewModelScope.launch(Dispatchers.IO) { refresh.warnings.collect { store.engine.setFetchWarnings(it) } }
             // A secret entered or forgotten, or an OK given: rebuild the sources so the resolved-secret fingerprint is current (a new value
             // resets the 60 s floor), then waiting sources look again (the first collect at start is harmless: nothing is waiting yet).
