@@ -210,21 +210,39 @@ internal object KeysDown {
  * hold is over and the press is a new one.
  *
  * Grace #569 N1: modifier, volume and media keys neither count as pre-held nor block. A canceled up releases the hold.
- * A hold whose key is no longer recorded as down, or that had no down or repeat for [KeysDown.HOLD_TIMEOUT_MS], is over.
+ * A hold whose key is no longer recorded as down, or that had no down or repeat for [KeysDown.HOLD_TIMEOUT_MS], is over,
+ * unless this window itself got a repeat of it. Android stops repeating a held key as soon as another key goes down, so
+ * then silence says nothing (a second Tab used to reach the risky button while Enter was still held). The release comes
+ * to this window too, as long as it keeps focus: until then only the release ends the hold.
+ *
+ * If another key goes down before the first repeat, nothing tells this window about the hold until its release, the only one
+ * without a press here. [unnoticedHoldEnded] then undoes what the keys in between did.
  */
-internal class PreHeldKeyGate(private val composedAtUptime: Long) {
+internal class PreHeldKeyGate(private val composedAtUptime: Long, private val unnoticedHoldEnded: () -> Unit = {}) {
     private val held = KeysDown.heldSince(composedAtUptime).toMutableSet()
+    /** The held keys this window got a repeat of. */
+    private val seen = mutableSetOf<Int>()
+    /** Keys that went down in this window. */
+    private val own = mutableSetOf<Int>()
+
+    /** From here on a release may go to another window, so the timeout counts again. */
+    fun windowFocusLost() = seen.clear()
 
     fun consume(e: android.view.KeyEvent): Boolean {
         if (KeysDown.ignored(e.keyCode)) return false
-        held.retainAll { KeysDown.stillDown(it) }
+        held.retainAll { it in seen || KeysDown.stillDown(it) }
         val pre = e.downTime in 1 until composedAtUptime
-        if (pre && e.action == android.view.KeyEvent.ACTION_DOWN) held += e.keyCode
-        if (!pre && e.action == android.view.KeyEvent.ACTION_DOWN && e.repeatCount == 0 && !e.isLongPress) held -= e.keyCode
+        if (pre && e.action == android.view.KeyEvent.ACTION_DOWN) { held += e.keyCode; seen += e.keyCode }
+        if (!pre && e.action == android.view.KeyEvent.ACTION_DOWN && e.repeatCount == 0 && !e.isLongPress) { released(e.keyCode); own += e.keyCode }
         val blocking = held.isNotEmpty()
-        if (e.action == android.view.KeyEvent.ACTION_UP) held -= e.keyCode
+        if (e.action == android.view.KeyEvent.ACTION_UP) {
+            released(e.keyCode)
+            if (!own.remove(e.keyCode) && !blocking && HeldActivationKeys.isActivation(e.keyCode)) { unnoticedHoldEnded(); return true }
+        }
         return blocking || pre
     }
+
+    private fun released(keyCode: Int) { held -= keyCode; seen -= keyCode }
 }
 
 internal object HeldActivationKeys {
@@ -245,12 +263,12 @@ internal object HeldActivationKeys {
  * Kotlin's by delegation does not forward Java default methods, so onProvideKeyboardShortcuts and
  * onPointerCaptureChanged are forwarded explicitly (Grace #562 N2, the #522 class).
  */
-internal fun trackHeldActivationKeys(window: android.view.Window, composedAtUptime: Long): () -> Unit {
+internal fun trackHeldActivationKeys(window: android.view.Window, composedAtUptime: Long, unnoticedHoldEnded: () -> Unit = {}): () -> Unit {
     val original = window.callback ?: return {}
     val wrapper = object : android.view.Window.Callback by original {
-        private val gate = PreHeldKeyGate(composedAtUptime)
+        private val gate = PreHeldKeyGate(composedAtUptime, unnoticedHoldEnded)
         override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-            val consumed = gate.consume(event) || HeldActivationKeys.beganBefore(composedAtUptime, event)
+            val consumed = gate.consume(event)
             KeysDown.record(event)
             if (consumed) return true
             return original.dispatchKeyEvent(event)
@@ -258,6 +276,10 @@ internal fun trackHeldActivationKeys(window: android.view.Window, composedAtUpti
         override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
             if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) UserInput.pulse("touch")
             return original.dispatchTouchEvent(event)
+        }
+        override fun onWindowFocusChanged(hasFocus: Boolean) {
+            if (!hasFocus) gate.windowFocusLost()
+            original.onWindowFocusChanged(hasFocus)
         }
         override fun onProvideKeyboardShortcuts(data: MutableList<android.view.KeyboardShortcutGroup>?, menu: android.view.Menu?, deviceId: Int) {
             original.onProvideKeyboardShortcuts(data, menu, deviceId)
@@ -278,16 +300,20 @@ internal fun trackHeldActivationKeys(window: android.view.Window, composedAtUpti
  * callback is never replaced; the prompt's onPreviewKeyEvent still applies the same rule.
  */
 @Composable
-internal fun GuardPromptHeldKeys(state: SafeInitialFocusState) {
+internal fun GuardPromptHeldKeys(state: SafeInitialFocusState) =
+    GuardWindowHeldKeys(state.composedAtUptime) { runCatching { state.requester.requestFocus() } } // back to the safe button
+
+@Composable
+private fun GuardWindowHeldKeys(composedAtUptime: Long, unnoticedHoldEnded: () -> Unit = {}) {
     val view = androidx.compose.ui.platform.LocalView.current
-    androidx.compose.runtime.DisposableEffect(view, state) {
+    androidx.compose.runtime.DisposableEffect(view, composedAtUptime) {
         var parent: Any? = view.parent
         var dialog: android.view.Window? = null
         while (parent != null && dialog == null) {
             if (parent is androidx.compose.ui.window.DialogWindowProvider) dialog = parent.window
             parent = (parent as? android.view.View)?.parent
         }
-        val restore = if (dialog != null) trackHeldActivationKeys(dialog, state.composedAtUptime) else ({})
+        val restore = if (dialog != null) trackHeldActivationKeys(dialog, composedAtUptime, unnoticedHoldEnded) else ({})
         onDispose { restore() }
     }
 }
@@ -306,31 +332,6 @@ internal fun rememberPreHeldKeyGate(state: SafeInitialFocusState): PreHeldKeyGat
 internal fun Modifier.guardPreHeldKeys(): Modifier {
     val composedAt = androidx.compose.runtime.remember { android.os.SystemClock.uptimeMillis() }
     val gate = androidx.compose.runtime.remember { PreHeldKeyGate(composedAt) }
-    val view = androidx.compose.ui.platform.LocalView.current
-    androidx.compose.runtime.DisposableEffect(view) {
-        var parent: Any? = view.parent
-        var dialog: android.view.Window? = null
-        while (parent != null && dialog == null) {
-            if (parent is androidx.compose.ui.window.DialogWindowProvider) dialog = parent.window
-            parent = (parent as? android.view.View)?.parent
-        }
-        val original = dialog?.callback
-        val wrapper = if (dialog != null && original != null) object : android.view.Window.Callback by original {
-            override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-                val consumed = gate.consume(event)
-                KeysDown.record(event)
-                if (consumed) return true
-                return original.dispatchKeyEvent(event)
-            }
-            override fun onProvideKeyboardShortcuts(data: MutableList<android.view.KeyboardShortcutGroup>?, menu: android.view.Menu?, deviceId: Int) {
-                original.onProvideKeyboardShortcuts(data, menu, deviceId)
-            }
-            override fun onPointerCaptureChanged(hasCapture: Boolean) {
-                original.onPointerCaptureChanged(hasCapture)
-            }
-        } else null
-        if (wrapper != null) dialog!!.callback = wrapper
-        onDispose { if (wrapper != null && dialog!!.callback === wrapper) dialog.callback = original }
-    }
+    GuardWindowHeldKeys(composedAt)
     return this.onPreviewKeyEvent { e -> gate.consume(e.nativeKeyEvent) }
 }
