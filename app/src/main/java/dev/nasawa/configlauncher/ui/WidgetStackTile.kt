@@ -166,7 +166,7 @@ internal fun WidgetStackCell(
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val shownIds = stack.shownMemberIds
     val shownCount = shownIds.size
-    val activeLabel = WidgetStackUi.activeLabel(stack.active, stack.id)
+    val activeLabel = WidgetStackUi.activeLabel(stack.active, stack.id, stringResource(R.string.stack_member_not_installed))
 
     val containerFocus = remember(stack.id) { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -539,7 +539,7 @@ internal fun WidgetStackCell(
             val frameDesc = if (isCurrent) stackDesc else {
                 val idx = shownIds.indexOf(target.id).coerceAtLeast(0)
                 val cue = if ((target as? WidgetStackUi.ActiveMember.Hosted)?.tile?.range != null) sizeCueA11y else null
-                stringResource(R.string.stack_a11y, WidgetStackUi.activeLabel(target, stack.id), idx + 1, shownCount) + (cue ?: "")
+                stringResource(R.string.stack_a11y, WidgetStackUi.activeLabel(target, stack.id, stringResource(R.string.stack_member_not_installed)), idx + 1, shownCount) + (cue ?: "")
             }
             val frameMod = if (isCurrent) Modifier.fillMaxSize()
             else Modifier.fillMaxSize().focusProperties { canFocus = false }.semantics { hideFromAccessibility() }

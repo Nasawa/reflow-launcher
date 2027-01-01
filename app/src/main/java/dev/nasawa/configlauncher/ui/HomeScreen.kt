@@ -696,7 +696,7 @@ fun HomeScreen(vm: HomeViewModel) {
             WidgetStackUi.stacks(c, consent?.report(c).orEmpty(), widgets.tiles(c), pg, activeFor = vm.stackSelection::active).firstOrNull { it.id == id }
         }
         if (stack != null) {
-            val label = WidgetStackUi.activeLabel(stack.active, stack.id)
+            val label = WidgetStackUi.activeLabel(stack.active, stack.id, ctx.getString(R.string.stack_member_not_installed))
             stackNames[id] = label
             return label
         }
@@ -730,7 +730,9 @@ fun HomeScreen(vm: HomeViewModel) {
             }
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 if (back != null) scope.launch { restoreFocusTo(back) }
-                val snack = ElementSnack(removed, name, bidi(R.string.removed_element, name))
+                // Recheck 24 group 5 (N): removing a whole stack says the stack was removed.
+                val isStack = (removed.element["type"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "widgetStack"
+                val snack = ElementSnack(removed, name, if (isStack) bidi(R.string.removed_widget_stack, name) else bidi(R.string.removed_element, name))
                 // A snackbar this one replaces can no longer be undone: its window ends now (#489).
                 elementSnack?.let(::endUndoWindow)
                 elementSnack = snack
@@ -1230,7 +1232,7 @@ fun HomeScreen(vm: HomeViewModel) {
                         hosted = hostedAll.filter { t -> t.stackId == null && t.placement.page == it.id },
                         stacks = remember(ui.load.config, consentReport, hostedAll, it.id, stackSelVersion) {
                             WidgetStackUi.stacks(ui.load.config, consentReport, hostedAll, it.id, activeFor = vm.stackSelection::active)
-                        }.also { shown -> shown.forEach { st -> stackNames[st.id] = WidgetStackUi.activeLabel(st.active, st.id) } },
+                        }.also { shown -> shown.forEach { st -> stackNames[st.id] = WidgetStackUi.activeLabel(st.active, st.id, ctx.getString(R.string.stack_member_not_installed)) } },
                         onStackSelect = { sid, mid -> vm.stackSelection.select(sid, mid) },
                         onStackLong = { s -> sheetAssisted = assistedOpen(); if (homeTab.has("s:" + s.id)) focusReturn = homeTab.focusReturnFor("s:" + s.id); stackSheet = s },
                         memberLabel = { mid -> elementName(mid) },
@@ -1525,7 +1527,7 @@ fun HomeScreen(vm: HomeViewModel) {
                 onMove = if (sheetAssisted) { { hostedSheet = null; moveElement(t.id) } } else null)
         }
         stackSheet?.let { s ->
-            val activeLabel = WidgetStackUi.activeLabel(s.active, s.id)
+            val activeLabel = WidgetStackUi.activeLabel(s.active, s.id, ctx.getString(R.string.stack_member_not_installed))
             val activeHosted = (s.active as? WidgetStackUi.ActiveMember.Hosted)?.tile
             val installed = activeHosted?.let { t -> remember(t.pkg) { runCatching { ctx.packageManager.getPackageInfo(t.pkg, 0); true }.getOrDefault(false) } } ?: false
             val canReconfigure = activeHosted != null &&

@@ -192,8 +192,10 @@ object WidgetStackUi {
         add(StackSheetAction.REMOVE_STACK)
     }
 
-    fun activeLabel(active: ActiveMember, fallback: String): String = when (active) {
-        is ActiveMember.Hosted -> active.tile.label?.takeIf { it.isNotBlank() } ?: active.tile.id.ifBlank { fallback }
+    fun activeLabel(active: ActiveMember, fallback: String, notInstalled: String = fallback): String = when (active) {
+        // Recheck 24 group 5 (M): a member whose widget isn't installed is named by its title, else "Widget not installed", never its raw id.
+        is ActiveMember.Hosted -> active.tile.label?.takeIf { it.isNotBlank() }
+            ?: if (active.tile.state == dev.nasawa.configlauncher.hosted.HostedWidgets.State.NOT_INSTALLED) notInstalled else active.tile.id.ifBlank { fallback }
         is ActiveMember.LiveCard -> active.live.title?.takeIf { it.isNotBlank() } ?: active.live.id.ifBlank { fallback }
         is ActiveMember.ConsentPlaceholder -> active.tile.title?.takeIf { it.isNotBlank() } ?: active.tile.id?.takeIf { it.isNotBlank() } ?: fallback
     }
