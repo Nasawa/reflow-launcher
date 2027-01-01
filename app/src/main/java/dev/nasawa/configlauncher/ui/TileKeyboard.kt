@@ -131,7 +131,14 @@ internal object UserInput {
     /** What the last pulse was (key, touch, touchmode, input), for the focus trace only. */
     var lastKind = "none"
         private set
-    fun pulse(kind: String = "input") { count++; lastKind = kind }
+    fun pulse(kind: String = "input") {
+        count++; lastKind = kind
+        // Recheck 24 group 3: the last key or touch, not counting touch-mode changes, across every window.
+        if (kind == "key" || kind == "touch") lastReal = kind
+    }
+    /** Recheck 24 group 3 (C, 490, 451): "key" or "touch" of the last real user input in any window, or "none". */
+    var lastReal by androidx.compose.runtime.mutableStateOf("none")
+        private set
 }
 
 /** What the dock and the pages share: the dock's first item, and the current page's chain to come back to. */

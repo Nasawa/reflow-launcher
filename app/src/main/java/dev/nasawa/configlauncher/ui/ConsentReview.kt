@@ -161,6 +161,7 @@ fun ReviewCountChip(count: Int, onClick: () -> Unit, modifier: Modifier = Modifi
 private fun FullScreen(title: String, onDismiss: () -> Unit, snack: @Composable () -> Unit = {}, dialogViewSink: Array<android.view.View?>? = null, content: @Composable ColumnScope.() -> Unit) {
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
         dialogViewSink?.let { sink -> sink[0] = LocalView.current }
+        RecordWindowTouches()
         Surface(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().systemBarsPadding()) {
             Column(Modifier.fillMaxSize()) {

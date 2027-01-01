@@ -516,7 +516,7 @@ internal fun WidgetStackCell(
             .focusable()
             // Recheck 23 group 7 (Claw A): the container is a keyboard stop, so it shows the focus ring while it has focus.
             // Grace #569 B2: only in keyboard mode, as for the live card, so touch mode shows no ring.
-            .then(if (containerFocused && androidx.compose.ui.platform.LocalInputModeManager.current.inputMode == androidx.compose.ui.input.InputMode.Keyboard) Modifier.focusRing() else Modifier)
+            .then(if (containerFocused && androidx.compose.ui.platform.LocalInputModeManager.current.inputMode == androidx.compose.ui.input.InputMode.Keyboard && UserInput.lastReal != "touch") Modifier.focusRing() else Modifier)
             .testTag(STACK_CONTAINER_TAG)
             .semantics {
                 isTraversalGroup = true

@@ -111,7 +111,9 @@ internal fun SafeInitialFocusEffect(state: SafeInitialFocusState) {
     // Recheck 23 group 1 (Claw C): a prompt opened by a key must show its focus highlight right away. Its window can
     // start in touch mode, where the safe button's wrapper holds focus without a highlight. When the last input on home
     // was a key, put the prompt's window in keyboard mode so the button itself shows its focus state.
-    val openedByKey = androidx.compose.runtime.remember { UserInput.lastKind == "key" }
+    // Recheck 24 group 3 (C): a touch-mode change when the prompt's window opens could overwrite lastKind, so use the
+    // last real key or touch in any window.
+    val openedByKey = androidx.compose.runtime.remember { UserInput.lastReal == "key" }
     androidx.compose.runtime.LaunchedEffect(openedByKey) {
         if (openedByKey) runCatching { inputModes.requestInputMode(InputMode.Keyboard) }
     }
@@ -252,6 +254,10 @@ internal fun trackHeldActivationKeys(window: android.view.Window, composedAtUpti
             KeysDown.record(event)
             if (consumed) return true
             return original.dispatchKeyEvent(event)
+        }
+        override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+            if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) UserInput.pulse("touch")
+            return original.dispatchTouchEvent(event)
         }
         override fun onProvideKeyboardShortcuts(data: MutableList<android.view.KeyboardShortcutGroup>?, menu: android.view.Menu?, deviceId: Int) {
             original.onProvideKeyboardShortcuts(data, menu, deviceId)
