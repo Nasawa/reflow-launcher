@@ -72,7 +72,7 @@ open class HomeBanner497Test {
     private fun focused(): String? =
         compose.onAllNodes(SemanticsMatcher("focused") { it.config.getOrNull(SemanticsProperties.Focused) == true }).fetchSemanticsNodes().singleOrNull()?.let(::said)
 
-    private fun tab() { compose.runOnUiThread { windowTouchMode(compose.activity.window.decorView, false) }; compose.onRoot().performKeyInput { pressKey(Key.Tab) }; compose.waitForIdle() }
+    private fun tab() { compose.runOnUiThread { windowTouchMode(compose.activity.window.decorView, false) }; compose.runOnUiThread { windowPress(compose.activity, android.view.KeyEvent.KEYCODE_TAB) }; compose.waitForIdle() }
     private fun tabTo(label: String, max: Int = 14) {
         var n = 0
         while (focused()?.startsWith(label) != true) { assertTrue("Tab never reached " + label + " (focus " + focused() + ")", n++ < max); tab() }

@@ -1,20 +1,15 @@
 package dev.nasawa.configlauncher.ui
 
 import androidx.compose.ui.graphics.toPixelMap
-import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.isFocused
-import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.pressKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.nasawa.configlauncher.MainActivity
 import kotlinx.serialization.json.Json
@@ -70,7 +65,7 @@ class HomeStackContainerRingR23Test {
         val before = edgeDark()
         var n = 0
         while (!containerFocused() && n++ < 15) {
-            compose.onAllNodes(isRoot()).onFirst().performKeyInput { pressKey(Key.Tab) }
+            compose.runOnUiThread { windowPress(compose.activity, android.view.KeyEvent.KEYCODE_TAB) }
             compose.waitForIdle()
         }
         assertTrue("reached the stack container", containerFocused())
@@ -87,7 +82,7 @@ class HomeStackContainerRingR23Test {
     private fun tabToContainer() {
         var n = 0
         while (!containerFocused() && n++ < 15) {
-            compose.onAllNodes(isRoot()).onFirst().performKeyInput { pressKey(Key.Tab) }
+            compose.runOnUiThread { windowPress(compose.activity, android.view.KeyEvent.KEYCODE_TAB) }
             compose.waitForIdle()
         }
         assertTrue("reached the stack container", containerFocused())
@@ -116,7 +111,7 @@ class HomeStackContainerRingR23Test {
         compose.waitForIdle()
         val after = edgeDark()
         assertTrue("no ring after a touch elsewhere: before=" + before + " after=" + after, after <= before + 20)
-        compose.onAllNodes(isRoot()).onFirst().performKeyInput { pressKey(Key.Tab); pressKey(Key.Tab) }
+        compose.runOnUiThread { repeat(2) { windowPress(compose.activity, android.view.KeyEvent.KEYCODE_TAB) } }
         compose.waitForIdle()
     }
 

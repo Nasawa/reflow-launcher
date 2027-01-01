@@ -170,6 +170,7 @@ class HomeFocus448Test {
         shadowOf(am).setEnabledAccessibilityServiceList(listOf(android.accessibilityservice.AccessibilityServiceInfo()))
         compose.activityRule.scenario.recreate()
         frames(3)
+        focusHomeForA11yTests(compose.activity)
     }
 
     private fun snackShown() = compose.onAllNodesWithText(undoLabel, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()

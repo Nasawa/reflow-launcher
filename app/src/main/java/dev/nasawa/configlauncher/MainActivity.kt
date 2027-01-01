@@ -3,11 +3,12 @@ package dev.nasawa.configlauncher
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.nasawa.configlauncher.ui.HomeFocusRoot
 import dev.nasawa.configlauncher.ui.HomeScreen
 import dev.nasawa.configlauncher.ui.HomeViewModel
 
@@ -24,7 +25,10 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {}
         })
-        setContent { HomeScreen(vm) }
+        // The window's default focus and its keys go through this view (see [HomeFocusRoot]).
+        val home = HomeFocusRoot(this)
+        home.addView(ComposeView(this).apply { setContent { HomeScreen(vm) } })
+        setContentView(home)
         // #509 / #511: every key-down and finger-down the window gets is counted before anything handles it, so focus that moves
         // with no key or touch in between (the framework's or a widget's doing, not the user's) can be told apart. Public
         // Window.Callback, delegating everything else to the activity (ComponentActivity.dispatchKeyEvent is restricted API).
@@ -34,6 +38,7 @@ class MainActivity : ComponentActivity() {
                 if (event.action == android.view.KeyEvent.ACTION_DOWN) dev.nasawa.configlauncher.ui.UserInput.pulse("key")
                 // Recheck 23 group 1: remember which keys are down, so a surface opened during a hold knows it.
                 dev.nasawa.configlauncher.ui.KeysDown.record(event)
+                if (home.onWindowKey(event)) return true
                 return activityCallback.dispatchKeyEvent(event)
             }
             override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {

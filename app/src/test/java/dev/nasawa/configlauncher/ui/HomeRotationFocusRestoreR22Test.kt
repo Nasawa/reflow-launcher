@@ -1,6 +1,5 @@
 package dev.nasawa.configlauncher.ui
 
-import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -49,7 +48,7 @@ class HomeRotationFocusRestoreR22Test {
     private fun tabUntil(want: String) {
         var n = 0
         while (focused().none { want in it } && n++ < 20) {
-            compose.onRoot().performKeyInput { pressKey(Key.Tab) }
+            compose.runOnUiThread { windowPress(compose.activity, android.view.KeyEvent.KEYCODE_TAB) }
             compose.waitForIdle()
         }
         assertTrue("Tab reached " + want + ", focus is " + focused(), focused().any { want in it })
@@ -89,9 +88,7 @@ class HomeRotationFocusRestoreR22Test {
         recreate()
         compose.runOnUiThread { windowTouchMode(compose.onRoot().fetchSemanticsNode().root as android.view.View, true) }
         compose.waitForIdle()
-        // Robolectric reports the window's default focus (AppB) as focused even in touch mode, before any input, so the
-        // check is that the keyboard stop (AppA) is not brought back.
-        assertTrue("keyboard focus on AppA is not restored after touch use, not " + focused(), focused().none { "AppA" in it })
+        assertEquals("nothing has focus after touch use", emptyList<String>(), focused())
     }
 
     @Test fun recreateFallsBackCleanlyWhenTheFocusedItemIsGone() {
@@ -164,9 +161,9 @@ class HomeRotationFocusRestoreR22Test {
         compose.mainClock.autoAdvance = false
         compose.activityRule.scenario.recreate()
         repeat(5) { compose.mainClock.advanceTimeByFrame(); org.robolectric.shadows.ShadowLooper.idleMainLooper() }
-        compose.onRoot().performKeyInput { pressKey(Key.Tab) }
+        compose.runOnUiThread { windowPress(compose.activity, android.view.KeyEvent.KEYCODE_TAB) }
         repeat(2) { compose.mainClock.advanceTimeByFrame(); org.robolectric.shadows.ShadowLooper.idleMainLooper() }
-        compose.onRoot().performKeyInput { pressKey(Key.Tab) }
+        compose.runOnUiThread { windowPress(compose.activity, android.view.KeyEvent.KEYCODE_TAB) }
         repeat(2) { compose.mainClock.advanceTimeByFrame(); org.robolectric.shadows.ShadowLooper.idleMainLooper() }
         val afterTabs = focused()
         compose.mainClock.autoAdvance = true
@@ -228,7 +225,7 @@ class HomeRotationFocusRestoreR22Test {
 
     /** 486: Apps reached by the very first Tab is restored after a recreate. */
     @Test fun recreateRestoresTheStopReachedByTheVeryFirstTab() {
-        compose.onRoot().performKeyInput { pressKey(Key.Tab) }
+        compose.runOnUiThread { windowPress(compose.activity, android.view.KeyEvent.KEYCODE_TAB) }
         compose.waitForIdle()
         val first = focused()
         recreate()

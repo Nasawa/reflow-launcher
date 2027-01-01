@@ -1,7 +1,6 @@
 package dev.nasawa.configlauncher.ui
 
 import android.content.Context
-import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -12,10 +11,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.pressKey
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.nasawa.configlauncher.MainActivity
@@ -124,7 +121,7 @@ class HomeAllowOutlineTouchR23Test {
 
     /** 451: keyboard used earlier, then touch: touching Allow with two cards needing OK. */
     @Test fun keyboardThenTouchAllowStillPutsFocusOnTheApprovedCard() {
-        compose.onRoot().performKeyInput { pressKey(Key.Tab) }
+        compose.runOnUiThread { windowPress(compose.activity, android.view.KeyEvent.KEYCODE_TAB) }
         compose.waitForIdle()
         touch()
         val frames = allowLeftCardAndFollow()

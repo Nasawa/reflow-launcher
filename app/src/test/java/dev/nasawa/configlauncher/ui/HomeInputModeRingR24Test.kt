@@ -3,7 +3,6 @@ package dev.nasawa.configlauncher.ui
 
 import android.content.Context
 import androidx.compose.ui.graphics.toPixelMap
-import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -12,16 +11,13 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.isFocused
-import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.pressKey
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.nasawa.configlauncher.MainActivity
@@ -96,12 +92,12 @@ class HomeInputModeRingR24Test {
         val before = edgeDark(STACK_CONTAINER_TAG)
         var n = 0
         while (!containerFocused() && n++ < 15) {
-            compose.onAllNodes(isRoot()).onFirst().performKeyInput { pressKey(Key.Tab) }
+            compose.runOnUiThread { windowPress(compose.activity, android.view.KeyEvent.KEYCODE_TAB) }
             compose.waitForIdle()
         }
         assertTrue("reached the stack container", containerFocused())
         assertTrue("ring on the focused container in keyboard mode", edgeDark(STACK_CONTAINER_TAG) > before + 20)
-        compose.onAllNodes(isRoot()).onFirst().performKeyInput { pressKey(Key.Menu) }
+        compose.runOnUiThread { windowPress(compose.activity, android.view.KeyEvent.KEYCODE_MENU) }
         compose.waitForIdle()
         val d = ShadowDialog.getLatestDialog()
         assertTrue("the stack sheet is showing", d?.isShowing == true)
@@ -127,7 +123,7 @@ class HomeInputModeRingR24Test {
         compose.waitForIdle()
         touchMode(false)
         repeat(4) {
-            compose.onRoot().performKeyInput { pressKey(Key.Tab) }
+            compose.runOnUiThread { windowPress(compose.activity, android.view.KeyEvent.KEYCODE_TAB) }
             compose.waitForIdle()
         }
         val tiles = compose.onAllNodes(SemanticsMatcher("a consent tile, clickable") { n -> n.config.contains(SemanticsActions.OnClick) && labels(n).any { it.startsWith("Needs OK") && it.contains("needs your OK") } }, useUnmergedTree = true)

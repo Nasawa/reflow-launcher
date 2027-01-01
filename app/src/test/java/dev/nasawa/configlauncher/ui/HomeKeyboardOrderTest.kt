@@ -1,5 +1,6 @@
 package dev.nasawa.configlauncher.ui
 
+import android.view.KeyEvent
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -51,16 +52,19 @@ class HomeKeyboardOrderTest {
         compose.onAllNodes(SemanticsMatcher("focused") { it.config.getOrNull(SemanticsProperties.Focused) == true }).fetchSemanticsNodes().map(::said)
 
     private fun tab(shift: Boolean = false) {
-        compose.onRoot().performKeyInput {
-            if (shift) keyDown(Key.ShiftLeft)
-            pressKey(Key.Tab)
-            if (shift) keyUp(Key.ShiftLeft)
-        }
+        compose.runOnUiThread { windowPress(compose.activity, KeyEvent.KEYCODE_TAB, meta = if (shift) KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON else 0) }
         compose.waitForIdle()
     }
 
-    /** Window focus puts the first focusable under focus on its own; Tab then moves on from there. */
-    private fun walk(n: Int): List<String> = listOf(focused().single()) + List(n) { tab(); focused().singleOrNull() ?: "?${focused()}" }
+    /** Nothing has focus until the first Tab, which lands on Apps; from the first grid item on, the order is checked. */
+    private fun walk(n: Int): List<String> {
+        assertEquals("nothing has focus before a key", emptyList<String>(), focused())
+        tab()
+        assertEquals(listOf("Apps"), focused())
+        while (focused().singleOrNull() != "Folder") tab()
+        return walkOn(n)
+    }
+    private fun walkOn(n: Int): List<String> = listOf(focused().single()) + List(n) { tab(); focused().singleOrNull() ?: "?${focused()}" }
 
     @Test fun tabVisitsTheGridRowMajorWithTheCardWhereItSitsThenTheDockAndWraps() {
         val seen = walk(14)
