@@ -271,6 +271,9 @@ internal class HomeTab {
     private var claimId = android.view.View.NO_ID
     private var claimInputs = -1
     private fun viewFocused(v: android.view.View, key: String) {
+        // Recheck 24 group 1 (Claw 463): remember the hosted widget that holds keyboard focus, with the input count, so a
+        // reload that removes it can be answered by id even after its view is gone.
+        if (key.startsWith("h:")) { heldHostMember = key; heldHostMemberInputs = UserInput.count }
         if (claimInputs != UserInput.count || claimKey == null || claimKey == key) {
             claimView = v; claimKey = key; claimId = v.id; claimInputs = UserInput.count
         }
@@ -714,6 +717,12 @@ internal class HomeTab {
             watchHostSize(v, true)
         }
     }
+    /** Recheck 24 group 1 (Claw 463): the hosted widget (h:<id>) that last held keyboard focus, if no key or touch came since. */
+    private var heldHostMember: String? = null
+    private var heldHostMemberInputs = -1
+    fun heldHostMember(): String? = heldHostMember?.takeIf { heldHostMemberInputs == UserInput.count }
+    fun clearHeldHostMember() { heldHostMember = null }
+
     fun hostView(key: String): android.view.View? = hostViews[key]?.takeIf { it.isAttachedToWindow }
 
     /**
@@ -1001,6 +1010,7 @@ internal class HomeTab {
         claimInputs == UserInput.count && claimKey == key && (v === claimView || (claimId != android.view.View.NO_ID && v.id == claimId))
 
     private fun hostItselfFocused(key: String) {
+        if (key.startsWith("h:")) { heldHostMember = key; heldHostMemberInputs = UserInput.count }
         reportKeyboardFocus(key)
         lastHeld = HeldFocus(view = hostViews[key], stop = entry(key), ownerKey = key)
         lostHeld = null
