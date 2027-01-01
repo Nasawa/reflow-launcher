@@ -497,7 +497,6 @@ fun HomeScreen(vm: HomeViewModel) {
     }
     // #517: focus taken off a widget that a layout write removed goes on by the usual rules (next stop, previous, page label, top).
     homeTab.leavingFocusReturn = { fr -> val to = stackReturnFor(fr); scope.launch { restoreFocusTo(to) } }
-    run { val prev = homeTab.leavingFocusReturn; homeTab.leavingFocusReturn = { fr -> java.io.File("/workspace/sprite/tmp/r24-trace.txt").appendText("LEAVINGRETURN " + fr.key + "\n"); prev(fr) } }
     // Recheck 24 group 1 (Claw 463): after each config load, if the hosted member that last held keyboard focus is gone
     // and no key or touch came since, apply the same rule by id. This covers a member whose view was already detached or
     // unregistered when the reload released leaving widgets, so neither the leaving return nor the rebuild restore ran.
