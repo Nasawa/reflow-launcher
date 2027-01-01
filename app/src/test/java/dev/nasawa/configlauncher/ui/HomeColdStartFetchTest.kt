@@ -1,7 +1,6 @@
 package dev.nasawa.configlauncher.ui
 
-import androidx.lifecycle.Lifecycle
-import androidx.test.core.app.ActivityScenario
+import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.nasawa.configlauncher.ConfigLauncherApp
@@ -110,8 +109,13 @@ class HomeColdStartFetchTest {
         assertTrue(app.certPins.trust(origin(ok), CertFingerprint.of(TestTls.leaf(TestTls.good))))
         assertTrue(app.certPins.trust(origin(changed), CertFingerprint.of(TestTls.leaf(TestTls.good))))
 
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.moveToState(Lifecycle.State.RESUMED)
+        // Cold start, in the phone's order: the ViewModel is built and home starts before the folder's file has been read.
+        val vm = HomeViewModel(app as Application)
+        vm.refreshGates.start(); vm.refreshSources()
+        settle(300)
+        app.store.start()
+        vm.refreshGates.setPage("usage")
+        try {
             assertTrue("approved card fetched its first snapshot on cold start", waitFor { ok.requests.isNotEmpty() })
             assertTrue("snapshot published", waitFor { app.refresh.snapshots.value["w-ok"]?.containsKey("s") == true })
             settle()
@@ -123,8 +127,11 @@ class HomeColdStartFetchTest {
             assertNotNull("changed certificate is recorded as waiting", app.certWaits.seen(origin(changed)))
 
             // Warm start: leaving home and coming back fetches nothing again.
-            scenario.moveToState(Lifecycle.State.CREATED)
-            scenario.moveToState(Lifecycle.State.RESUMED)
+            vm.refreshGates.stop(); app.store.stop()
+            settle(300)
+            app.store.start()
+            vm.refreshGates.start(); vm.refreshSources()
+            vm.refreshGates.setPage("usage")
             settle()
             assertEquals("warm start: no second fetch", 1, ok.requests.size)
 
@@ -136,6 +143,6 @@ class HomeColdStartFetchTest {
             assertEquals(0, unapproved.requests.size)
             assertEquals(0, firstPin.requests.size)
             assertEquals(0, changed.requests.size)
-        }
+        } finally { app.store.stop(); vm.refreshGates.stop() }
     }
 }
