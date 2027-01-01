@@ -241,6 +241,49 @@ class HomeStackMemberGoneR23Test {
 
     /** First Next widget after a fresh start, from a hosted member: TalkBack focus ends on the container swipe stop or the member. */
 
+    /** Removes the whole stack-1 element from the config file text. */
+    private fun removeWholeStack() {
+        val t = source.readText()
+        var i = t.indexOf("""{"id":"stack-1","type":"widgetStack"""")
+        check(i >= 0) { "no stack-1" }
+        var depth = 0; var j = i
+        while (true) { val c = t[j]; if (c == '{') depth++; if (c == '}') { depth--; if (depth == 0) break }; j++ }
+        var end = j + 1
+        if (t[end] == ',') end++ else if (t[i - 1] == ',') i--
+        rewrite(t.substring(i, end), "")
+        check(!source.readText().contains("stack-1"))
+    }
+
+    private fun focusedNodes() = compose.onAllNodes(isFocused(), useUnmergedTree = true).fetchSemanticsNodes()
+
+    /** The focused stop's label, looking into the focused node for its text (an app icon's label is a child node). */
+    private fun focusedLabel(): String {
+        val f = focused()
+        if (!f.startsWith("{")) return f
+        fun text(n: SemanticsNode): String = said(n).ifEmpty { n.children.firstNotNullOfOrNull { c -> text(c).ifEmpty { null } }.orEmpty() }
+        return focusedNodes().joinToString("|") { text(it) }
+    }
+
+    /** Recheck 24 group 1 (463): the return after the reload is keyed by the stack, not by the gone member. */
+    @Test fun reloadRemovingTheFocusedHostedMemberReturnsFocusByTheStackKey() {
+        focusInsideMember()
+        watchReturns()
+        rewrite("""{"id":"m-host","type":"appWidget","content":{"provider":{"package":"com.example.gallery","class":".GalleryWidget"}}},""", "")
+        restoreFocusSeen = null
+        assertTrue("returns " + returns.map { it.key }, returns.isNotEmpty() && returns.all { it.key == "s:stack-1" })
+        assertEquals("Widget stack, container", focused())
+    }
+
+    /** Recheck 24 group 1 (463): a reload removes the whole stack while focus is inside its hosted member: the neighbour. */
+    @Test fun reloadRemovingTheWholeStackMovesFocusToTheNeighbour() {
+        focusInsideMember()
+        removeWholeStack()
+        assertEquals("hosts=" + hosts().size, "AppB", focusedLabel())
+    }
+
+    private val returns = mutableListOf<FocusReturn>()
+    private fun watchReturns() { restoreFocusSeen = { returns += it } }
+
     private val source get() = java.io.File(androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().filesDir, "config/source/launcher.json")
 
     private fun rewrite(from: String, to: String) {

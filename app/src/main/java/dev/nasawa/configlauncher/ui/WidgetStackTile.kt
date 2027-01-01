@@ -166,7 +166,7 @@ internal fun WidgetStackCell(
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val shownIds = stack.shownMemberIds
     val shownCount = shownIds.size
-    val activeLabel = WidgetStackUi.activeLabel(stack.active, stack.id)
+    val activeLabel = WidgetStackUi.activeLabel(stack.active, stack.id, stringResource(R.string.stack_member_not_installed))
 
     val containerFocus = remember(stack.id) { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -516,7 +516,6 @@ internal fun WidgetStackCell(
             .focusable()
             // Recheck 23 group 7 (Claw A): the container is a keyboard stop, so it shows the focus ring while it has focus.
             // Grace #569 B2: only in keyboard mode, as for the live card, so touch mode shows no ring.
-            .then(if (containerFocused && androidx.compose.ui.platform.LocalInputModeManager.current.inputMode == androidx.compose.ui.input.InputMode.Keyboard) Modifier.focusRing() else Modifier)
             .testTag(STACK_CONTAINER_TAG)
             .semantics {
                 isTraversalGroup = true
@@ -540,7 +539,7 @@ internal fun WidgetStackCell(
             val frameDesc = if (isCurrent) stackDesc else {
                 val idx = shownIds.indexOf(target.id).coerceAtLeast(0)
                 val cue = if ((target as? WidgetStackUi.ActiveMember.Hosted)?.tile?.range != null) sizeCueA11y else null
-                stringResource(R.string.stack_a11y, WidgetStackUi.activeLabel(target, stack.id), idx + 1, shownCount) + (cue ?: "")
+                stringResource(R.string.stack_a11y, WidgetStackUi.activeLabel(target, stack.id, stringResource(R.string.stack_member_not_installed)), idx + 1, shownCount) + (cue ?: "")
             }
             val frameMod = if (isCurrent) Modifier.fillMaxSize()
             else Modifier.fillMaxSize().focusProperties { canFocus = false }.semantics { hideFromAccessibility() }
@@ -644,6 +643,19 @@ internal fun WidgetStackCell(
             },
             modifier = Modifier.align(Alignment.BottomCenter),
         )
+            // Recheck 24 group 4 (J): in landscape the slot is wider than the stack's drawn tile, so the ring is drawn on a
+        // centered box of the active member's drawn size, not on the whole slot.
+        if (containerFocused && androidx.compose.ui.platform.LocalInputModeManager.current.inputMode == androidx.compose.ui.input.InputMode.Keyboard && UserInput.lastReal != "touch") {
+            val (ringW, ringH) = when (val a = stack.active) {
+                is WidgetStackUi.ActiveMember.Hosted -> {
+                    val (mw, mh) = runtime?.providerMinDp(a.tile.pkg, a.tile.cls) ?: (0f to 0f)
+                    HomeGeometry.widgetHostSizeDp(p.w, p.h, cellWDp.value, cellHDp.value, mw, mh)
+                }
+                is WidgetStackUi.ActiveMember.ConsentPlaceholder -> HomeGeometry.consentTileSizeDp(p.w, p.h, cellWDp.value, cellHDp.value)
+                is WidgetStackUi.ActiveMember.LiveCard -> HomeGeometry.widgetHostSizeDp(p.w, p.h, cellWDp.value, cellHDp.value)
+            }
+            Box(Modifier.align(Alignment.Center).size(ringW.dp, ringH.dp).focusRing())
+        }
     }
 }
 

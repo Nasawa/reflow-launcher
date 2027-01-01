@@ -251,7 +251,7 @@ internal fun CardTile(
         Box(
             modifier.fillMaxSize().clip(shape).onPlaced { laidOut = true; if (squeezeState.holdUntilPlaced) squeezeState.placedAfterRelease = true }
                 .pointerInput(Unit) { detectTapGestures(onLongPress = { long() }) }
-                .then(if (focused && androidx.compose.ui.platform.LocalInputModeManager.current.inputMode == androidx.compose.ui.input.InputMode.Keyboard) Modifier.focusRing() else Modifier)
+                .then(if (focused && androidx.compose.ui.platform.LocalInputModeManager.current.inputMode == androidx.compose.ui.input.InputMode.Keyboard && UserInput.lastReal != "touch") Modifier.focusRing() else Modifier)
                 .semantics {
                     // #420: the card is one traversal group, so its content region and stale line are read with it,
                     // not as loose stops after every card and the title bar.

@@ -519,6 +519,8 @@
     <string name="stack_sheet_subtitle">Widget stack · %1$d of %2$d · from launcher.json</string>
     <string name="stack_action_remove_member">Remove "%1$s" from stack</string>
     <string name="stack_action_remove_stack">Remove stack</string>
+    <string name="stack_member_not_installed">Widget not installed</string>
+    <string name="removed_widget_stack">Removed widget stack \"%1$s\" from home.</string>
     <string name="removed_stack_member">Removed "%1$s" from stack.</string>
     <!-- #371 TOFU HTTPS M4 (docs/design/tofu-https.md §8, ux.md §17.13): first-pin and re-pin sheets, detail rows, Forget certificate dialog, card status. -->
     <string name="pin_title">Trust this certificate?</string>

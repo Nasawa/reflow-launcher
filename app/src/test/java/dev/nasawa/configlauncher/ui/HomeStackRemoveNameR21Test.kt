@@ -69,11 +69,11 @@ class HomeStackRemoveNameR21Test {
     }
 
     @Test fun removeStackSnackbarNamesTheTitledActiveMember() {
-        assertEquals("Removed \"Stack Card\" from home.", removeStackViaSheet())
+        assertEquals("Removed widget stack \"Stack Card\" from home.", removeStackViaSheet())
     }
 
     @Test fun removeStackSnackbarFallsBackToTheIdWhenTheActiveMemberIsUntitled() {
-        assertEquals("Removed \"m-card\" from home.", removeStackViaSheet())
+        assertEquals("Removed widget stack \"m-card\" from home.", removeStackViaSheet())
     }
 
     /** Archimedes ruling (#474): TalkBack's Remove from home on a stack names it by its active member too. */
@@ -92,7 +92,7 @@ class HomeStackRemoveNameR21Test {
         }
         val removed = compose.onAllNodes(hasText("Removed", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
             .flatMap { it.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() } }.map { it.text }.filter { it.startsWith("Removed") }.distinct()
-        assertEquals(listOf("Removed \"Stack Card\" from home."), removed)
+        assertEquals(listOf("Removed widget stack \"Stack Card\" from home."), removed)
     }
 
 }

@@ -452,7 +452,6 @@ fun HomeScreen(vm: HomeViewModel) {
             (homeTab.keyboardEverUsed && fr.key.startsWith("l:")))
     }
     // #517: focus taken off a widget that a layout write removed goes on by the usual rules (next stop, previous, page label, top).
-    homeTab.leavingFocusReturn = { fr -> scope.launch { restoreFocusTo(fr) } }
     // Recheck 23 group 5 (Claw 463): the focused hosted member of a stack was replaced or removed by a reload. Park focus on
     // the stack container while the stack is still on the page.
     val stacksNow by rememberUpdatedState(ui.load.config)
@@ -468,19 +467,56 @@ fun HomeScreen(vm: HomeViewModel) {
             }
         }
     }
-    homeTab.stackMemberGone = { key ->
-        val memberId = key.removePrefix("h:")
-        // The reload already dropped the member from the config, so look it up in the members seen before it.
-        val stackId = memberStacks[memberId]
-        val stack = stackId?.takeIf { sid -> stacksNow.elements.orEmpty().any { (it["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content == sid &&
-            (it["type"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "widgetStack" } }
-        val container = stack?.let { homeTab.inputEntry("s:" + it) }
-        if (container != null) scope.launch {
-            repeat(FOCUS_RESTORE_FRAMES) {
-                withFrameNanos { }
-                if (runCatching { container.requestFocus() }.getOrDefault(false)) return@launch
-            }
+    // Recheck 24 group 1: the stops around each stack on the page, noted while the stack is still in the Tab chain, for
+    // when a reload removes the whole stack and its container is no longer in the chain.
+    val stackNeighbours = remember { HashMap<String, List<String>>() }
+    androidx.compose.runtime.SideEffect {
+        memberStacks.values.toSet().forEach { sid -> homeTab.neighbours("s:" + sid).takeIf { it.isNotEmpty() }?.let { stackNeighbours[sid] = it } }
+    }
+    fun stackOnPage(stackId: String) = stacksNow.elements.orEmpty().any { (it["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content == stackId &&
+        (it["type"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "widgetStack" }
+    /**
+     * Recheck 24 group 1 (Claw 463): a reload that replaces or removes the focused hosted member of a stack releases that
+     * member as a leaving widget, before its views detach, so the rebuild restore never runs for it. The leaving return was
+     * keyed by the member (h:<id>), whose neighbours are only known while the old chain is still registered. Key it by id
+     * instead: while the stack is still on the page, focus goes to the stack container (s:<stack>); once the whole stack is
+     * gone, to the stack's neighbour, and to the page label only when no neighbour is left.
+     */
+    fun stackReturnFor(fr: FocusReturn): FocusReturn {
+        if (!fr.key.startsWith("h:")) return fr
+        val stackId = memberStacks[fr.key.removePrefix("h:")] ?: return fr
+        val stackKey = "s:" + stackId
+        if (stackOnPage(stackId)) {
+            // The container first; if it cannot take focus, the usual neighbours, then the page label.
+            val around = homeTab.neighbours(stackKey).ifEmpty { fr.neighbours }.filter { it != stackKey && it != fr.key }
+            return FocusReturn(stackKey, around)
         }
+        val around = homeTab.neighbours(stackKey).ifEmpty { stackNeighbours[stackId].orEmpty() }.ifEmpty { fr.neighbours }
+            .filter { it != stackKey && it != fr.key && memberStacks[it.removePrefix("h:")] != stackId }
+        return FocusReturn(stackKey, around, removed = true)
+    }
+    // #517: focus taken off a widget that a layout write removed goes on by the usual rules (next stop, previous, page label, top).
+    homeTab.leavingFocusReturn = { fr -> val to = stackReturnFor(fr); scope.launch { restoreFocusTo(to) } }
+    // Recheck 24 group 1 (Claw 463): after each config load, if the hosted member that last held keyboard focus is gone
+    // and no key or touch came since, apply the same rule by id. This covers a member whose view was already detached or
+    // unregistered when the reload released leaving widgets, so neither the leaving return nor the rebuild restore ran.
+    androidx.compose.runtime.LaunchedEffect(stacksNow) {
+        val key = homeTab.heldHostMember() ?: return@LaunchedEffect
+        val memberId = key.removePrefix("h:")
+        val stillThere = stacksNow.elements.orEmpty().any { e ->
+            (e["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content == memberId ||
+                (e["members"] as? kotlinx.serialization.json.JsonArray).orEmpty().any { m ->
+                    ((m as? kotlinx.serialization.json.JsonObject)?.get("id") as? kotlinx.serialization.json.JsonPrimitive)?.content == memberId
+                }
+        }
+        if (stillThere || memberId !in memberStacks) return@LaunchedEffect
+        homeTab.clearHeldHostMember()
+        val to = stackReturnFor(FocusReturn(key, homeTab.neighbours(key), removed = true))
+        if (to.key != key) restoreFocusTo(to)
+    }
+    homeTab.stackMemberGone = { key ->
+        val to = stackReturnFor(FocusReturn(key, homeTab.neighbours(key), removed = true))
+        if (to.key != key) scope.launch { restoreFocusTo(to) }
     }
     /** Recheck 22 slice 8 (row 461): height of the temporary banner slot above the pager, in px (0 when none). */
     val restingHolder = remember { RestingCellsHolder() }
@@ -659,7 +695,7 @@ fun HomeScreen(vm: HomeViewModel) {
             WidgetStackUi.stacks(c, consent?.report(c).orEmpty(), widgets.tiles(c), pg, activeFor = vm.stackSelection::active).firstOrNull { it.id == id }
         }
         if (stack != null) {
-            val label = WidgetStackUi.activeLabel(stack.active, stack.id)
+            val label = WidgetStackUi.activeLabel(stack.active, stack.id, res.getString(R.string.stack_member_not_installed))
             stackNames[id] = label
             return label
         }
@@ -693,7 +729,9 @@ fun HomeScreen(vm: HomeViewModel) {
             }
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 if (back != null) scope.launch { restoreFocusTo(back) }
-                val snack = ElementSnack(removed, name, bidi(R.string.removed_element, name))
+                // Recheck 24 group 5 (N): removing a whole stack says the stack was removed.
+                val isStack = (removed.element["type"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "widgetStack"
+                val snack = ElementSnack(removed, name, if (isStack) bidi(R.string.removed_widget_stack, name) else bidi(R.string.removed_element, name))
                 // A snackbar this one replaces can no longer be undone: its window ends now (#489).
                 elementSnack?.let(::endUndoWindow)
                 elementSnack = snack
@@ -1193,7 +1231,7 @@ fun HomeScreen(vm: HomeViewModel) {
                         hosted = hostedAll.filter { t -> t.stackId == null && t.placement.page == it.id },
                         stacks = remember(ui.load.config, consentReport, hostedAll, it.id, stackSelVersion) {
                             WidgetStackUi.stacks(ui.load.config, consentReport, hostedAll, it.id, activeFor = vm.stackSelection::active)
-                        }.also { shown -> shown.forEach { st -> stackNames[st.id] = WidgetStackUi.activeLabel(st.active, st.id) } },
+                        }.also { shown -> shown.forEach { st -> stackNames[st.id] = WidgetStackUi.activeLabel(st.active, st.id, res.getString(R.string.stack_member_not_installed)) } },
                         onStackSelect = { sid, mid -> vm.stackSelection.select(sid, mid) },
                         onStackLong = { s -> sheetAssisted = assistedOpen(); if (homeTab.has("s:" + s.id)) focusReturn = homeTab.focusReturnFor("s:" + s.id); stackSheet = s },
                         memberLabel = { mid -> elementName(mid) },
@@ -1488,7 +1526,7 @@ fun HomeScreen(vm: HomeViewModel) {
                 onMove = if (sheetAssisted) { { hostedSheet = null; moveElement(t.id) } } else null)
         }
         stackSheet?.let { s ->
-            val activeLabel = WidgetStackUi.activeLabel(s.active, s.id)
+            val activeLabel = WidgetStackUi.activeLabel(s.active, s.id, res.getString(R.string.stack_member_not_installed))
             val activeHosted = (s.active as? WidgetStackUi.ActiveMember.Hosted)?.tile
             val installed = activeHosted?.let { t -> remember(t.pkg) { runCatching { ctx.packageManager.getPackageInfo(t.pkg, 0); true }.getOrDefault(false) } } ?: false
             val canReconfigure = activeHosted != null &&
@@ -1645,7 +1683,8 @@ fun HomeScreen(vm: HomeViewModel) {
                 onDismiss = { detailFor = null }, snack = consentSnacks.forDetail(id), onSnack = consentSnacks::show, onUndo = consentSnacks::undo,
                 notice = changedSnack, secrets = vm.secretActions,
                 onReviewCert = vm.certPinPrompts::askFromWait,
-                onForgetCert = { o -> vm.certPinActions.forget(o) })
+                onForgetCert = { o -> vm.certPinActions.forget(o) },
+                certPromptShowing = certPromptShowing)
         }
         if (titleBarSheet) TitleBarSheet(TitleBarEdits.state(ui.load.config),
             onToggle = { on -> TitleBarEdits.toggle(vm.store.shownConfig(), on)?.let(vm.store::edit) },

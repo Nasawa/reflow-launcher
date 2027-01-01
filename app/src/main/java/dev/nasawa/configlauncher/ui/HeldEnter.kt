@@ -36,6 +36,43 @@ internal class HeldEnterGuard {
 /** Apply to a long-press sheet's content: see [HeldEnterGuard]. */
 internal fun Modifier.ignoreHeldEnter(): Modifier = composed {
     val guard = remember { HeldEnterGuard() }
+    RecordWindowTouches()
     // Recheck 23 group 1: a release delivered to a sheet window is recorded, so it is not taken for a key still held.
     onPreviewKeyEvent { e -> KeysDown.record(e.nativeKeyEvent); guard.consume(e) }
+}
+
+/**
+ * Recheck 24 group 3 (490, 451): a touch in a sheet or dialog window does not reach the activity's window callback, so
+ * it was not counted as user input. Record finger-downs in this window as the last real input.
+ */
+@androidx.compose.runtime.Composable
+internal fun RecordWindowTouches() {
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(view) {
+        var parent: Any? = view.parent
+        var dialog: android.view.Window? = null
+        while (parent != null && dialog == null) {
+            if (parent is androidx.compose.ui.window.DialogWindowProvider) dialog = parent.window
+            parent = (parent as? android.view.View)?.parent
+        }
+        val original = dialog?.callback
+        val wrapper = if (dialog != null && original != null) object : android.view.Window.Callback by original {
+            override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+                if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) UserInput.pulse("touch")
+                return original.dispatchTouchEvent(event)
+            }
+            override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+                if (event.action == android.view.KeyEvent.ACTION_DOWN) UserInput.pulse("key")
+                return original.dispatchKeyEvent(event)
+            }
+            override fun onProvideKeyboardShortcuts(data: MutableList<android.view.KeyboardShortcutGroup>?, menu: android.view.Menu?, deviceId: Int) {
+                original.onProvideKeyboardShortcuts(data, menu, deviceId)
+            }
+            override fun onPointerCaptureChanged(hasCapture: Boolean) {
+                original.onPointerCaptureChanged(hasCapture)
+            }
+        } else null
+        if (wrapper != null) dialog!!.callback = wrapper
+        onDispose { if (wrapper != null && dialog!!.callback === wrapper) dialog.callback = original }
+    }
 }

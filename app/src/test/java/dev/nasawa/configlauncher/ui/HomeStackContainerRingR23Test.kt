@@ -105,6 +105,34 @@ class HomeStackContainerRingR23Test {
         assertTrue("no ring in touch mode: before=" + before + " after=" + after, after <= before + 20)
     }
 
+    /** Recheck 24 group 3 (490): a finger in the stack sheet leaves home's window in keyboard mode, but the ring stays off. */
+    @Test fun aTouchInAnotherWindowRemovesTheContainerRingWhileHomeStaysInKeyboardMode() {
+        compose.waitForIdle()
+        touchMode(false)
+        val before = edgeDark()
+        tabToContainer()
+        assertTrue("ring while focused in keyboard mode", edgeDark() > before + 20)
+        compose.runOnUiThread { UserInput.pulse("touch") }
+        compose.waitForIdle()
+        val after = edgeDark()
+        assertTrue("no ring after a touch elsewhere: before=" + before + " after=" + after, after <= before + 20)
+        compose.onAllNodes(isRoot()).onFirst().performKeyInput { pressKey(Key.Tab); pressKey(Key.Tab) }
+        compose.waitForIdle()
+    }
+
+    /** Grace #571 M8: a touch-mode change is not a real touch, so it does not take the keyboard ring away. */
+    @Test fun aTouchModeChangeAfterKeyboardFocusKeepsTheContainerRing() {
+        compose.waitForIdle()
+        touchMode(false)
+        val before = edgeDark()
+        tabToContainer()
+        assertTrue("ring while focused in keyboard mode", edgeDark() > before + 20)
+        compose.runOnUiThread { UserInput.pulse("touchmode") }
+        compose.waitForIdle()
+        val after = edgeDark()
+        assertTrue("ring stays after a touch-mode change: before=" + before + " after=" + after, after > before + 20)
+    }
+
     /** Grace #569 B2: a focus request made in touch mode draws no ring on the container. */
     @Test fun aFocusRequestInTouchModeDrawsNoRingOnTheContainer() {
         compose.waitForIdle()
