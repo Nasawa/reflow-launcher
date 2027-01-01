@@ -10,6 +10,8 @@ import dev.nasawa.configlauncher.fetch.CertFingerprint
 import dev.nasawa.configlauncher.fetch.TestServer
 import dev.nasawa.configlauncher.fetch.TestTls
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -60,15 +62,20 @@ class HomeColdStartFetchTest {
     private fun config(cards: List<String>, revision: Int = 1) =
         """{"schemaVersion":1,"revision":$revision,"grid":{"columns":4,"rows":5},"pages":[{"id":"usage","items":[]}],"elements":[${cards.joinToString(",")}]} """.trim()
 
-    private fun consentEntry(origin: String) = """{"ceiling":["net.fetch $origin"],"off":false,"alwaysAllow":[]}"""
+    /** As the phone saved it after an earlier load: lines and look are what settle recorded, so loading again changes nothing. */
+    private fun consentEntry(id: String, origin: String, x: Int, y: Int, s: TestServer, approvedCard: Boolean = true): String {
+        val look = dev.nasawa.configlauncher.consent.Consent.look(Json.parseToJsonElement(card(id, x, y, s)).jsonObject)
+        val ceiling = if (approvedCard) """["net.fetch $origin"]""" else "[]"
+        return """{"ceiling":$ceiling,"off":false,"alwaysAllow":[],"seen":1,"lines":["net.fetch $origin"],"look":$look}"""
+    }
 
     /** The state a phone is in before a cold start: last-good.json equals launcher.json, and the approvals are on disk. */
-    private fun seedColdStart(json: String, approved: Map<String, String>) {
+    private fun seedColdStart(json: String, approved: Map<String, String>, settled: Map<String, String>) {
         val src = File(app.filesDir, "config/source/launcher.json"); src.parentFile!!.mkdirs()
         src.writeText(json)
         File(app.filesDir, "config/last-good.json").writeText(json)
         val c = File(app.filesDir, "consent/consent.json"); c.parentFile!!.mkdirs()
-        val widgets = approved.entries.joinToString(",") { (id, o) -> "\"$id\":" + consentEntry(o) }
+        val widgets = settled.entries.joinToString(",") { (id, e) -> "\"$id\":" + e }
         c.writeText("""{"version":1,"widgets":{$widgets}}""")
     }
 
@@ -92,6 +99,12 @@ class HomeColdStartFetchTest {
         seedColdStart(
             config(cards),
             approved = mapOf("w-ok" to origin(ok), "w-firstpin" to origin(firstPin), "w-changed" to origin(changed)),
+            settled = mapOf(
+                "w-ok" to consentEntry("w-ok", origin(ok), 0, 0, ok),
+                "w-firstpin" to consentEntry("w-firstpin", origin(firstPin), 0, 2, firstPin),
+                "w-changed" to consentEntry("w-changed", origin(changed), 2, 2, changed),
+                "w-unapproved" to consentEntry("w-unapproved", origin(unapproved), 2, 0, unapproved, approvedCard = false),
+            ),
         )
         // Trusted earlier: w-ok's pin is the certificate its server presents; w-changed's pin is another certificate.
         assertTrue(app.certPins.trust(origin(ok), CertFingerprint.of(TestTls.leaf(TestTls.good))))
