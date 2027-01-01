@@ -1,0 +1,216 @@
+
+package dev.nasawa.configlauncher.ui
+
+import android.content.Context
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.nasawa.configlauncher.config.ConfigCodec
+import dev.nasawa.configlauncher.config.Elements
+import dev.nasawa.configlauncher.config.ParseResult
+import dev.nasawa.configlauncher.consent.ConsentStore
+import dev.nasawa.configlauncher.consent.ConsentUi
+import dev.nasawa.configlauncher.fetch.CertPinActions
+import dev.nasawa.configlauncher.fetch.CertPinPrompts
+import dev.nasawa.configlauncher.fetch.CertPins
+import dev.nasawa.configlauncher.fetch.CertWaits
+import dev.nasawa.configlauncher.model.LauncherConfig
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+/**
+ * Recheck 24 group 2 (Claw 457, L): the first TalkBack stop of the cert prompts is Don't trust (first-pin and changed
+ * sheets) or Cancel (Forget dialog); Close sheet, the title and the body stay reachable after it; the drag handle is not a
+ * keyboard Tab stop; answering the prompt opened from the detail page returns focus to the row that opened it.
+ */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35], qualifiers = "w360dp-h740dp-xhdpi")
+class CertPromptFirstStopR24Test {
+    @get:Rule val rule = createComposeRule()
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val ctx: Context = ApplicationProvider.getApplicationContext()
+    private val origin = "https://ha.example.com:8123"
+    private val fp1 = "A1B2C3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8F90"
+    private val fp2 = "11223344556677889900AABBCCDDEEFF11223344556677889900AABBCCDDEEFF"
+
+    private fun label(n: SemanticsNode): String =
+        (n.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" ")
+            ?: n.config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }).orEmpty()
+
+    /** TalkBack order: children sorted by traversalIndex (stable), depth first, skipping nodes hidden from accessibility. */
+    private fun talkBackOrder(): List<String> {
+        val out = ArrayList<String>()
+        fun walk(n: SemanticsNode) {
+            if (n.config.contains(SemanticsProperties.InvisibleToUser)) return
+            if (n.config.contains(androidx.compose.ui.semantics.SemanticsProperties.HideFromAccessibility)) return
+            val l = label(n)
+            if (l.isNotEmpty()) out += l
+            n.children.sortedBy { it.config.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f }.forEach { walk(it) }
+        }
+        rule.onAllNodes(isRoot(), useUnmergedTree = true).fetchSemanticsNodes().forEach { walk(it) }
+        return out
+    }
+
+    private var show by mutableStateOf(false)
+    private var forget by mutableStateOf(false)
+    private var mode = CertPinPrompts.Mode.FirstPin
+
+    private fun openPrompt() {
+        rule.setContent {
+            Box(Modifier.fillMaxSize())
+            if (show) MaterialTheme {
+                if (forget) ForgetCertDialog(origin, onForget = {}, onCancel = { show = false })
+                else CertPinSheet(
+                    CertPinPrompts.Prompt(origin, if (mode == CertPinPrompts.Mode.FirstPin) fp1 else fp2, mode,
+                        previousFingerprint = if (mode == CertPinPrompts.Mode.RePin) fp1 else null),
+                    onTrust = {}, onDontTrust = { show = false },
+                )
+            }
+        }
+        show = true
+        rule.waitForIdle()
+    }
+
+    private fun checkFirst(first: String, vararg later: String) {
+        val order = talkBackOrder()
+        val stops = order.filter { it == first || it in later || it.startsWith("Trust this certificate") || it.startsWith("Certificate changed") || it.startsWith("Forget certificate for") }
+        assertEquals("first TalkBack stop, order " + order, first, stops.firstOrNull())
+        for (l in later) assertTrue(l + " stays reachable after " + first + ": " + order, order.indexOfFirst { l in it } > order.indexOf(first))
+    }
+
+    @Test fun firstPinSheetStartsTalkBackOnDontTrust() {
+        openPrompt()
+        checkFirst("Don't trust", "Close sheet", "Trust this certificate?", "uses a certificate Android doesn't trust")
+    }
+
+    @Test fun rePinSheetStartsTalkBackOnDontTrust() {
+        mode = CertPinPrompts.Mode.RePin
+        openPrompt()
+        checkFirst("Don't trust", "Close sheet", "Certificate changed")
+    }
+
+    @Test fun forgetDialogStartsTalkBackOnCancel() {
+        forget = true
+        openPrompt()
+        checkFirst("Cancel", "Forget certificate for", "The trusted certificate is removed")
+    }
+
+    private fun focusedLabel(): String {
+        val f = rule.onAllNodes(isFocused(), useUnmergedTree = true).fetchSemanticsNodes()
+        fun text(n: SemanticsNode): String = label(n).ifEmpty { n.children.firstNotNullOfOrNull { c -> text(c).ifEmpty { null } }.orEmpty() }
+        return f.joinToString("|") { text(it).ifEmpty { "<nameless>" } }
+    }
+
+    private fun tabCycleHasNoNamelessStop(tag: String) {
+        rule.runOnUiThread { rule.onAllNodes(isRoot()).fetchSemanticsNodes() }
+        val seen = ArrayList<String>()
+        repeat(8) {
+            rule.onAllNodes(isRoot()).get(rule.onAllNodes(isRoot()).fetchSemanticsNodes().size - 1).performKeyInput { pressKey(Key.Tab) }
+            rule.waitForIdle()
+            seen += focusedLabel()
+        }
+        assertFalse(tag + " Tab landed on the drag handle or a nameless stop: " + seen, seen.any { "<nameless>" in it || "Drag handle" in it })
+    }
+
+    @Test fun dragHandleIsNotATabStopOnTheFirstPinSheet() {
+        openPrompt()
+        tabCycleHasNoNamelessStop("first-pin")
+    }
+
+    @Test fun dragHandleIsNotATabStopOnTheRePinSheet() {
+        mode = CertPinPrompts.Mode.RePin
+        openPrompt()
+        tabCycleHasNoNamelessStop("changed")
+    }
+
+    private fun doc() =
+        """{"schemaVersion":1,"grid":{"columns":4,"rows":12},"pages":[{"id":"home","items":[]}],"elements":[{"id":"w-1","type":"card","requires":7,"page":"home","x":0,"y":0,"w":4,"h":3,"title":"Example Co",
+        "capabilities":[{"kind":"data.file"},{"kind":"net.fetch","origins":["https://ha.example.com:8123"]}],"layouts":{"1x1":[{"type":"text","text":"hi"}]}}]}"""
+
+    private fun cfg(): LauncherConfig = (ConfigCodec.decode(doc(), featureLevel = Elements.FL_FETCH) as ParseResult.Ok).config
+
+    private fun allowedConsent(c: LauncherConfig): ConsentStore =
+        ConsentStore(tmp.newFolder(), clock = { 5L }, featureLevel = Elements.FL_FETCH).also {
+            it.settle(c)
+            it.allow("w-1", it.report(c).single().lines, c)
+        }
+
+    private fun detailWithPrompt(changed: Boolean, row: String, answer: String) {
+        val c = cfg()
+        val consent = allowedConsent(c)
+        val pins = CertPins(tmp.newFolder(), clock = { 10L })
+        val waits = CertWaits()
+        val actions = CertPinActions(pins, waits) { }
+        val prompts = CertPinPrompts(pins, waits, actions)
+        if (changed) { pins.trust(origin, fp1); waits.record(origin, fp2, CertWaits.Why.CertChanged) }
+        else waits.record(origin, fp1, CertWaits.Why.NeedsPin)
+        rule.setContent {
+            MaterialTheme {
+                val wv by waits.version.collectAsState()
+                val pv by actions.version.collectAsState()
+                val cur by prompts.current.collectAsState()
+                val d = ConsentUi.detail(
+                    c, consent.report(c).single(), consent.entry("w-1"),
+                    featureLevel = Elements.FL_FETCH,
+                    certWait = { o -> wv.let { waits.seen(o)?.why } },
+                    certPin = { o -> pv.let { pins.pin(o) } },
+                )!!
+                DetailScreen(
+                    d, { it }, onTurnOff = { null }, onAllow = {}, onForget = {}, onRemoveSite = { null }, onDismiss = {},
+                    snack = null, onSnack = {}, onUndo = {},
+                    onReviewCert = prompts::askFromWait,
+                    onForgetCert = { o -> actions.forget(o) },
+                    certPromptShowing = cur != null,
+                )
+                cur?.let { p -> CertPinSheet(p, onTrust = prompts::trust, onDontTrust = prompts::dontTrust) }
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription(row).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText(answer).performClick()
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(500)
+        rule.waitForIdle()
+    }
+
+    @Test fun answeringTheFirstPinPromptFromTheDetailPageReturnsFocusToItsRow() {
+        detailWithPrompt(false, "Trust certificate for https://ha.example.com:8123", "Don't trust")
+        rule.onNode(hasContentDescription("Trust certificate for https://ha.example.com:8123")).assertIsFocused()
+    }
+
+    @Test fun trustingFromTheChangedPromptReturnsFocusToItsRow() {
+        detailWithPrompt(true, "Review new certificate for https://ha.example.com:8123", "Don't trust")
+        rule.onNode(hasContentDescription("Review new certificate for https://ha.example.com:8123")).assertIsFocused()
+    }
+}

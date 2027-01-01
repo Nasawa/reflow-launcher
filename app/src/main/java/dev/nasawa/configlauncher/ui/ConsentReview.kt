@@ -321,7 +321,9 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
                  /** #371 TOFU M4: forget a pinned certificate for an `https://` origin. */
                  onForgetCert: (String) -> Unit = {},
                  /** Optional override for copying a pinned fingerprint (defaults to ClipboardManager). */
-                 onCopyCert: ((String) -> Unit)? = null) {
+                 onCopyCert: ((String) -> Unit)? = null,
+                 /** Recheck 24 group 2 (L): a first-pin or changed-certificate sheet is showing. */
+                 certPromptShowing: Boolean = false) {
     val title = consentText(d.title) ?: d.id
     val res = androidx.compose.ui.platform.LocalResources.current
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -331,6 +333,8 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
     var entering by remember { mutableStateOf<SecretEntry.Request?>(null) }
     var forgetting by remember { mutableStateOf<Pair<String, String>?>(null) }
     var forgettingCert by remember { mutableStateOf<String?>(null) }
+    /** Recheck 24 group 2 (L): origin whose Review certificate row opened the cert prompt now showing, if any. */
+    var certPromptRow by remember { mutableStateOf<String?>(null) }
     var restoreFocus by remember { mutableStateOf<Pair<String, String>?>(null) }
     // Index of the forgotten unused Approved secret in that section, captured before the value is removed.
     var restoreIndex by remember { mutableStateOf(-1) }
@@ -340,6 +344,22 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
     val rowSemantics = remember { mutableMapOf<Pair<String, String>, SemanticsIdHolder>() }
     fun focusOf(key: Pair<String, String>) = rowFocus.getOrPut(key) { FocusRequester() }
     fun semanticsOf(key: Pair<String, String>) = rowSemantics.getOrPut(key) { SemanticsIdHolder() }
+    val certPromptOpen = certPromptShowing
+    var certPromptWasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(certPromptOpen) {
+        val row = certPromptRow
+        if (certPromptWasOpen && !certPromptOpen && row != null) {
+            certPromptRow = null
+            // The prompt's window dismissal moves focus to Back; put it back on the row over a few frames.
+            repeat(6) {
+                androidx.compose.runtime.withFrameNanos { }
+                runCatching { focusOf("cert-review" to row).requestFocus() }
+                val holder = semanticsOf("cert-review" to row)
+                if (holder.attached) requestAccessibilityFocus(holder)
+            }
+        }
+        certPromptWasOpen = certPromptOpen
+    }
     /** Unused Approved-section secrets that still have a stored value, in section order. */
     fun unusedStoredApprovedKeys(): List<Pair<String, String>> = d.approved.mapNotNull { (l, notUsed) ->
         val k = if (l.kind == Line.Kind.Secret) l.arg.orEmpty() to l.origin.orEmpty() else null
@@ -371,7 +391,9 @@ fun DetailScreen(d: ConsentUi.Detail, appLabel: (String) -> String, onTurnOff: (
                         dev.nasawa.configlauncher.fetch.CertWaits.Why.CertChanged -> stringResource(R.string.cert_changed_review_a11y, shown)
                     }
                     Text(stringResource(statusRes), style = MaterialTheme.typography.bodySmall, color = secondary(), modifier = Modifier.padding(start = 10.dp))
-                    TextButton({ onReviewCert(certOrigin) }, Modifier.padding(start = 4.dp).clearAndSetSemantics {
+                    // Recheck 24 group 2 (L): the row the first-pin or changed sheet was opened from, to return focus to it.
+                    TextButton({ certPromptRow = certOrigin; onReviewCert(certOrigin) }, Modifier.padding(start = 4.dp)
+                        .focusRequester(focusOf("cert-review" to certOrigin)).focusable().semanticsId(semanticsOf("cert-review" to certOrigin)).clearAndSetSemantics {
                         contentDescription = btnA11y; role = Role.Button; onClick { onReviewCert(certOrigin); true }
                     }) { Text(stringResource(btnRes)) }
                 }

@@ -1682,7 +1682,8 @@ fun HomeScreen(vm: HomeViewModel) {
                 onDismiss = { detailFor = null }, snack = consentSnacks.forDetail(id), onSnack = consentSnacks::show, onUndo = consentSnacks::undo,
                 notice = changedSnack, secrets = vm.secretActions,
                 onReviewCert = vm.certPinPrompts::askFromWait,
-                onForgetCert = { o -> vm.certPinActions.forget(o) })
+                onForgetCert = { o -> vm.certPinActions.forget(o) },
+                certPromptShowing = certPromptShowing)
         }
         if (titleBarSheet) TitleBarSheet(TitleBarEdits.state(ui.load.config),
             onToggle = { on -> TitleBarEdits.toggle(vm.store.shownConfig(), on)?.let(vm.store::edit) },

@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import dev.nasawa.configlauncher.R
@@ -87,11 +88,11 @@ fun CertPinSheet(
     val certGate = rememberPreHeldKeyGate(dontTrustFocus)
     ModalBottomSheet(
         onDismissRequest = onDontTrust, sheetState = sheet, modifier = Modifier.semantics { paneTitle = pane },
-        // Recheck 23 group 2 (Claw 457): TalkBack landed on the sheet's Drag handle first. The handle stays visible and
-        // draggable, but is hidden from accessibility, so the first TalkBack stop is Don't trust.
-        dragHandle = {
-            Box(Modifier.clearAndSetSemantics { }) { androidx.compose.material3.BottomSheetDefaults.DragHandle() }
-        },
+        // Recheck 23 group 2 (Claw 457): TalkBack landed on the sheet's Drag handle first.
+        // Recheck 24 group 2 (L): the sheet wraps its drag handle slot in a clickable that is a nameless keyboard Tab stop.
+        // The slot is left empty (null), and the same handle is drawn at the top of the content instead, hidden from
+        // accessibility and not focusable. Dragging the sheet still works through the sheet's own gestures.
+        dragHandle = null,
     ) {
         Column(
             Modifier
@@ -100,6 +101,9 @@ fun CertPinSheet(
                 .onPreviewKeyEvent { e -> certGate.consume(e.nativeKeyEvent) || HeldActivationKeys.beganBefore(dontTrustFocus.composedAtUptime, e.nativeKeyEvent) }
                 .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp),
         ) {
+            Box(Modifier.align(Alignment.CenterHorizontally).clearAndSetSemantics { }) {
+                androidx.compose.material3.BottomSheetDefaults.DragHandle()
+            }
             // Inside the sheet's own window, so it sees that window's input mode (touch mode on a phone).
             SafeInitialFocusEffect(dontTrustFocus)
             Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
@@ -147,7 +151,9 @@ fun CertPinSheet(
                 CertPinPrompts.Mode.RePin -> stringResource(R.string.tofu_dont_trust)
             }
             ImportButtons(listOf(
-                ImportButton(dontTrustLabel, onDontTrust, safe = dontTrustFocus),
+                // Recheck 24 group 2 (Claw 457, L): Don't trust is the first TalkBack stop; Close sheet, the title and the
+                // body stay reachable after it.
+                ImportButton(dontTrustLabel, onDontTrust, safe = dontTrustFocus, modifier = Modifier.semantics { traversalIndex = -1f }),
                 ImportButton(trustLabel, onTrust, primary = true),
             ))
         }
@@ -230,7 +236,8 @@ fun ForgetCertDialog(origin: String, onForget: () -> Unit, onCancel: () -> Unit)
         title = { SafeInitialFocusEffect(cancelFocus); Text(stringResource(R.string.cert_forget_title, shown)) },
         text = { Text(stringResource(R.string.cert_forget_body, shown)) },
         dismissButton = {
-            TextButton(onCancel, Modifier.safeInitialFocus(cancelFocus, onCancel).onFocusChanged { cancelFocused = it.hasFocus }
+            // Recheck 24 group 2 (L): Cancel is the first TalkBack stop of the Forget dialog.
+            TextButton(onCancel, Modifier.semantics { traversalIndex = -1f }.safeInitialFocus(cancelFocus, onCancel).onFocusChanged { cancelFocused = it.hasFocus }
                     .focusProperties { next = forgetFocus }) {
                 Text(stringResource(R.string.forget_cancel))
             }
