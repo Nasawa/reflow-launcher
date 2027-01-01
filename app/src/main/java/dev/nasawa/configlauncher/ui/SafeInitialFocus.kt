@@ -17,7 +17,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalInputModeManager
 
@@ -228,7 +228,15 @@ internal class PreHeldKeyGate(private val composedAtUptime: Long, private val un
     /** From here on a release may go to another window, so the timeout counts again. */
     fun windowFocusLost() = seen.clear()
 
+    /** The last event and its answer: one event can ask twice, before the on-screen keyboard and at the window. */
+    private var last: Pair<android.view.KeyEvent, Boolean>? = null
+
     fun consume(e: android.view.KeyEvent): Boolean {
+        last?.let { (event, answer) -> if (event === e) return answer }
+        return answer(e).also { last = e to it }
+    }
+
+    private fun answer(e: android.view.KeyEvent): Boolean {
         if (KeysDown.ignored(e.keyCode)) return false
         held.retainAll { it in seen || KeysDown.stillDown(it) }
         val pre = e.downTime in 1 until composedAtUptime
@@ -263,10 +271,9 @@ internal object HeldActivationKeys {
  * Kotlin's by delegation does not forward Java default methods, so onProvideKeyboardShortcuts and
  * onPointerCaptureChanged are forwarded explicitly (Grace #562 N2, the #522 class).
  */
-internal fun trackHeldActivationKeys(window: android.view.Window, composedAtUptime: Long, unnoticedHoldEnded: () -> Unit = {}): () -> Unit {
+internal fun trackHeldActivationKeys(window: android.view.Window, gate: PreHeldKeyGate): () -> Unit {
     val original = window.callback ?: return {}
     val wrapper = object : android.view.Window.Callback by original {
-        private val gate = PreHeldKeyGate(composedAtUptime, unnoticedHoldEnded)
         override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
             val consumed = gate.consume(event)
             KeysDown.record(event)
@@ -300,20 +307,21 @@ internal fun trackHeldActivationKeys(window: android.view.Window, composedAtUpti
  * callback is never replaced; the prompt's onPreviewKeyEvent still applies the same rule.
  */
 @Composable
-internal fun GuardPromptHeldKeys(state: SafeInitialFocusState) =
-    GuardWindowHeldKeys(state.composedAtUptime) { runCatching { state.requester.requestFocus() } } // back to the safe button
+internal fun GuardPromptHeldKeys(state: SafeInitialFocusState) = GuardWindowHeldKeys(
+    remember(state) { PreHeldKeyGate(state.composedAtUptime) { runCatching { state.requester.requestFocus() } } }, // back to the safe button
+)
 
 @Composable
-private fun GuardWindowHeldKeys(composedAtUptime: Long, unnoticedHoldEnded: () -> Unit = {}) {
+private fun GuardWindowHeldKeys(gate: PreHeldKeyGate) {
     val view = androidx.compose.ui.platform.LocalView.current
-    androidx.compose.runtime.DisposableEffect(view, composedAtUptime) {
+    androidx.compose.runtime.DisposableEffect(view, gate) {
         var parent: Any? = view.parent
         var dialog: android.view.Window? = null
         while (parent != null && dialog == null) {
             if (parent is androidx.compose.ui.window.DialogWindowProvider) dialog = parent.window
             parent = (parent as? android.view.View)?.parent
         }
-        val restore = if (dialog != null) trackHeldActivationKeys(dialog, composedAtUptime, unnoticedHoldEnded) else ({})
+        val restore = if (dialog != null) trackHeldActivationKeys(dialog, gate) else ({})
         onDispose { restore() }
     }
 }
@@ -327,11 +335,13 @@ internal fun rememberPreHeldKeyGate(state: SafeInitialFocusState): PreHeldKeyGat
  * Recheck 23 group 1: the app drawer ignores every key while a key held before it opened is still down (Tab during a
  * held Enter must not move focus, and the hold must not reach the search field, where Enter launches the first app).
  * Also records keys released in the drawer window.
+ *
+ * Recheck 24 I: the search field has focus, so the on-screen keyboard gets its keys before the window does. It answered a
+ * held Enter with the field's action and typed a held Space into it. The gate therefore asks before the on-screen keyboard.
  */
 @androidx.compose.runtime.Composable
 internal fun Modifier.guardPreHeldKeys(): Modifier {
-    val composedAt = androidx.compose.runtime.remember { android.os.SystemClock.uptimeMillis() }
-    val gate = androidx.compose.runtime.remember { PreHeldKeyGate(composedAt) }
-    GuardWindowHeldKeys(composedAt)
-    return this.onPreviewKeyEvent { e -> gate.consume(e.nativeKeyEvent) }
+    val gate = remember { PreHeldKeyGate(android.os.SystemClock.uptimeMillis()) }
+    GuardWindowHeldKeys(gate)
+    return this.onPreInterceptKeyBeforeSoftKeyboard { e -> gate.consume(e.nativeKeyEvent).also { KeysDown.record(e.nativeKeyEvent) } }
 }
